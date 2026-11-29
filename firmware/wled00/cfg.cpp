@@ -180,6 +180,8 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
 
   uint16_t total = hw_led[F("total")] | strip.getLengthTotal();
   uint16_t ablMilliampsMax = hw_led[F("maxpwr")] | BusManager::ablMilliampsMax();
+  // migrate the legacy 4.5A product default once to the new 6A limit
+  if (ablMilliampsMax == 4500) ablMilliampsMax = 6000;
   BusManager::setMilliampsMax(ablMilliampsMax);
   Bus::setGlobalAWMode(hw_led[F("rgbwm")] | AW_GLOBAL_DISABLED);
   CJSON(strip.correctWB, hw_led["cct"]);

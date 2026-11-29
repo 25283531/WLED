@@ -8,6 +8,8 @@
 	<script>
 		var maxD=1,maxPARHW=0,maxRMT=0,maxBB=0,maxA=1,chipID=0,maxM=4000,maxPB=2048,maxL=1664,maxCO=5,maxBT=4,dmaDef=2048; // limits and constants (updated in bLimits())
 		var hasPSRAM=false; // set from /json/info on page load
+		var ablEditConfirmed=false; // the web page is geek mode: warn once before changing the current limit
+		var ablLastMax=6000; // last accepted maximum current, restored when the warning is dismissed
 		var customStarts=false,startsDirty=[];
 		function off(n)    { let el = gN(n); freePin(parseInt(el.value)); el.value = -1; pinDropdowns(); }
 		// these functions correspond to C macros found in const.h
@@ -115,6 +117,7 @@
 			}, ()=>{
 				checkSi();
 				setABL();
+				ablLastMax = parseInt(d.Sf.MA.value,10) || ablLastMax;
 				d.Sf.addEventListener("submit", trySubmit);
 				if (d.um_p[0]==-1) d.um_p.shift();
 				fetchPinInfo(pinDropdowns);
@@ -256,6 +259,32 @@
 //				d.Sf.querySelectorAll("#mLC select[name^=LAsel]").forEach((e)=>{e.selectedIndex = 0;}); // select default LED mA
 //				d.Sf.querySelectorAll("#mLC input[name^=LA]").forEach((e)=>{e.min = 0; e.value = 0;}); // set min & value to 0
 			}
+			UI();
+		}
+		// The firmware web page is the geek entry (reached from the app's developer mode).
+		// Warn once per session before ABL is disabled or the maximum current is changed.
+		function confirmABLChange()
+		{
+			if (ablEditConfirmed) return true;
+			let zh = (document.documentElement.lang || '').indexOf('zh') === 0;
+			let msg = zh
+				? '⚠ 警告：修改或关闭最大电流限制可能超出电路负载能力，导致电源过载、灯带过热甚至损坏。\n\n仅在确认电源与线缆能够承受时继续。'
+				: '⚠ WARNING: Changing or disabling the maximum current limit can exceed the circuit load capacity, causing PSU overload, overheating or damage.\n\nOnly continue if you confirm your PSU and wiring can handle it.';
+			if (!confirm(msg)) return false;
+			ablEditConfirmed = true;
+			return true;
+		}
+		// ABL checkbox change handler: dismissing the warning keeps the limiter enabled.
+		function onABLToggle(cb)
+		{
+			if (!cb.checked && !confirmABLChange()) { cb.checked = true; enABL(); return; }
+			enABL();
+		}
+		// Maximum current change handler: dismissing the warning restores the previous value.
+		function onMaxCurrentChange()
+		{
+			if (!confirmABLChange()) { d.Sf.MA.value = ablLastMax; UI(); return; }
+			ablLastMax = parseInt(d.Sf.MA.value,10) || ablLastMax;
 			UI();
 		}
 		// enable per port limiter and calculate current
@@ -985,6 +1014,7 @@ Swap: <select id="xw${s}" name="XW${s}">
 						d.getElementsByName("MS")[0].checked = li.aseg;
 					}
 					UI();
+					ablLastMax = parseInt(d.Sf.MA.value,10) || ablLastMax;
 				}
 			}
 		}
@@ -1256,13 +1286,13 @@ Swap: <select id="xw${s}" name="XW${s}">
 		<span id="psu2"><br></span>
 		<br>
 		Global brightness factor: <input name="BF" type="number" class="m" min="1" max="255" required> %<br>
-		Enable automatic brightness limiter: <input type="checkbox" name="ABL" onchange="enABL()"><br>
+		Enable automatic brightness limiter: <input type="checkbox" name="ABL" onchange="onABLToggle(this)"><br>
 		<div id="abl">
 			<i>Automatically limits brightness to stay close to the limit.<br>
 				Keep at &lt;1A if powering LEDs directly from the ESP 5V pin!<br>
 				If using multiple outputs it is recommended to use per-output limiter.<br>
 				Analog (PWM) and virtual LEDs cannot use automatic brightness limiter.<br></i>
-			<div id="psuMA">Maximum PSU Current: <input name="MA" type="number" class="xl" min="250" max="65000" oninput="UI()" required> mA<br></div>
+			<div id="psuMA">Maximum PSU Current: <input name="MA" type="number" class="xl" min="250" max="65000" oninput="UI()" onchange="onMaxCurrentChange()" required> mA<br></div>
 			Use per-output limiter: <input type="checkbox" name="PPL" onchange="UI()"><br><br>
 			<div id="ppldis" style="display:none;">
 				<i>Make sure you enter correct value for each LED output.<br>
