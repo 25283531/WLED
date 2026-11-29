@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- APP 自更新：只暴露缓存目录下的 app_update 子目录给系统安装器 -->
+<paths>
+    <cache-path
+        name="app_update"
+        path="app_update/" />
+</paths>

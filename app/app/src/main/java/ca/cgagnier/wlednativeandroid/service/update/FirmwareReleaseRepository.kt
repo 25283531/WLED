@@ -41,12 +41,25 @@ data class FirmwareRelease(
     val publishedAt: String? = null,
 )
 
+/** manifest.json 里的 app 节点，结构与 firmware 一致，versionCode 对应 APP 的 versionCode。 */
+@Serializable
+data class AppRelease(
+    val version: String = "",
+    val versionCode: Int = 0,
+    val file: String = "",
+    val size: Long = 0L,
+    val sha256: String? = null,
+    val notes: String? = null,
+    val publishedAt: String? = null,
+)
+
 @Serializable
 data class FirmwareManifest(
     val schema: Int = 1,
     val channel: String? = null,
     val updatedAt: String? = null,
     val firmware: FirmwareRelease? = null,
+    val app: AppRelease? = null,
 )
 
 open class FirmwareChannelException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -85,13 +98,21 @@ class FirmwareReleaseRepository(
     }
 
     suspend fun fetchLatestFirmware(): FirmwareRelease = withContext(ioDispatcher) {
+        fetchManifest().firmware?.takeIf { it.versionCode > 0 && it.file.isNotBlank() }
+            ?: throw FirmwareChannelException("manifest has no usable firmware entry")
+    }
+
+    suspend fun fetchLatestApp(): AppRelease = withContext(ioDispatcher) {
+        fetchManifest().app?.takeIf { it.versionCode > 0 && it.file.isNotBlank() }
+            ?: throw FirmwareChannelException("manifest has no usable app entry")
+    }
+
+    private fun fetchManifest(): FirmwareManifest {
         val rawUrl = resolveRawUrl(MANIFEST_PATH)
         val text = runCatching { httpGetText(rawUrl) }
             .getOrElse { throw FirmwareChannelException("manifest download failed: ${it.message}", it) }
-        val manifest = runCatching { json.decodeFromString<FirmwareManifest>(text) }
+        return runCatching { json.decodeFromString<FirmwareManifest>(text) }
             .getOrElse { throw FirmwareChannelException("manifest parse failed: ${it.message}", it) }
-        manifest.firmware?.takeIf { it.versionCode > 0 && it.file.isNotBlank() }
-            ?: throw FirmwareChannelException("manifest has no usable firmware entry")
     }
 
     /**
@@ -102,9 +123,43 @@ class FirmwareReleaseRepository(
         destDir: File,
         onProgress: (Int) -> Unit = {},
     ): File = withContext(ioDispatcher) {
-        val remotePath = "/firmware/${release.file.trimStart('/')}"
+        downloadArtifact(
+            remoteFile = release.file,
+            dest = File(destDir, "fw-ota-${release.versionCode}.bin"),
+            expectedSize = release.size,
+            expectedSha256 = release.sha256,
+            label = "firmware",
+            onProgress = onProgress,
+        )
+    }
+
+    /** 下载 APP 安装包，同样校验 size 与 sha256。 */
+    suspend fun downloadApk(
+        release: AppRelease,
+        destDir: File,
+        onProgress: (Int) -> Unit = {},
+    ): File = withContext(ioDispatcher) {
+        downloadArtifact(
+            remoteFile = release.file,
+            dest = File(destDir, "app-${release.versionCode}.apk"),
+            expectedSize = release.size,
+            expectedSha256 = release.sha256,
+            label = "app",
+            onProgress = onProgress,
+        )
+    }
+
+    private suspend fun downloadArtifact(
+        remoteFile: String,
+        dest: File,
+        expectedSize: Long,
+        expectedSha256: String?,
+        label: String,
+        onProgress: (Int) -> Unit,
+    ): File {
+        val remotePath = "/firmware/${remoteFile.trimStart('/')}"
         val rawUrl = resolveRawUrl(remotePath)
-        val dest = File(destDir, "fw-ota-${release.versionCode}.bin")
+        dest.parentFile?.mkdirs()
         val digest = MessageDigest.getInstance("SHA-256")
         var written = 0L
 
@@ -112,7 +167,7 @@ class FirmwareReleaseRepository(
             val request = Request.Builder().url(rawUrl).get().build()
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw FirmwareChannelException("firmware download failed: HTTP ${response.code}")
+                    throw FirmwareChannelException("$label download failed: HTTP ${response.code}")
                 }
                 val stream = response.body.byteStream()
                 dest.outputStream().use { output ->
@@ -123,7 +178,7 @@ class FirmwareReleaseRepository(
                         output.write(buffer, 0, read)
                         digest.update(buffer, 0, read)
                         written += read
-                        val total = release.size.takeIf { it > 0 } ?: response.body.contentLength()
+                        val total = expectedSize.takeIf { it > 0 } ?: response.body.contentLength()
                         if (total > 0) {
                             onProgress(((written * 100) / total).toInt().coerceIn(0, 100))
                         }
@@ -131,25 +186,25 @@ class FirmwareReleaseRepository(
                 }
             }
 
-            if (release.size > 0 && written != release.size) {
-                throw FirmwareChannelException("firmware size mismatch: $written != ${release.size}")
+            if (expectedSize > 0 && written != expectedSize) {
+                throw FirmwareChannelException("$label size mismatch: $written != $expectedSize")
             }
-            val expected = release.sha256?.lowercase()?.trim()
+            val expected = expectedSha256?.lowercase()?.trim()
             if (!expected.isNullOrEmpty()) {
                 val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
                 if (actual != expected) {
-                    throw FirmwareChecksumException("firmware checksum mismatch")
+                    throw FirmwareChecksumException("$label checksum mismatch")
                 }
             }
             onProgress(100)
-            dest
+            return dest
         } catch (e: CancellationException) {
             dest.delete()
             throw e
         } catch (e: Throwable) {
             dest.delete()
             if (e is FirmwareChannelException) throw e
-            throw FirmwareChannelException("firmware download failed: ${e.message}", e)
+            throw FirmwareChannelException("$label download failed: ${e.message}", e)
         }
     }
 

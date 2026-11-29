@@ -477,4 +477,22 @@
     <string name="isle_fw_failure_upload">Could not write the firmware. Make sure the device is online and retry.</string>
     <string name="isle_fw_retry">Retry</string>
     <string name="isle_fw_close">Close</string>
+    <string name="isle_app_version">App version</string>
+    <string name="isle_app_update_title">App update</string>
+    <string name="isle_app_checking">Checking for app updates…</string>
+    <string name="isle_app_up_to_date">The app is up to date</string>
+    <string name="isle_app_current_version">Current version</string>
+    <string name="isle_app_new_version">New version</string>
+    <string name="isle_app_downloading">Downloading installer %1$d%%</string>
+    <string name="isle_app_ready">Installer ready</string>
+    <string name="isle_app_ready_hint">Tap Install and the system will finish the installation.</string>
+    <string name="isle_app_permission_hint">Allow installing unknown apps first, then tap Install again.</string>
+    <string name="isle_app_install">Install</string>
+    <string name="isle_app_update_now">Update now</string>
+    <string name="isle_app_done">System installer opened</string>
+    <string name="isle_app_done_hint">Follow the on-screen prompts. The app updates once installation completes.</string>
+    <string name="isle_app_failure_check">Could not reach the update channel. Check your network and try again.</string>
+    <string name="isle_app_failure_download">App download failed. Try again.</string>
+    <string name="isle_app_failure_checksum">App package verification failed. The download was discarded.</string>
+    <string name="isle_app_failure_install">Could not open the system installer. Try again.</string>
 </resources>

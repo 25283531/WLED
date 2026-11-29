@@ -477,4 +477,22 @@
     <string name="isle_fw_failure_upload">Schreiben fehlgeschlagen. Prüfe, ob das Gerät online ist, und versuche es erneut.</string>
     <string name="isle_fw_retry">Erneut versuchen</string>
     <string name="isle_fw_close">Schließen</string>
+    <string name="isle_app_version">App-Version</string>
+    <string name="isle_app_update_title">App-Update</string>
+    <string name="isle_app_checking">Suche nach App-Updates…</string>
+    <string name="isle_app_up_to_date">Die App ist aktuell</string>
+    <string name="isle_app_current_version">Aktuelle Version</string>
+    <string name="isle_app_new_version">Neue Version</string>
+    <string name="isle_app_downloading">Installer wird geladen %1$d%%</string>
+    <string name="isle_app_ready">Installer bereit</string>
+    <string name="isle_app_ready_hint">Tippe auf Installieren, das System schließt die Installation ab.</string>
+    <string name="isle_app_permission_hint">Erlaube zuerst die Installation unbekannter Apps und tippe dann erneut auf Installieren.</string>
+    <string name="isle_app_install">Installieren</string>
+    <string name="isle_app_update_now">Jetzt aktualisieren</string>
+    <string name="isle_app_done">System-Installer geöffnet</string>
+    <string name="isle_app_done_hint">Folge den Hinweisen auf dem Bildschirm. Die App wird nach Abschluss der Installation aktualisiert.</string>
+    <string name="isle_app_failure_check">Der Update-Kanal ist nicht erreichbar. Prüfe dein Netzwerk und versuche es erneut.</string>
+    <string name="isle_app_failure_download">Download fehlgeschlagen. Versuche es erneut.</string>
+    <string name="isle_app_failure_checksum">Paketprüfung fehlgeschlagen. Der Download wurde verworfen.</string>
+    <string name="isle_app_failure_install">System-Installer konnte nicht geöffnet werden. Versuche es erneut.</string>
 </resources>

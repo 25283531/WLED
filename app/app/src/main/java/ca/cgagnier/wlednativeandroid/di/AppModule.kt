@@ -33,6 +33,7 @@ import ca.cgagnier.wlednativeandroid.ui.effects.PaletteTemplateStore
 import ca.cgagnier.wlednativeandroid.ui.isle.SelectedDeviceStore
 import ca.cgagnier.wlednativeandroid.ui.library.LibraryViewModel
 import ca.cgagnier.wlednativeandroid.ui.MainViewModel
+import ca.cgagnier.wlednativeandroid.ui.settings.AppUpdateViewModel
 import ca.cgagnier.wlednativeandroid.ui.settings.AudioSettingsViewModel
 import ca.cgagnier.wlednativeandroid.ui.settings.AudioSourcePreferenceStore
 import ca.cgagnier.wlednativeandroid.ui.settings.FirmwareUpdateViewModel
@@ -210,6 +211,13 @@ val appModule: Module = module {
             deviceApiFactory = get(),
             appContext = androidContext(),
             ioDispatcher = get(IO_DISPATCHER),
+        )
+    }
+    // APP 自更新：复用同一 manifest（app 节点），下载 APK 后交系统安装器
+    viewModel {
+        AppUpdateViewModel(
+            repository = get(),
+            appContext = androidContext(),
         )
     }
 }

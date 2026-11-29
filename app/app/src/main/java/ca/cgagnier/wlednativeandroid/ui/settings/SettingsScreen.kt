@@ -97,10 +97,15 @@ fun SettingsScreen(
     var showWifiPage by remember { mutableStateOf(false) }
     var showAudioSheet by remember { mutableStateOf(false) }
     var showFirmwareDialog by remember { mutableStateOf(false) }
+    var showAppUpdateDialog by remember { mutableStateOf(false) }
 
     // 原生固件 OTA：从统一固件通道拉 manifest，用户确认后再写入设备
     val firmwareViewModel: FirmwareUpdateViewModel = koinViewModel()
     val firmwareState by firmwareViewModel.state.collectAsStateWithLifecycle()
+
+    // APP 自更新：复用同一 manifest 的 app 节点，下载 APK 后交系统安装器
+    val appUpdateViewModel: AppUpdateViewModel = koinViewModel()
+    val appUpdateState by appUpdateViewModel.state.collectAsStateWithLifecycle()
 
     // 「设备型号」连点 3 次提示、5 次进入开发者模式
     var modelTapCount by remember { mutableIntStateOf(0) }
@@ -407,6 +412,16 @@ fun SettingsScreen(
                     value = device?.stateInfo?.info?.version,
                     onClick = ::openFirmwareUpdate,
                 )
+                SettingsRow(
+                    glyph = Glyph.Settings,
+                    iconTint = IsleColors.Violet,
+                    label = stringResource(R.string.isle_app_version),
+                    value = appUpdateState.currentVersion,
+                    onClick = {
+                        showAppUpdateDialog = true
+                        appUpdateViewModel.check()
+                    },
+                )
                 if (developerMode) {
                     SettingsRow(
                         glyph = Glyph.Settings,
@@ -487,6 +502,25 @@ fun SettingsScreen(
             onDismiss = {
                 firmwareViewModel.reset()
                 showFirmwareDialog = false
+            },
+        )
+    }
+
+    if (showAppUpdateDialog) {
+        AppUpdateDialog(
+            state = appUpdateState,
+            onStartUpdate = { appUpdateViewModel.startDownload() },
+            onInstall = { appUpdateViewModel.launchInstall() },
+            onRetry = {
+                if (appUpdateState.release == null) {
+                    appUpdateViewModel.check()
+                } else {
+                    appUpdateViewModel.startDownload()
+                }
+            },
+            onDismiss = {
+                appUpdateViewModel.reset()
+                showAppUpdateDialog = false
             },
         )
     }

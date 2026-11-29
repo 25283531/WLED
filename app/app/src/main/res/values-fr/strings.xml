@@ -477,4 +477,22 @@
     <string name="isle_fw_failure_upload">Échec de l’écriture sur l’appareil. Vérifiez qu’il est en ligne et réessayez.</string>
     <string name="isle_fw_retry">Réessayer</string>
     <string name="isle_fw_close">Fermer</string>
+    <string name="isle_app_version">Version de l’application</string>
+    <string name="isle_app_update_title">Mise à jour de l’application</string>
+    <string name="isle_app_checking">Recherche de mises à jour…</string>
+    <string name="isle_app_up_to_date">L’application est à jour</string>
+    <string name="isle_app_current_version">Version actuelle</string>
+    <string name="isle_app_new_version">Nouvelle version</string>
+    <string name="isle_app_downloading">Téléchargement de l’installateur %1$d%%</string>
+    <string name="isle_app_ready">Installateur prêt</string>
+    <string name="isle_app_ready_hint">Touchez Installer, le système terminera l’installation.</string>
+    <string name="isle_app_permission_hint">Autorisez d’abord l’installation d’applications inconnues, puis touchez Installer.</string>
+    <string name="isle_app_install">Installer</string>
+    <string name="isle_app_update_now">Mettre à jour</string>
+    <string name="isle_app_done">Installateur système ouvert</string>
+    <string name="isle_app_done_hint">Suivez les instructions à l’écran. L’application sera mise à jour une fois l’installation terminée.</string>
+    <string name="isle_app_failure_check">Impossible de joindre le canal de mise à jour. Vérifiez votre réseau et réessayez.</string>
+    <string name="isle_app_failure_download">Échec du téléchargement. Réessayez.</string>
+    <string name="isle_app_failure_checksum">Échec de la vérification du paquet. Le téléchargement a été supprimé.</string>
+    <string name="isle_app_failure_install">Impossible d’ouvrir l’installateur système. Réessayez.</string>
 </resources>
