@@ -28,9 +28,9 @@ data class CuratedEffect(
 /**
  * 精选灯效配方表。
  *
- * 只收录**少数几个**灯效，而不是给全部 85 个灯效都编一套参数：
- * 参数编多了没有依据，反倒会误导（用户点「壁炉篝火」时不该担心它跑成什么颜色）。
- * 收录标准是 —— 效果本身有代表性、参数调出来确实好看、覆盖四个 mood。
+ * 精选表只负责**产品名、副标题和卡片渐变**；所有灯效的速度/强度/调色板/颜色默认值
+ * 统一由 [EffectCatalog] 的 `default*` 字段提供，避免两处各写一套参数。
+ * 收录标准是 —— 效果本身有代表性、需要更贴合产品的名字，覆盖四个 mood。
  *
  * ## 为什么按名字引用而不是写 id
  *
@@ -107,7 +107,7 @@ object CuratedEffects {
 
     private val byEffectId: Map<Int, CuratedEffect> = all.associateBy { it.effectId }
 
-    /** 按灯效 id 找配方；没有收录则返回 null（调用方按「沿用设备当前值」处理）。 */
+    /** 按灯效 id 找配方；没有收录则返回 null（调用方按 [EffectCatalog] 默认观感处理）。 */
     fun find(effectId: Int): CuratedEffect? = byEffectId[effectId]
 
     private fun Spec.resolve(): CuratedEffect? {

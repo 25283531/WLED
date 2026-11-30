@@ -46,97 +46,221 @@ POPULAR_NAMES = {
     "极光之舞",
 }
 
-# 「音乐律动」：由音频频谱驱动的效果。
-# 按固件实现审计：凡在 FX.cpp 中调用 getAudioData()（无音频硬件时由 simulateSound
-# 兜底）或直接读取 USERMOD_ID_AUDIOREACTIVE 的灯效都算音乐律动，
-# 包括 WLED 传统的 1D audio enhanced 系列。新增灯效时请同步审计，不要只看名字。
+# 「音乐律动」：音频直接决定画面主体的效果。
+# 只收频谱 / 节拍 / 音量包络真正驱动视觉的那一批；音量仅作为亮度辅助、
+# 关掉音乐也能独立成景的老式 1D 效果（Pixelwave、Juggles、Matripix、Plasmoid、
+# 2D Swirl、PS Attractor）不再强行归入。
 MUSIC_IDS = {
-    # 1D audio enhanced（Pixelwave ~ Rocktaves）
-    "FX_MODE_PIXELWAVE", "FX_MODE_JUGGLES", "FX_MODE_MATRIPIX",
-    "FX_MODE_GRAVIMETER", "FX_MODE_PLASMOID", "FX_MODE_PUDDLES",
-    "FX_MODE_WATERFALL", "FX_MODE_FREQPIXELS", "FX_MODE_NOISEFIRE",
-    "FX_MODE_NOISEMOVE", "FX_MODE_GRAVCENTER", "FX_MODE_BLURZ",
-    "FX_MODE_ROCKTAVES",
-    # 粒子频谱
-    "FX_MODE_PS1DGEQ", "FX_MODE_PARTICLEATTRACTOR",
-    # 光屿音频系列
+    # 频谱 / 节拍 / 音量包络驱动
+    "FX_MODE_FREQPIXELS", "FX_MODE_PS1DGEQ",
     "FX_MODE_STAGELIGHT", "FX_MODE_TRIBREATH", "FX_MODE_AUDIOSPIRAL",
     "FX_MODE_SONICPULSE", "FX_MODE_BASSLAVA", "FX_MODE_SPECTRUMLAMP",
     "FX_MODE_AUDIOSOLUTION",
-    # 2D audio enhanced
-    "FX_MODE_2DFUNKYPLANK", "FX_MODE_2DWAVERLY", "FX_MODE_2DSWIRL",
+    # WLED 传统音频效果中，画面主体仍由声音驱动的部分
+    "FX_MODE_NOISEFIRE", "FX_MODE_PUDDLES", "FX_MODE_WATERFALL",
+    "FX_MODE_NOISEMOVE", "FX_MODE_BLURZ", "FX_MODE_ROCKTAVES",
+    "FX_MODE_GRAVIMETER", "FX_MODE_GRAVCENTER",
+    # 2D 频谱 / 声波
+    "FX_MODE_2DFUNKYPLANK", "FX_MODE_2DWAVERLY",
 }
 
-# 中文显示名。没收录的灯效直接用固件英文名，不做机器翻译。
+# 中文显示名：只收录当前固件实际启用的 85 个灯效。
+# 命名原则是「一眼能想到画面」优先，再兼顾一点意境，避免直译造成的生硬感。
 NAME_ZH = {
-    'FX_MODE_2DANALOGCLOCK': '指针时钟', 'FX_MODE_2DBLACKHOLE': '黑洞',
-    'FX_MODE_2DBLOBS': '团块', 'FX_MODE_2DCOLOREDBURSTS': '彩爆', 'FX_MODE_2DCRAZYBEES': '疯狂蜜蜂',
-    'FX_MODE_2DDISTORTIONWAVES': '扭曲波', 'FX_MODE_2DDNA': '基因链', 'FX_MODE_2DDNASPIRAL': '基因螺旋',
-    'FX_MODE_2DDRIFT': '漂移', 'FX_MODE_2DDRIFTROSE': '玫瑰漂移', 'FX_MODE_2DFIRENOISE': '火焰噪声',
-    'FX_MODE_2DFRIZZLES': '蜷曲', 'FX_MODE_2DFUNKYPLANK': '律动板', 'FX_MODE_2DGAMEOFLIFE': '生命游戏',
-    'FX_MODE_2DGHOSTRIDER': '恶灵骑士', 'FX_MODE_2DHIPHOTIC': '催眠',
-    'FX_MODE_2DJULIA': '朱莉娅集', 'FX_MODE_2DLISSAJOUS': '李萨如', 'FX_MODE_2DMATRIX': '数字雨',
-    'FX_MODE_2DMETABALLS': '融球', 'FX_MODE_2DNOISE': '二维噪声', 'FX_MODE_2DOCTOPUS': '章鱼',
-    'FX_MODE_2DPLASMABALL': '等离子球', 'FX_MODE_2DPLASMAROTOZOOM': '旋转缩放', 'FX_MODE_2DPOLARLIGHTS': '极地之光',
-    'FX_MODE_2DPULSER': '脉冲', 'FX_MODE_2DSCROLLTEXT': '动态字幕', 'FX_MODE_2DSINDOTS': '正弦点',
-    'FX_MODE_2DSOAP': '皂泡', 'FX_MODE_2DSPACESHIPS': '飞船', 'FX_MODE_2DSQUAREDSWIRL': '方块漩涡',
-    'FX_MODE_2DSUNRADIATION': '日冕', 'FX_MODE_2DSWIRL': '漩涡', 'FX_MODE_2DTARTAN': '格纹',
-    'FX_MODE_2DWAVERLY': '波涌', 'FX_MODE_2DWAVINGCELL': '波动细胞', 'FX_MODE_ANDROID': '安卓',
-    'FX_MODE_AURORA': '极光', 'FX_MODE_BLINK': '明灭', 'FX_MODE_BLURZ': '模糊',
-    'FX_MODE_BOUNCINGBALLS': '弹跳球', 'FX_MODE_BREATH': '呼吸', 'FX_MODE_CANDLE': '烛光',
-    'FX_MODE_CANDLE_MULTI': '多簇烛光', 'FX_MODE_CHASE_COLOR': '追逐', 'FX_MODE_CHASE_FLASH': '追逐闪白',
-    'FX_MODE_CHASE_FLASH_RANDOM': '乱序追闪', 'FX_MODE_CHASE_RAINBOW_WHITE': '彩虹奔流',
-    'FX_MODE_COLORCLOUDS': '彩云', 'FX_MODE_COLORFUL': '缤纷', 'FX_MODE_COLORTWINKLE': '彩屑闪烁',
-    'FX_MODE_COLORWAVES': '色浪', 'FX_MODE_COLOR_SWEEP': '扫光', 'FX_MODE_COLOR_WIPE': '擦拭',
-    'FX_MODE_COMET': '灯塔', 'FX_MODE_COPY': '复制段落', 'FX_MODE_DISSOLVE': '溶解',
-    'FX_MODE_DYNAMIC': '动感',
-    'FX_MODE_EXPLODING_FIREWORKS': '线型焰火', 'FX_MODE_FAIRY': '绿野迷踪',
-    'FX_MODE_FAIRYTWINKLE': '仙尘闪烁', 'FX_MODE_FIREWORKS': '焰火',
-    'FX_MODE_FIRE_2012': '壁炉篝火',
-    'FX_MODE_FLASH_SPARKLE': '暗夜星屑',
-    'FX_MODE_FLOWSTRIPE': '流光条纹',
-    'FX_MODE_FREQPIXELS': '频谱像素', 'FX_MODE_GLITTER': '碎钻',
-    'FX_MODE_GRADIENT': '渐变', 'FX_MODE_GRAVCENTER': '重力中心', 'FX_MODE_GRAVIMETER': '重力表',
-    'FX_MODE_HALLOWEEN_EYES': '万圣之眼', 'FX_MODE_HEARTBEAT': '心跳', 'FX_MODE_ICU': '监护仪',
-    'FX_MODE_IMAGE': '自定义图片', 'FX_MODE_JUGGLE': '抛球', 'FX_MODE_JUGGLES': '流光飞舞',
-    'FX_MODE_LARSON_SCANNER': '巡航', 'FX_MODE_LIGHTNING': '闪电', 'FX_MODE_LUMI_AURORA': '极光之舞',
-    'FX_MODE_LUMI_FOREST': '林间萤光', 'FX_MODE_LUMI_DUSK': '暮色晚霞', 'FX_MODE_LUMI_POLAR': '极地冰川',
-    'FX_MODE_LUMI_HEARTH': '壁炉火焰', 'FX_MODE_LUMI_LAVA': '熔岩灯', 'FX_MODE_LUMI_CAUSTICS': '深海波光',
-    'FX_MODE_MATRIPIX': '矩阵像素', 'FX_MODE_METEOR': '流星', 'FX_MODE_MIDNOISE': '中段噪声',
-    'FX_MODE_MULTI_COMET': '多重彗尾', 'FX_MODE_MULTI_STROBE': '疾速频闪', 'FX_MODE_NOISE16_1': '噪声 I',
-    'FX_MODE_NOISE16_4': '噪声 IV', 'FX_MODE_NOISEFIRE': '噪声之火',
-    'FX_MODE_NOISEMOVE': '噪声游移', 'FX_MODE_NOISEPAL': '噪声调色', 'FX_MODE_OSCILLATE': '振荡',
-    'FX_MODE_PACIFICA': '深海潮汐', 'FX_MODE_PACMAN': '吃豆人',
-    'FX_MODE_PARTICLEATTRACTOR': '吸引子', 'FX_MODE_PARTICLEBLOBS': '粒子团块', 'FX_MODE_PARTICLEBOX': '盒子',
-    'FX_MODE_PARTICLEFIRE': '火焰', 'FX_MODE_PARTICLEFIREWORKS': '粒子焰火',
-    'FX_MODE_PARTICLEGALAXY': '星海', 'FX_MODE_PARTICLEGHOSTRIDER': '粒子恶灵', 'FX_MODE_PARTICLEIMPACT': '冲击',
-    'FX_MODE_PARTICLEPERLIN': '朦胧噪声', 'FX_MODE_PARTICLEPIT': '球池',
-    'FX_MODE_PARTICLESPRAY': '喷溅', 'FX_MODE_PARTICLEVOLCANO': '火山', 'FX_MODE_PARTICLEVORTEX': '涡旋',
-    'FX_MODE_PARTICLEWATERFALL': '粒子瀑布', 'FX_MODE_PERCENT': '百分比', 'FX_MODE_PERLINMOVE': '柏林游移',
-    'FX_MODE_PIXELS': '像素', 'FX_MODE_PIXELWAVE': '像素波',
-    'FX_MODE_PLASMOID': '等离子团', 'FX_MODE_PS1DGEQ': '线型频谱',
-    'FX_MODE_PS1DSPRAY': '线型喷溅',
-    'FX_MODE_PS1DSPRINGY': '弹簧', 'FX_MODE_PSBALANCE': '线型平衡', 'FX_MODE_PSCHASE': '粒子追逐',
-    'FX_MODE_PSDANCINGSHADOWS': '粒子舞影', 'FX_MODE_PSDRIP': '滴答', 'FX_MODE_PSFIRE1D': '线型火焰',
-    'FX_MODE_PSFIREWORKS1D': '线型粒子焰火', 'FX_MODE_PSHOURGLASS': '沙漏', 'FX_MODE_PSPINBALL': '弹珠',
-    'FX_MODE_PSSPARKLER': '手持烟花', 'FX_MODE_PSSTARBURST': '星芒', 'FX_MODE_PUDDLES': '水洼',
-    'FX_MODE_RAILWAY': '平行线', 'FX_MODE_RAIN': '落雨', 'FX_MODE_RAINBOW': '循环彩', 'FX_MODE_RAINBOW_CYCLE': '七彩流光',
-    'FX_MODE_RANDOM_CHASE': '溪流 II', 'FX_MODE_RANDOM_COLOR': '随机彩', 'FX_MODE_RIPPLE': '涟漪',
-    'FX_MODE_ROCKTAVES': '摇滚波', 'FX_MODE_ROLLINGBALLS': '逐光者',
-    'FX_MODE_RUNNING_LIGHTS': '跑马灯 2', 'FX_MODE_RUNNING_RANDOM': '溪流', 'FX_MODE_SCAN': '扫描',
-    'FX_MODE_SHIMMER': '微光', 'FX_MODE_SINELON': '正弦彗星',
-    'FX_MODE_SLOW_TRANSITION': '缓慢流转', 'FX_MODE_SOLID_GLITTER': '纯色碎钻', 'FX_MODE_SPARKLE': '闪耀',
-    'FX_MODE_SPOTS': '光斑', 'FX_MODE_STARBURST': '逐光', 'FX_MODE_STATIC': '纯色',
-    'FX_MODE_STATIC_PATTERN': '纯色图案', 'FX_MODE_STROBE': '频闪', 'FX_MODE_SUNRISE': '光影之舞',
-    'FX_MODE_TETRIX': '俄罗斯方块', 'FX_MODE_THEATER_CHASE': '跑马灯', 'FX_MODE_TRAFFIC_LIGHT': '红绿灯',
-    'FX_MODE_TRICOLOR_WIPE': '三色擦拭',
-    'FX_MODE_TRI_STATIC_PATTERN': '三色图案', 'FX_MODE_TV_SIMULATOR': '电视雪花', 'FX_MODE_TWINKLE': '星闪',
-    'FX_MODE_TWINKLEFOX': '萤火', 'FX_MODE_TWINKLEUP': '上升星点', 'FX_MODE_TWO_DOTS': '双点',
-    'FX_MODE_WATERFALL': '瀑布', 'FX_MODE_WAVESINS': '波正弦',
-    'FX_MODE_STAGELIGHT': '舞台灯', 'FX_MODE_TRIBREATH': '三频呼吸', 'FX_MODE_AUDIOSPIRAL': '音频螺旋',
-    'FX_MODE_SONICPULSE': '声波脉冲', 'FX_MODE_BASSLAVA': '低频熔岩', 'FX_MODE_SPECTRUMLAMP': '频谱灯',
-    'FX_MODE_AUDIOSOLUTION': '音律溶液',
+    # ── 基础与 1D ──────────────────────────────────────────────
+    "FX_MODE_STATIC": "静谧纯色",
+    "FX_MODE_BLINK": "明灭之间",
+    "FX_MODE_BREATH": "暖阳呼吸",
+    "FX_MODE_RAINBOW": "流光循环",
+    "FX_MODE_RAINBOW_CYCLE": "七彩长虹",
+    "FX_MODE_THEATER_CHASE": "跑马灯",
+    "FX_MODE_RUNNING_LIGHTS": "追光而跑",
+    "FX_MODE_DISSOLVE": "星尘溶解",
+    "FX_MODE_MULTI_STROBE": "疾速频闪",
+    "FX_MODE_CHASE_COLOR": "流光追逐",
+    "FX_MODE_CHASE_FLASH_RANDOM": "乱序惊鸿",
+    "FX_MODE_COLORFUL": "缤纷万象",
+    "FX_MODE_FIREWORKS": "烟火人间",
+    "FX_MODE_GRADIENT": "渐变流光",
+    "FX_MODE_ROLLINGBALLS": "滚珠逐光",
+    "FX_MODE_FAIRY": "绿野迷踪",
+    "FX_MODE_IMAGE": "自定义图片",
+    "FX_MODE_JUGGLE": "抛光弄影",
+    "FX_MODE_COLORWAVES": "彩浪翻涌",
+    "FX_MODE_NOISE16_4": "雾海浮光",
+    "FX_MODE_COLORTWINKLE": "彩屑星闪",
+    "FX_MODE_METEOR": "流星赶月",
+    "FX_MODE_RAILWAY": "铁轨流光",
+    "FX_MODE_RIPPLE": "涟漪轻漾",
+    "FX_MODE_GLITTER": "碎钻微光",
+    "FX_MODE_STARBURST": "星芒逐夜",
+    "FX_MODE_SUNRISE": "晨曦初露",
+    "FX_MODE_PIXELWAVE": "像素涟漪",
+    "FX_MODE_JUGGLES": "流光飞舞",
+    "FX_MODE_MATRIPIX": "像素星河",
+    "FX_MODE_GRAVIMETER": "声压浮标",
+    "FX_MODE_PLASMOID": "等离子团",
+    "FX_MODE_PUDDLES": "声波水洼",
+    "FX_MODE_WATERFALL": "声瀑流泉",
+    "FX_MODE_FREQPIXELS": "频谱像素",
+    "FX_MODE_NOISEFIRE": "噪声之火",
+    "FX_MODE_NOISEMOVE": "声随影动",
+    "FX_MODE_GRAVCENTER": "声压重心",
+    "FX_MODE_BLURZ": "朦胧幻影",
+    "FX_MODE_ROCKTAVES": "摇滚音阶",
+    "FX_MODE_FLOWSTRIPE": "流光条纹",
+    "FX_MODE_PS1DGEQ": "线型频谱",
+    # ── 2D ────────────────────────────────────────────────────
+    "FX_MODE_2DCRAZYBEES": "疯狂蜜蜂",
+    "FX_MODE_2DGHOSTRIDER": "幽影骑士",
+    "FX_MODE_2DBLOBS": "灵团浮游",
+    "FX_MODE_2DSCROLLTEXT": "动态字幕",
+    "FX_MODE_2DDISTORTIONWAVES": "扭曲波纹",
+    "FX_MODE_2DSOAP": "皂泡幻影",
+    "FX_MODE_2DOCTOPUS": "八爪流光",
+    "FX_MODE_2DWAVINGCELL": "波动细胞",
+    "FX_MODE_2DNOISE": "二维噪声",
+    "FX_MODE_2DDNA": "基因链",
+    "FX_MODE_2DMATRIX": "数字雨",
+    "FX_MODE_2DMETABALLS": "融球幻境",
+    "FX_MODE_2DFUNKYPLANK": "律动光板",
+    "FX_MODE_2DPULSER": "脉冲心跳",
+    "FX_MODE_2DDRIFT": "星云漂移",
+    "FX_MODE_2DWAVERLY": "声之波纹",
+    "FX_MODE_2DSUNRADIATION": "日冕辐射",
+    "FX_MODE_2DCOLOREDBURSTS": "彩光迸发",
+    "FX_MODE_2DJULIA": "朱莉娅集",
+    "FX_MODE_2DGAMEOFLIFE": "生命游戏",
+    "FX_MODE_2DTARTAN": "格纹呢喃",
+    "FX_MODE_2DPOLARLIGHTS": "极地漫游",
+    "FX_MODE_2DSWIRL": "流光旋涡",
+    "FX_MODE_2DLISSAJOUS": "李萨如曲线",
+    "FX_MODE_2DFRIZZLES": "蜷曲星火",
+    "FX_MODE_2DHIPHOTIC": "催眠漩涡",
+    "FX_MODE_2DSINDOTS": "正弦光点",
+    "FX_MODE_2DDNASPIRAL": "基因螺旋",
+    "FX_MODE_2DBLACKHOLE": "黑洞引力",
+    "FX_MODE_PARTICLEPERLIN": "朦胧噪声",
+    "FX_MODE_PARTICLEBOX": "光盒",
+    "FX_MODE_PARTICLEATTRACTOR": "粒子吸引子",
+    "FX_MODE_COLORCLOUDS": "彩云",
+    # ── 光屿自研 ──────────────────────────────────────────────
+    "FX_MODE_LUMI_AURORA": "极光之舞",
+    "FX_MODE_LUMI_FOREST": "林间萤光",
+    "FX_MODE_LUMI_CAUSTICS": "深海波光",
+    "FX_MODE_STAGELIGHT": "舞台灯",
+    "FX_MODE_TRIBREATH": "三频呼吸",
+    "FX_MODE_AUDIOSPIRAL": "音律螺旋",
+    "FX_MODE_SONICPULSE": "声波脉冲",
+    "FX_MODE_BASSLAVA": "低频熔岩",
+    "FX_MODE_SPECTRUMLAMP": "频谱灯",
+    "FX_MODE_AUDIOSOLUTION": "音律溶液",
 }
+
+# 每个灯效点开时的默认观感。用户手动调过之后不再跟随设备当前值，
+# 避免「上一个灯效的速度/强度/颜色」把敏感灯效直接带跑偏。
+# 值为 (速度, 强度, 调色板名) 或 (速度, 强度, 调色板名, [三个颜色])。
+DEFAULT_COLORS = [0xFFD9A0, 0x7FE7FF, 0xFF7AC8]  # 暖金 / 冰青 / 柔粉
+
+DEFAULTS = {
+    "Solid": (0, 128, "Color 1", [0xFFD9A0, 0x7FE7FF, 0xFF7AC8]),
+    "Blink": (128, 128, "Color 1"),
+    "Breathe": (45, 60, "Color 1"),
+    "Colorloop": (100, 180, "Default"),
+    "Rainbow": (120, 200, "Rainbow"),
+    "Theater": (150, 128, "Color 1"),
+    "Running": (150, 128, "Color 1"),
+    "Dissolve": (120, 160, "Rainbow"),
+    "Strobe Mega": (200, 200, "Color 1"),
+    "Chase": (150, 180, "Color 1"),
+    "Chase Flash Rnd": (150, 160, "Default"),
+    "Colorful": (120, 180, "Rainbow"),
+    "Fireworks": (160, 200, "Fire"),
+    "Gradient": (100, 160, "Default"),
+    "Rolling Balls": (120, 128, "Rainbow"),
+    "Fairy": (100, 150, "Default"),
+    "Image": (0, 128, "Default"),
+    "Juggle": (120, 150, "Default"),
+    "Colorwaves": (100, 160, "Rainbow"),
+    "Noise 4": (90, 150, "Aurora"),
+    "Colortwinkles": (100, 150, "Rainbow"),
+    "Meteor": (150, 160, "Ocean"),
+    "Railway": (130, 128, "Color 1"),
+    "Ripple": (100, 160, "Ocean"),
+    "Glitter": (140, 180, "Color 1"),
+    "Fireworks Starburst": (160, 200, "Fire"),
+    "Sunrise": (80, 150, "Sunset"),
+    "Pixelwave": (130, 160, "Default"),
+    "Juggles": (120, 150, "Default"),
+    "Matripix": (140, 160, "Default"),
+    "Gravimeter": (150, 160, "Default"),
+    "Plasmoid": (120, 150, "Default"),
+    "Puddles": (110, 160, "Ocean"),
+    "Waterfall": (150, 180, "Ocean"),
+    "Freqpixels": (128, 180, "Default", [0x00F5FF, 0x1E78FF, 0xAF28FF]),
+    "Noisefire": (120, 180, "Fire"),
+    "Noisemove": (110, 160, "Rainbow"),
+    "Gravcenter": (150, 160, "Default"),
+    "Blurz": (120, 160, "Rainbow"),
+    "Rocktaves": (128, 180, "Rainbow"),
+    "Flow Stripe": (140, 160, "Rainbow"),
+    "PS GEQ 1D": (128, 190, "Rainbow"),
+    "Crazy Bees": (130, 160, "Default"),
+    "Ghost Rider": (120, 170, "Fire"),
+    "Blobs": (110, 150, "Default"),
+    "Scrolling Text": (120, 128, "Default"),
+    "Distortion Waves": (110, 150, "Aurora"),
+    "Soap": (100, 150, "Default"),
+    "Octopus": (110, 150, "Default"),
+    "Waving Cell": (100, 150, "Default"),
+    "Noise2D": (100, 150, "Ocean"),
+    "DNA": (100, 160, "Aurora"),
+    "Matrix": (130, 170, "Forest"),
+    "Metaballs": (100, 150, "Lava"),
+    "Funky Plank": (140, 180, "Rainbow"),
+    "Pulser": (100, 160, "Default"),
+    "Drift": (100, 150, "Ocean"),
+    "Waverly": (110, 160, "Aurora"),
+    "Sun Radiation": (100, 160, "Fire"),
+    "Colored Bursts": (140, 190, "Rainbow"),
+    "Julia": (90, 160, "Magenta"),
+    "Game Of Life": (120, 150, "Forest"),
+    "Tartan": (100, 150, "Default"),
+    "Polar Lights": (95, 150, "Aurora"),
+    "Swirl": (120, 160, "Ocean"),
+    "Lissajous": (100, 150, "Default"),
+    "Frizzles": (150, 190, "Fire"),
+    "Hiphotic": (100, 160, "Default"),
+    "Sindots": (120, 150, "Rainbow"),
+    "DNA Spiral": (100, 160, "Aurora"),
+    "Black Hole": (90, 170, "Magenta"),
+    "PS Fuzzy Noise": (100, 160, "Default"),
+    "PS Box": (100, 150, "Default"),
+    "PS Attractor": (100, 160, "Default"),
+    "Color Clouds": (100, 160, "Default"),
+    "极光之舞": (115, 140, "Aurora"),
+    "Lumi Forest": (100, 150, "Forest"),
+    "Lumi Caustics": (90, 150, "Ocean"),
+    "Stage Light": (128, 192, "Colors Only", [0xFFFFFF, 0xFFFFFF, 0xFFFFFF]),
+    "Tri-band Breath": (128, 160, "Colors Only", [0xFF7020, 0x30FF90, 0x5080FF]),
+    "Audio Spiral": (128, 150, "Colors Only", [0xF56E0F, 0x1491FF, 0xFFFFFF]),
+    "Sonic Pulse": (128, 160, "Colors Only", [0x2060FF, 0x00E5FF, 0x66FFFF]),
+    "Bass Lava": (100, 160, "Colors Only", [0xFFA523, 0xA50E1C, 0x1A083A]),
+    "Spectrum Lamp": (128, 170, "Colors Only", [0xFF4020, 0x20FF80, 0x4060FF]),
+    "Audio Solution": (128, 160, "Colors Only", [0x00F5FF, 0xF5A623, 0x1A083A]),
+}
+
+
+def default_of(entry: dict):
+    """返回 (速度, 强度, 调色板名, 颜色列表)。每个启用灯效都必须有一条默认值。"""
+    value = DEFAULTS.get(entry["name"])
+    if value is None:
+        print(f"警告: 灯效「{entry['name']}」缺少默认观感，已回落到通用默认值", file=sys.stderr)
+        return 128, 128, "Default", DEFAULT_COLORS
+    if len(value) == 3:
+        return value[0], value[1], value[2], DEFAULT_COLORS
+    return value[0], value[1], value[2], value[3]
+
 
 CATEGORY_CONST = {
     "ONE_D": "ONE_D",
@@ -215,6 +339,10 @@ def main() -> int:
         " * @property mood 律动胶囊的分组，见 [EffectMood]。",
         " * @property isPopular 是否列入「常用」。",
         " * @property preview 预览 GIF 的资源名（assets/effect_previews/<preview>.gif），即效果 id。",
+        " * @property defaultSpeed 点选该灯效时下发的默认速度（0..255）。",
+        " * @property defaultIntensity 点选该灯效时下发的默认强度（0..255）。",
+        " * @property defaultPalette 默认调色板的固件名，运行时经 [PaletteCatalog] 反查 id。",
+        " * @property defaultColors 默认的三个颜色槽，`0xRRGGBB`。",
         " * @property hidden 为 true 时仅保留 id 映射，不出现在灯效库、筛选与快捷卡片中。",
         " */",
         "data class EffectInfo(",
@@ -223,6 +351,10 @@ def main() -> int:
         "    val nameZh: String,",
         "    val category: EffectCategory,",
         "    val mood: EffectMood,",
+        "    val defaultSpeed: Int,",
+        "    val defaultIntensity: Int,",
+        "    val defaultPalette: String,",
+        "    val defaultColors: List<Int>,",
         "    val isPopular: Boolean,",
         "    val preview: String?,",
         "    val hidden: Boolean = false,",
@@ -247,9 +379,12 @@ def main() -> int:
         preview_literal = kotlin_string(str(idx))
         zh = NAME_ZH.get(entry["fx"], name)
         hidden_literal = ", hidden = true" if name in HIDDEN_NAMES else ""
+        speed, intensity, palette_name, colors = default_of(entry)
+        colors_literal = ", ".join(f"0x{c:06X}" for c in colors)
         lines.append(
             f"        EffectInfo({idx}, {kotlin_string(name)}, {kotlin_string(zh)}, "
             f"EffectCategory.{CATEGORY_CONST[category]}, EffectMood.{mood_of(entry)}, "
+            f"{speed}, {intensity}, {kotlin_string(palette_name)}, listOf({colors_literal}), "
             f"{popular}, {preview_literal}{hidden_literal}),"
         )
 
@@ -291,10 +426,13 @@ def main() -> int:
         key = mood_of(entry)
         moods[key] = moods.get(key, 0) + 1
     missing_zh = [e["name"] for e in effects if e["fx"] not in NAME_ZH]
+    missing_defaults = [e["name"] for e in effects if e["name"] not in DEFAULTS]
     print(f"共 {len(effects)} 个灯效: {counts}, 常用 {len(POPULAR_NAMES)}, 预览 {len(effects)}")
     print(f"律动模式: {moods}")
     if missing_zh:
         print(f"未收录中文名: {missing_zh}", file=sys.stderr)
+    if missing_defaults:
+        print(f"缺少默认观感: {missing_defaults}", file=sys.stderr)
     return 0
 
 

@@ -36,14 +36,14 @@ class EffectFiltersTest {
     }
 
     @Test
-    fun `音乐律动覆盖固件中所有音频效果`() {
-        // 固件里调用 getAudioData() 或读取 AUDIOREACTIVE 的效果，必须全部归入「音乐律动」。
+    fun `音乐律动只覆盖声音驱动画面主体的效果`() {
+        // 只收频谱 / 节拍 / 音量包络真正决定画面主体的效果；
+        // 音量仅作亮度辅助的 Pixelwave、Juggles、Matripix、Plasmoid、Swirl、PS Attractor 不算。
         val audioNames = setOf(
-            "Pixelwave", "Juggles", "Matripix", "Gravimeter", "Plasmoid", "Puddles",
-            "Waterfall", "Freqpixels", "Noisefire", "Noisemove", "Gravcenter", "Blurz",
-            "Rocktaves", "PS GEQ 1D", "Stage Light", "Tri-band Breath", "Audio Spiral",
-            "Sonic Pulse", "Bass Lava", "Spectrum Lamp", "Audio Solution",
-            "Funky Plank", "Waverly", "Swirl", "PS Attractor",
+            "Gravimeter", "Puddles", "Waterfall", "Freqpixels", "Noisefire", "Noisemove",
+            "Gravcenter", "Blurz", "Rocktaves", "PS GEQ 1D", "Funky Plank", "Waverly",
+            "Stage Light", "Tri-band Breath", "Audio Spiral", "Sonic Pulse", "Bass Lava",
+            "Spectrum Lamp", "Audio Solution",
         )
         val music = filterEffects(all, EffectFilter.MUSIC, "")
         assertEquals(audioNames, music.map { it.name }.toSet())

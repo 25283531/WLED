@@ -121,16 +121,39 @@ class EffectRecipeTest {
     }
 
     @Test
-    fun buildEffectSegment_keepsDeviceValuesForUncuratedEffect() {
+    fun everyEffectHasValidDefaultSettings() {
+        EffectCatalog.all.forEach { effect ->
+            assertTrue(effect.defaultSpeed in 0..255, "「${effect.nameZh}」默认速度越界")
+            assertTrue(effect.defaultIntensity in 0..255, "「${effect.nameZh}」默认强度越界")
+            assertNotNull(
+                PaletteCatalog.byName(effect.defaultPalette),
+                "「${effect.nameZh}」默认调色板不存在：${effect.defaultPalette}",
+            )
+            assertEquals(3, effect.defaultColors.size, "「${effect.nameZh}」应有三个默认颜色槽")
+        }
+    }
+
+    @Test
+    fun buildEffectSegment_usesCatalogDefaultsInsteadOfDeviceValues() {
         val uncurated = EffectCatalog.all.first { CuratedEffects.find(it.id) == null }
-        val segment = Segment(effect = 1, effectSpeed = 200, effectIntensity = 10, palette = 3)
+        val segment = Segment(
+            effect = 1,
+            effectSpeed = 200,
+            effectIntensity = 10,
+            palette = 3,
+            colors = listOf(listOf(1, 2, 3)),
+        )
 
         val result = buildEffectSegment(segment, uncurated.id)
 
         assertEquals(uncurated.id, result.effect)
-        assertEquals(200, result.effectSpeed)
-        assertEquals(10, result.effectIntensity)
-        assertEquals(3, result.palette)
+        assertEquals(uncurated.defaultSpeed, result.effectSpeed)
+        assertEquals(uncurated.defaultIntensity, result.effectIntensity)
+        assertEquals(PaletteCatalog.byName(uncurated.defaultPalette)!!.id, result.palette)
+        assertEquals(
+            uncurated.defaultColors.map { listOf((it shr 16) and 0xFF, (it shr 8) and 0xFF, it and 0xFF) },
+            result.colors,
+        )
     }
 
     @Test

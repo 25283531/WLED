@@ -11,10 +11,13 @@ import ca.cgagnier.wlednativeandroid.model.wledapi.Segment
  *
  * 1. **收藏快照** —— 用户自己调过并存下来的那套参数，最权威。
  * 2. **精选配方** —— 该灯效在 [CuratedEffects] 里有推荐参数时套用。
- * 3. **设备当前值** —— 以上都没有时原样保留，不动用户已经调好的参数。
+ * 3. **灯效默认观感** —— [EffectCatalog] 为每个灯效固化的默认速度/强度/调色板/颜色。
  *
- * 顺序不能反：先套精选、再让收藏快照覆盖。这样「收藏过但当时没记下速度」的灯效，
- * 既保住了收藏时的观感（颜色/调色板），又不会把精选的速度顶掉。
+ * 关键点：**不再沿用设备当前值**。上一个灯效的速度、强度、颜色对敏感灯效影响极大，
+ * 只差几个参数就可能完全变样；点选灯效时先落到该灯效的默认观感，用户再手动微调。
+ *
+ * 顺序不能反：先套默认/精选、再让收藏快照覆盖。这样「收藏过但当时没记下速度」的灯效，
+ * 既保住了收藏时的观感（颜色/调色板），又不会把推荐的速度顶掉。
  *
  * 抽成函数是为了让首页快捷卡片和灯效库点卡片走同一套逻辑 —— 两处以前各写各的，
  * 很容易出现「首页能恢复参数、灯效库不能」这种不一致。
@@ -25,6 +28,17 @@ fun buildEffectSegment(
     favorite: FavoriteEffect? = null,
 ): Segment {
     var result = segment.copy(effect = effectId)
+    // 先落到该灯效的默认观感，彻底切断上一个灯效的参数残留。
+    EffectCatalog.find(effectId)?.let { effect ->
+        result = result.copy(
+            effectSpeed = effect.defaultSpeed,
+            effectIntensity = effect.defaultIntensity,
+            palette = PaletteCatalog.byName(effect.defaultPalette)?.id ?: result.palette,
+            colors = effect.defaultColors.map { rgb ->
+                listOf((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
+            },
+        )
+    }
     // 舞台灯的频段掩码与配色存放在 c1 / col[0..2]，其它效果也会占用这些字段；
     // 从其它效果切到舞台灯时恢复默认观感（只关联低频、白色光），
     // 同一效果内的调整保持不变，收藏快照仍会覆盖颜色。

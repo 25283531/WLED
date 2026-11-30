@@ -43,11 +43,11 @@ WLED_FONT_FILE = os.path.join(ROOT, "firmware", "wled00", "src", "font", "font_5
 
 # ------------------------------------------------------------------ 画布
 W, H = 32, 18
-CELL = 4
+CELL = 8
 FRAMES, FPS = 16, 12
 CANVAS_W, CANVAS_H = W * CELL, H * CELL
 BG = (6, 7, 10)
-SAVE_COLORS = 40
+SAVE_COLORS = 56
 
 Grid = list  # list[list[(r,g,b)]]
 
@@ -807,126 +807,146 @@ def draw_text(grid, s: str, x0: int, y0: int, color, bold: bool = True):
 
 
 # ------------------------------------------------------------------ 效果表
+def r_stage_light(t):
+    """舞台灯：按节拍整屏爆闪，低/中/高频各对应一种颜色。"""
+    colors = [(255, 70, 50), (70, 255, 150), (80, 140, 255)]
+    step = int(t * 8)
+    phase = (t * 8) % 1.0
+    env = max(0.0, 1.0 - phase / 0.6) ** 2
+    color = colors[step % 3]
+    return from_strip(lambda i, n: dim(color, env))
+
+
+def r_tribreath(t):
+    """三频呼吸：低/中/高三段音柱自下而上堆叠，高度随节拍起伏。"""
+    colors = [ORANGE, (48, 255, 144), (80, 128, 255)]
+    band_h = H // 3
+    levels = [
+        0.55 + 0.45 * math.sin(t * 2 * math.pi * 1.1),
+        0.45 + 0.45 * math.sin(t * 2 * math.pi * 1.5 + 2.0),
+        0.50 + 0.45 * math.sin(t * 2 * math.pi * 1.9 + 4.0),
+    ]
+    grid = empty()
+    for band in range(3):
+        lit = max(0, int(band_h * levels[band]))
+        for k in range(lit):
+            y = H - 1 - (band * band_h + k)
+            if 0 <= y < H:
+                for x in range(W):
+                    grid[y][x] = colors[band]
+    return grid
+
+
+def r_spectrum_lamp(t):
+    """频谱灯：中心高频、两侧中频、最外缘低频的镜像音柱。"""
+    colors = [(255, 64, 32), (32, 255, 128), (64, 96, 255)]
+    levels = [
+        0.55 + 0.45 * math.sin(t * 2 * math.pi * 1.0),
+        0.45 + 0.45 * math.sin(t * 2 * math.pi * 1.4 + 1.5),
+        0.50 + 0.45 * math.sin(t * 2 * math.pi * 1.8 + 3.0),
+    ]
+    grid = empty()
+    center = (W - 1) / 2
+    for x in range(W):
+        u = abs(x - center) / max(0.5, center)
+        band = 2 if u < 0.25 else (1 if u < 0.75 else 0)
+        h = int(H * levels[band])
+        for y in range(H):
+            if y >= H - h:
+                grid[y][x] = colors[band]
+    return grid
+
+
 def build_effects() -> dict:
     """name -> 渲染函数。键是固件效果名（effects_enabled.json），灯效重编号后无需再改本表。"""
     fx = {
+        # ── 基础与 1D ──────────────────────────────────────────
         "Solid": lambda t: r_solid(t, WARM),
         "Blink": lambda t: r_blink(t, WARM, 1.2),
         "Breathe": lambda t: r_breathe(t, (255, 205, 140), 1.2),
         "Colorloop": lambda t: r_hue_cycle(t, 1.2),
         "Rainbow": lambda t: r_rainbow(t, 1.0, 1.5),
-        "Fade": lambda t: r_breathe(t, hsv(t), 0.8),
         "Theater": lambda t: r_chase(t, WARM, 2, 6, 2),
         "Running": lambda t: r_dots(t, [WARM], 1, 3, 6),
-        "Dissolve": lambda t: r_noise_flow(t, RAINBOW_STOPS, 0.1, 1.5, 6),
+        "Dissolve": lambda t: r_noise_flow(t, RAINBOW_STOPS, 0.10, 1.5, 6),
         "Strobe Mega": lambda t: r_strobe(t, WHITE, 9),
         "Chase": lambda t: r_chase(t, ORANGE, 4, 3, 2),
         "Chase Flash Rnd": lambda t: r_twinkle(t, [WARM, CYAN], 0.3, 8),
         "Colorful": lambda t: r_twinkle(t, [RED, GREEN, BLUE, WARM, PINK], 0.4, 9),
         "Fireworks": lambda t: r_fireworks(t, 11),
-        "Fire Flicker": lambda t: r_candle(t, 3),
         "Gradient": lambda t: r_gradient_flow(t, [0.0, RED, 0.5, PINK, 1.0, BLUE], 1),
         "Rolling Balls": lambda t: r_bouncing(t, [RED, GREEN, BLUE, WARM], 4, 31),
         "Fairy": lambda t: r_twinkle(t, [WARM, PINK, CYAN], 0.25, 14),
         "Image": lambda t: r_image(t),
-        "Chase 3": lambda t: r_chase(t, CYAN, 3, 3, 2),
-        "Tri Fade": lambda t: r_wipe_tri(t, 0),
         "Juggle": lambda t: r_dots(t, [WARM, CYAN, PINK], 3, 18, 4),
-        "Palette": lambda t: r_gradient_flow(t, RAINBOW_STOPS, 0.6),
         "Colorwaves": lambda t: r_noise_flow(t, RAINBOW_STOPS, 0.14, 1.6, 13),
-        "Fill Noise": lambda t: r_breathe(t, PINK, 2.0),
         "Noise 4": lambda t: r_noise_flow(t, AURORA_STOPS, 0.25, 0.8, 20),
-        "Colortwinkles": lambda t: r_noise_flow(t, OCEAN_STOPS, 0.3, 0.9, 21),
-        "Lake": lambda t: r_twinkle(t, [RED, GREEN, BLUE, WARM, PINK, CYAN], 0.3, 22),
-        "Meteor": lambda t: r_noise_flow(t, OCEAN_STOPS, 0.05, 0.5, 23),
-        "Copy Segment": lambda t: r_comet(t, WARM, 16, 1.5, 1),
-        "Railway": lambda t: r_solid(t, WARM),
-        "Ripple": lambda t: r_chase(t, WARM, 2, 8, 4),
-        "Twinklefox": lambda t: r_ripple_strip(t),
-        "Glitter": lambda t: r_dots(t, [WARM, CYAN, PINK], 4, 25, 4),
-        "Fireworks Starburst": lambda t: r_candle(t, 34),
-        "Bouncing Balls": lambda t: r_fireworks(t, 27),
-        "Popcorn": lambda t: r_comet(t, WARM, 12, 1.6, 1),
-        "Drip": lambda t: r_sparkle(t, (255, 230, 160), 0.12, 36),
-        "Plasma": lambda t: r_rain(t, CYAN, 8, 37),
-        "Sunrise": lambda t: r_sparkle(t, WARM, 0.07, 30),
-        "Phased": lambda t: r_gradient_flow(t, [0.0, (40, 0, 10), 0.5, (200, 60, 20), 0.85, (255, 190, 120), 1.0, (255, 250, 230)], -0.5),
-        "Sine": lambda t: r_noise_flow(t, RAINBOW_STOPS, 0.18, 1.2, 42),
-        "Flow": lambda t: r_sine_wave(t),
-        "Chunchun": lambda t: r_gradient_flow(t, AURORA_STOPS, 1.4),
-        "Dancing Shadows": lambda t: r_bouncing(t, [PINK, WARM], 2, 43),
-        "Washing Machine": lambda t: r_noise_flow(t, [0.0, (10, 6, 20), 0.6, (90, 40, 160), 1.0, (240, 200, 255)], 0.08, 1.0, 33),
-        "Blends": lambda t: r_zoom(t, VIOLET),
+        "Colortwinkles": lambda t: r_twinkle(t, [WARM, CYAN, PINK, VIOLET], 0.3, 21),
+        "Meteor": lambda t: r_comet(t, WARM, 12, 1.5, 1),
+        "Railway": lambda t: r_dots(t, [WARM, CYAN], 2, 26, 2),
+        "Ripple": lambda t: r_ripple(t, CYAN, 1.5),
+        "Glitter": lambda t: r_sparkle(t, WHITE, 0.12, 25),
+        "Fireworks Starburst": lambda t: r_fireworks(t, 34),
+        "Sunrise": lambda t: r_gradient_flow(t, [0.0, (30, 4, 10), 0.5, (200, 60, 20), 0.85, (255, 190, 120), 1.0, (255, 250, 230)], -0.5),
+        "Pixelwave": lambda t: r_pixels(t),
+        "Juggles": lambda t: r_dots(t, [WARM, CYAN, PINK], 4, 44, 5),
+        "Matripix": lambda t: r_comet(t, CYAN, 16, 2.0, 2),
+        "Gravimeter": lambda t: r_percent_bar(t, VIOLET),
+        "Plasmoid": lambda t: r_plasma(t, 1.0, 0.62, 0.9),
+        "Puddles": lambda t: r_ripple(t, CYAN, 1.0),
+        "Waterfall": lambda t: r_rain2d(t, (120, 200, 255)),
+        "Freqpixels": lambda t: r_freq_pixels(t),
+        "Noisefire": lambda t: r_fire(t, 49, 1.2),
+        "Noisemove": lambda t: r_noise_flow(t, RAINBOW_STOPS, 0.16, 1.8, 44),
+        "Gravcenter": lambda t: r_percent_bar(t, ORANGE),
+        "Blurz": lambda t: r_blobs(t, 1.3, 66),
+        "Rocktaves": lambda t: r_bars(t, [CYAN, WARM, PINK], 69, 12),
+        "Flow Stripe": lambda t: r_chase_rainbow(t),
+        "PS GEQ 1D": lambda t: r_bars(t, [CYAN, GREEN, VIOLET, PINK], 73, 16),
+        # ── 2D ────────────────────────────────────────────────
         "Crazy Bees": lambda t: r_dots2d(t, [CYAN, VIOLET], 4, 60),
         "Ghost Rider": lambda t: r_dots2d(t, [WARM, PINK], 6, 61),
-        "Blobs": lambda t: r_waves(t, [0.0, (8, 4, 16), 0.6, (140, 30, 60), 1.0, (255, 170, 120)], 1.1),
-        "Scrolling Text": lambda t: r_blobs(t, 0.8, 62),
-        "Distortion Waves": lambda t: r_spiral(t, 0.8),
+        "Blobs": lambda t: r_blobs(t, 1.0, 29),
+        "Scrolling Text": lambda t: r_text_scroll(t, "光屿", WARM),
+        "Distortion Waves": lambda t: r_waves(t, AURORA_STOPS, 1.2),
         "Soap": lambda t: r_waves(t, AURORA_STOPS, 2.0),
         "Octopus": lambda t: r_blobs(t, 0.6, 74),
         "Waving Cell": lambda t: r_spiral(t, 0.7),
-        "Pixels": lambda t: r_waves(t, AURORA_STOPS, 1.1),
-        "Pixelwave": lambda t: r_pixels(t),
-        "Juggles": lambda t: r_sine_wave(t),
-        "Matripix": lambda t: r_dots(t, [WARM, CYAN, PINK], 4, 44, 5),
-        "Gravimeter": lambda t: r_wipe(t, VIOLET, 2),
-        "Plasmoid": lambda t: r_percent_bar(t, VIOLET),
-        "Puddles": lambda t: r_noise_flow(t, [0.0, (10, 4, 30), 0.5, (120, 40, 200), 1.0, (200, 240, 255)], 0.1, 1.4, 45),
-        "Midnoise": lambda t: r_noise_flow(t, OCEAN_STOPS, 0.07, 0.9, 46),
-        "Waterfall": lambda t: r_noise_flow(t, AURORA_STOPS, 0.2, 1.4, 47),
-        "Freqpixels": lambda t: r_freq_pixels(t),
-        "Noisefire": lambda t: r_bars_2d(t, 49),
-        "Noisemove": lambda t: r_bars_2d(t, 63),
-        "Noise2D": lambda t: r_rain(t, (120, 200, 255), 16, 50),
-        "PacMan": lambda t: r_noise2d(t, AURORA_STOPS, 64),
-        "DNA": lambda t: r_noise2d(t, AURORA_STOPS, 54),
-        "Matrix": lambda t: r_ripple(t, CYAN, 1.5),
-        "Metaballs": lambda t: r_noise2d(t, FIRE_STOPS, 65),
-        "Gravcenter": lambda t: r_spiral(t, 1.6),
-        "Funky Plank": lambda t: r_pacman(t),
-        "Pulser": lambda t: r_matrix(t),
-        "Blurz": lambda t: r_blobs(t, 1.3, 66),
-        "Drift": lambda t: r_bars_2d(t, 55),
-        "Waverly": lambda t: r_blobs(t, 1.0, 56),
-        "Sun Radiation": lambda t: r_bars_2d(t, 57),
-        "Colored Bursts": lambda t: r_bars_2d(t, 67),
-        "Julia": lambda t: r_sparkle2d(t, WHITE, 0.05, 59),
-        "Game Of Life": lambda t: r_radial(t, PINK, 1.4),
-        "Tartan": lambda t: r_noise2d(t, [0.0, (20, 10, 40), 1.0, (200, 160, 255)], 58),
-        "Polar Lights": lambda t: r_noise2d(t, OCEAN_STOPS, 68),
-        "Swirl": lambda t: r_waves(t, OCEAN_STOPS, 1.8),
-        "Lissajous": lambda t: r_radial(t, WARM, 1.0),
+        "Noise2D": lambda t: r_noise2d(t, AURORA_STOPS, 45, 0.35),
+        "DNA": lambda t: r_spiral(t, 1.2),
+        "Matrix": lambda t: r_matrix(t),
+        "Metaballs": lambda t: r_blobs(t, 1.2, 48),
+        "Funky Plank": lambda t: r_bars_2d(t, 50),
+        "Pulser": lambda t: r_radial(t, PINK, 1.4),
+        "Drift": lambda t: r_noise_flow(t, OCEAN_STOPS, 0.12, 1.0, 53),
+        "Waverly": lambda t: r_waves(t, AURORA_STOPS, 1.0),
+        "Sun Radiation": lambda t: r_radial(t, WARM, 1.2),
+        "Colored Bursts": lambda t: r_fireworks(t, 56),
+        "Julia": lambda t: r_plasma(t, 0.8, 0.75, 0.9),
+        "Game Of Life": lambda t: r_life(t, 58),
+        "Tartan": lambda t: r_tartan(t, 0.8),
+        "Polar Lights": lambda t: r_waves(t, AURORA_STOPS, 1.4),
+        "Swirl": lambda t: r_spiral(t, 1.8),
+        "Lissajous": lambda t: r_lissajous(t, VIOLET, 3),
         "Frizzles": lambda t: r_fireworks(t, 69),
-        "Flow Stripe": lambda t: r_life(t, 70),
-        "Hiphotic": lambda t: r_tartan(t, 0.6),
-        "Sindots": lambda t: r_noise2d(t, AURORA_STOPS, 71),
+        "Hiphotic": lambda t: r_spiral(t, 1.4),
+        "Sindots": lambda t: r_sine_wave(t),
         "DNA Spiral": lambda t: r_spiral(t, 1.2),
-        "Black Hole": lambda t: r_lissajous(t, VIOLET, 3),
-        "Wavesins": lambda t: r_noise2d(t, RAINBOW_STOPS, 72),
-        "Rocktaves": lambda t: r_radial(t, CYAN, 1.6),
-        "PS Vortex": lambda t: r_spiral(t, 1.0),
-        "PS Fuzzy Noise": lambda t: r_zoom(t, (120, 40, 220)),
-        "PS Ballpit": lambda t: r_waves(t, AURORA_STOPS, 1.2),
-        "PS Box": lambda t: r_waves(t, OCEAN_STOPS, 1.5),
-        "PS Attractor": lambda t: r_bars_2d(t, 75),
-        "PS Spray": lambda t: r_fireworks(t, 78),
-        "PS Ghost Rider": lambda t: r_spiral(t, 1.8),
-        "PS Blobs": lambda t: r_noise2d(t, [0.0, (14, 10, 24), 1.0, (200, 200, 230)], 79),
-        "PS Dancing Shadows": lambda t: r_lissajous(t, CYAN, 4),
-        "PS Chase": lambda t: r_waves(t, [0.0, (8, 4, 16), 0.6, (140, 30, 60), 1.0, (255, 170, 120)], 1.4),
-        "PS GEQ 1D": lambda t: r_rain2d(t),
-        "PS Springy": lambda t: r_noise2d(t, [0.0, (6, 4, 12), 1.0, (120, 60, 160)], 87),
-        "PS Galaxy": lambda t: r_fireworks(t, 88),
-        "Color Clouds": lambda t: r_sparkle2d(t, (255, 230, 160), 0.07, 89),
-        "极光之舞": lambda t: r_bars_2d(t, 92),
-        "Lumi Forest": lambda t: r_chase_2d(t, WARM),
-        "Lumi Caustics": lambda t: r_radial(t, PINK, 2.4),
-        "Stage Light": lambda t: r_noise2d(t, VIOLET_STOPS, 85),
-        "Tri-band Breath": lambda t: r_noise_flow(t, AURORA_STOPS, 0.06, 1.0, 11),
-        "Audio Spiral": lambda t: r_gradient_flow(t, RAINBOW_STOPS, 0.25),
-        "Sonic Pulse": lambda t: r_clock(t),
-        "Bass Lava": lambda t: r_lumi_aurora(t),
-        "Spectrum Lamp": lambda t: r_lumi_forest(t),
+        "Black Hole": lambda t: r_zoom(t, VIOLET),
+        "PS Fuzzy Noise": lambda t: r_noise2d(t, [0.0, (14, 10, 24), 1.0, (200, 200, 230)], 70, 0.45),
+        "PS Box": lambda t: r_blobs(t, 1.1, 71),
+        "PS Attractor": lambda t: r_lissajous(t, WARM, 4),
+        "Color Clouds": lambda t: r_noise2d(t, AURORA_STOPS, 74, 0.30),
+        # ── 光屿自研 ──────────────────────────────────────────
+        "极光之舞": lambda t: r_lumi_aurora(t, 16),
+        "Lumi Forest": lambda t: r_lumi_forest(t),
+        "Lumi Caustics": lambda t: r_lumi_caustics(t),
+        "Stage Light": lambda t: r_stage_light(t),
+        "Tri-band Breath": lambda t: r_tribreath(t),
+        "Audio Spiral": lambda t: r_spiral(t, 1.6),
+        "Sonic Pulse": lambda t: r_radial(t, (80, 160, 255), 1.8),
+        "Bass Lava": lambda t: r_lumi_lava(t),
+        "Spectrum Lamp": lambda t: r_spectrum_lamp(t),
         "Audio Solution": lambda t: r_solution(t),
     }
     return fx
