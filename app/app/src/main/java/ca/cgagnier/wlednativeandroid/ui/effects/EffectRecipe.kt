@@ -28,22 +28,23 @@ fun buildEffectSegment(
     favorite: FavoriteEffect? = null,
 ): Segment {
     var result = segment.copy(effect = effectId)
+    val stageLightId = StageLight.effectId
+    // 舞台灯的频段掩码与配色存放在 c1 / col[0..2]，同一效果内的手动调整必须保留；
+    // 只有从其它效果切过来时才重置为默认的「只关联低频 + 白色光」。
+    val isStageLight = stageLightId != null && effectId == stageLightId
+    val switchingToStageLight = isStageLight && segment.effect != stageLightId
     // 先落到该灯效的默认观感，彻底切断上一个灯效的参数残留。
     EffectCatalog.find(effectId)?.let { effect ->
         result = result.copy(
             effectSpeed = effect.defaultSpeed,
             effectIntensity = effect.defaultIntensity,
             palette = PaletteCatalog.byName(effect.defaultPalette)?.id ?: result.palette,
-            colors = effect.defaultColors.map { rgb ->
+            colors = if (isStageLight) result.colors else effect.defaultColors.map { rgb ->
                 listOf((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
             },
         )
     }
-    // 舞台灯的频段掩码与配色存放在 c1 / col[0..2]，其它效果也会占用这些字段；
-    // 从其它效果切到舞台灯时恢复默认观感（只关联低频、白色光），
-    // 同一效果内的调整保持不变，收藏快照仍会覆盖颜色。
-    val stageLightId = StageLight.effectId
-    if (stageLightId != null && effectId == stageLightId && segment.effect != stageLightId) {
+    if (switchingToStageLight) {
         result = result.copy(
             custom1 = StageLight.DEFAULT_MASK,
             custom2 = 0,
