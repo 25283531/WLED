@@ -324,6 +324,7 @@
     <string name="isle_search">Search effects</string>
     <string name="isle_search_empty">No matching effect</string>
     <string name="isle_filter_all">All</string>
+    <string name="isle_filter_aurora">Aurora</string>
     <string name="isle_filter_popular">Popular</string>
     <string name="isle_filter_favorite">Favorites</string>
     <string name="isle_filter_art">Art</string>

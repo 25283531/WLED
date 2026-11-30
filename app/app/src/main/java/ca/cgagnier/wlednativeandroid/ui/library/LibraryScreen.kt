@@ -61,7 +61,7 @@ import org.koin.androidx.compose.koinViewModel
 /**
  * 灯效库：一行筛选胶囊 + 搜索 + 星标收藏。
  *
- * 筛选是扁平的一维选择（全部 / 四个律动模式 / 字画 / 收藏 / 常用），
+ * 筛选是扁平的一维选择（全部 / 收藏 / 幻彩 / 音乐律动），
  * 点亮星标后该灯效会同步到首页的 2×2 快捷卡片。
  */
 @Composable
@@ -323,10 +323,7 @@ private fun LibraryCard(
 
 private fun EffectFilter.labelRes(): Int = when (this) {
     EffectFilter.ALL -> R.string.isle_filter_all
-    EffectFilter.POPULAR -> R.string.isle_filter_popular
     EffectFilter.FAVORITE -> R.string.isle_filter_favorite
-    EffectFilter.ONE_D -> R.string.isle_filter_1d
-    EffectFilter.TWO_D -> R.string.isle_filter_2d
-    EffectFilter.AURORA -> R.string.isle_mood_aurora
+    EffectFilter.AURORA -> R.string.isle_filter_aurora
     EffectFilter.MUSIC -> R.string.isle_mood_music
 }

@@ -23,13 +23,6 @@ class EffectFiltersTest {
     }
 
     @Test
-    fun `POPULAR 只返回常用灯效`() {
-        val popular = filterEffects(all, EffectFilter.POPULAR, "")
-        assertTrue(popular.isNotEmpty())
-        assertTrue(popular.all { it.isPopular })
-    }
-
-    @Test
     fun `FAVORITE 只返回收藏中的灯效`() {
         val favorites = setOf(0, 1, all.last().id)
         val result = filterEffects(all, EffectFilter.FAVORITE, "", favorites)
@@ -43,16 +36,18 @@ class EffectFiltersTest {
     }
 
     @Test
-    fun `ONE_D 与 TWO_D 按固件效果类型划分且互斥`() {
-        val oneD = filterEffects(all, EffectFilter.ONE_D, "")
-        val twoD = filterEffects(all, EffectFilter.TWO_D, "")
-        assertTrue(oneD.isNotEmpty())
-        assertTrue(twoD.isNotEmpty())
-        assertTrue(
-            oneD.none { it.id in twoD.map { t -> t.id } },
-            "1D 与 2D 不应有交集",
+    fun `音乐律动覆盖固件中所有音频效果`() {
+        // 固件里调用 getAudioData() 或读取 AUDIOREACTIVE 的效果，必须全部归入「音乐律动」。
+        val audioNames = setOf(
+            "Pixelwave", "Juggles", "Matripix", "Gravimeter", "Plasmoid", "Puddles",
+            "Waterfall", "Freqpixels", "Noisefire", "Noisemove", "Gravcenter", "Blurz",
+            "Rocktaves", "PS GEQ 1D", "Stage Light", "Tri-band Breath", "Audio Spiral",
+            "Sonic Pulse", "Bass Lava", "Spectrum Lamp", "Audio Solution",
+            "Funky Plank", "Waverly", "Swirl", "PS Attractor",
         )
-        assertEquals(all.size, oneD.size + twoD.size)
+        val music = filterEffects(all, EffectFilter.MUSIC, "")
+        assertEquals(audioNames, music.map { it.name }.toSet())
+        assertTrue(music.all { it.mood == EffectMood.MUSIC })
     }
 
     @Test

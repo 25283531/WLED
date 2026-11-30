@@ -66,15 +66,6 @@ object CuratedEffects {
             tagline = "Arctic Tour",
             gradient = listOf(0x1DE9B6, 0x651FFF),
         ),
-        Spec(
-            effectName = "Twinklefox",
-            paletteName = "Random Cycle",
-            speed = 70,
-            intensity = 100,
-            title = "星河微光",
-            tagline = "Starlight",
-            gradient = listOf(0x311B92, 0x80DEEA),
-        ),
 
         // 光屿的招牌灯效：固件自带的「极光之舞」（按英文名反查，槽位变化自动跟随）。
         // 调色板给 Aurora 只是因为它自带完整渐变、不依赖调色板，留一个不冲突的默认值。

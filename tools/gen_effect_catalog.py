@@ -42,17 +42,29 @@ HIDDEN_NAMES = {"Image", "Scrolling Text"}
 POPULAR_NAMES = {
     "Blink", "Breathe", "Colorloop", "Rainbow", "Chase",
     "Fireworks", "Meteor", "Ripple",
-    "Bouncing Balls",
-    "PacMan", "Scrolling Text", "Matrix", "Image",
+    "Scrolling Text", "Matrix", "Image",
     "极光之舞",
 }
 
-# 「音乐律动」：由音频频谱驱动的效果
+# 「音乐律动」：由音频频谱驱动的效果。
+# 按固件实现审计：凡在 FX.cpp 中调用 getAudioData()（无音频硬件时由 simulateSound
+# 兜底）或直接读取 USERMOD_ID_AUDIOREACTIVE 的灯效都算音乐律动，
+# 包括 WLED 传统的 1D audio enhanced 系列。新增灯效时请同步审计，不要只看名字。
 MUSIC_IDS = {
-    "FX_MODE_FREQPIXELS", "FX_MODE_PS1DGEQ",
+    # 1D audio enhanced（Pixelwave ~ Rocktaves）
+    "FX_MODE_PIXELWAVE", "FX_MODE_JUGGLES", "FX_MODE_MATRIPIX",
+    "FX_MODE_GRAVIMETER", "FX_MODE_PLASMOID", "FX_MODE_PUDDLES",
+    "FX_MODE_WATERFALL", "FX_MODE_FREQPIXELS", "FX_MODE_NOISEFIRE",
+    "FX_MODE_NOISEMOVE", "FX_MODE_GRAVCENTER", "FX_MODE_BLURZ",
+    "FX_MODE_ROCKTAVES",
+    # 粒子频谱
+    "FX_MODE_PS1DGEQ", "FX_MODE_PARTICLEATTRACTOR",
+    # 光屿音频系列
     "FX_MODE_STAGELIGHT", "FX_MODE_TRIBREATH", "FX_MODE_AUDIOSPIRAL",
     "FX_MODE_SONICPULSE", "FX_MODE_BASSLAVA", "FX_MODE_SPECTRUMLAMP",
     "FX_MODE_AUDIOSOLUTION",
+    # 2D audio enhanced
+    "FX_MODE_2DFUNKYPLANK", "FX_MODE_2DWAVERLY", "FX_MODE_2DSWIRL",
 }
 
 # 中文显示名。没收录的灯效直接用固件英文名，不做机器翻译。
@@ -114,7 +126,7 @@ NAME_ZH = {
     'FX_MODE_RUNNING_LIGHTS': '跑马灯 2', 'FX_MODE_RUNNING_RANDOM': '溪流', 'FX_MODE_SCAN': '扫描',
     'FX_MODE_SHIMMER': '微光', 'FX_MODE_SINELON': '正弦彗星',
     'FX_MODE_SLOW_TRANSITION': '缓慢流转', 'FX_MODE_SOLID_GLITTER': '纯色碎钻', 'FX_MODE_SPARKLE': '闪耀',
-    'FX_MODE_SPOTS': '光斑', 'FX_MODE_STARBURST': '星爆焰火', 'FX_MODE_STATIC': '纯色',
+    'FX_MODE_SPOTS': '光斑', 'FX_MODE_STARBURST': '逐光', 'FX_MODE_STATIC': '纯色',
     'FX_MODE_STATIC_PATTERN': '纯色图案', 'FX_MODE_STROBE': '频闪', 'FX_MODE_SUNRISE': '光影之舞',
     'FX_MODE_TETRIX': '俄罗斯方块', 'FX_MODE_THEATER_CHASE': '跑马灯', 'FX_MODE_TRAFFIC_LIGHT': '红绿灯',
     'FX_MODE_TRICOLOR_WIPE': '三色擦拭',

@@ -6,6 +6,8 @@
 1. **全部按 32×18 栅格渲染**，不再把 1D 灯效画成一条光带。
    产品是 2D 圆管矩阵，1D 灯效在固件里也是沿 S 形（蛇形）排布铺满整块的，
    画成一行会和实际观感完全不一致。
+   出图时直接把栅格铺满并做插值柔化，**不绘制灯珠方块与间隙**，
+   预览只呈现光效本身，避免出现灯珠布局的格栅。
 2. 文件以效果 id 命名（`<idx>.gif`），id 与固件 `seg.fx` 一一对应，
    避免"名字对得上、图对不上"的错配。
 3. 每个效果一个渲染函数；同一族（追逐 / 噪声 / 频谱 / 火焰 ...）共用实现，
@@ -29,7 +31,7 @@ import os
 import random
 import re
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EFFECTS_FILE = os.path.join(ROOT, "firmware", "effects_enabled.json")
@@ -41,7 +43,7 @@ WLED_FONT_FILE = os.path.join(ROOT, "firmware", "wled00", "src", "font", "font_5
 
 # ------------------------------------------------------------------ 画布
 W, H = 32, 18
-CELL, GAP = 4, 1
+CELL = 4
 FRAMES, FPS = 16, 12
 CANVAS_W, CANVAS_H = W * CELL, H * CELL
 BG = (6, 7, 10)
@@ -1351,17 +1353,19 @@ def r_lumi_rain(t):
 
 # ------------------------------------------------------------------ 出图
 def to_image(grid: Grid) -> Image.Image:
-    img = Image.new("RGB", (CANVAS_W, CANVAS_H), BG)
-    d = ImageDraw.Draw(img)
+    # 先在 32×18 的灯珠矩阵上 1:1 铺色，再双三次插值放大、高斯柔化。
+    # 不绘制灯珠方块和间隙，所以预览里不会出现格栅，只看到连续的光效。
+    small = Image.new("RGB", (W, H), BG)
+    px = small.load()
     for y in range(H):
+        row = grid[y]
         for x in range(W):
-            rgb = grid[y][x]
-            if rgb != (0, 0, 0):
-                x0, y0 = x * CELL + GAP // 2, y * CELL + GAP // 2
-                d.rounded_rectangle([x0, y0, x0 + CELL - GAP, y0 + CELL - GAP], radius=1, fill=rgb)
-    # 扩散罩的柔光：只叠一层，保持灯珠颗粒感的同时让画面不刺眼
-    glow = img.filter(ImageFilter.GaussianBlur(2.6))
-    glow = glow.point(lambda v: int(v * 0.42))
+            px[x, y] = row[x] if row[x] != (0, 0, 0) else BG
+    img = small.resize((CANVAS_W, CANVAS_H), Image.Resampling.BICUBIC)
+    img = img.filter(ImageFilter.GaussianBlur(2.4))
+    # 扩散罩的柔光：叠一层大半径模糊，让画面更像发光体而不是像素块
+    glow = img.filter(ImageFilter.GaussianBlur(7.0))
+    glow = glow.point(lambda v: int(v * 0.55))
     return ImageChops.add(img, glow)
 
 

@@ -141,50 +141,6 @@ static const char _data_FX_MODE_STATIC[] PROGMEM = "Solid";
 /*
  * Copy a segment and perform (optional) color adjustments
  */
-void mode_copy_segment(void) {
-  uint32_t sourceid = SEGMENT.custom3;
-  if (sourceid >= strip.getSegmentsNum() || sourceid == strip.getCurrSegmentId()) { // invalid source
-    SEGMENT.fadeToBlackBy(5); // fade out
-  }
-  Segment& sourcesegment = strip.getSegment(sourceid);
-
-  if (sourcesegment.isActive()) {
-    CRGBW color;
-    if(sourcesegment.is2D()) { // 2D source, note: 2D to 1D just copies the first row (or first column if 'Switch axis' is checked in FX)
-      for (unsigned y = 0; y < SEGMENT.vHeight(); y++) {
-        for (unsigned x = 0; x < SEGMENT.vWidth(); x++) {
-          unsigned sx = x; // source coordinates
-          unsigned sy = y;
-          if(SEGMENT.check1) std::swap(sx, sy); // flip axis
-          if(SEGMENT.check2) {
-            color = strip.getPixelColorXY(sx + sourcesegment.start, sy + sourcesegment.startY); // read from global buffer (reads the last rendered frame)
-          }
-          else {
-            sourcesegment.setDrawDimensions(); // set to source segment dimensions
-            color = sourcesegment.getPixelColorXY(sx, sy); // read from segment buffer
-          }
-          adjust_color(color, SEGMENT.intensity, SEGMENT.custom1, SEGMENT.custom2); // hue shif, sat change, value change
-          SEGMENT.setDrawDimensions(); // reset to current segment dimensions
-          SEGMENT.setPixelColorXY(x, y, color);
-        }
-      }
-    } else { // 1D source, source can be expanded into 2D
-      for (unsigned i = 0; i < SEGMENT.vLength(); i++) {
-        if(SEGMENT.check2) {
-          color = strip.getPixelColorNoMap(i + sourcesegment.start); // read from global buffer (reads the last rendered frame)
-        }
-        else {
-          sourcesegment.setDrawDimensions(); // set to source segment dimensions
-          color = sourcesegment.getPixelColor(i);
-        }
-        adjust_color(color, SEGMENT.intensity, SEGMENT.custom1, SEGMENT.custom2); // hue shif, sat change, value change
-        SEGMENT.setDrawDimensions(); // reset to current segment dimensions
-        SEGMENT.setPixelColor(i, color);
-      }
-    }
-  }
-}
-static const char _data_FX_MODE_COPY[] PROGMEM = "Copy Segment@,Color shift,Lighten,Brighten,ID,Axis(2D),FullStack(last frame);;;12;ix=0,c1=0,c2=0,c3=0";
 
 
 /*
@@ -2452,11 +2408,6 @@ static void twinklefox_base(bool cat)
   }
 }
 
-void mode_twinklefox()
-{
-  twinklefox_base(false);
-}
-static const char _data_FX_MODE_TWINKLEFOX[] PROGMEM = "Twinklefox@!,Twinkle rate,,,,Cool;!,!;!";
 
 
 void mode_twinklecat()
@@ -2719,76 +2670,6 @@ typedef struct Ball {
 /*
 *  Bouncing Balls Effect
 */
-void mode_bouncing_balls(void) {
-  if (SEGLEN <= 1) FX_FALLBACK_STATIC;
-  //allocate segment data
-  const unsigned strips = SEGMENT.nrOfVStrips(); // adapt for 2D
-  const size_t maxNumBalls = 16;
-  unsigned dataSize = sizeof(ball) * maxNumBalls;
-  if (!SEGENV.allocateData(dataSize * strips)) FX_FALLBACK_STATIC; //allocation failed
-
-  Ball* balls = reinterpret_cast<Ball*>(SEGENV.data);
-
-  if (!SEGMENT.check2) SEGMENT.fill(SEGCOLOR(2) ? BLACK : SEGCOLOR(1));
-
-  // virtualStrip idea by @ewowi (Ewoud Wijma)
-  // requires virtual strip # to be embedded into upper 16 bits of index in setPixelColor()
-  // the following functions will not work on virtual strips: fill(), fade_out(), fadeToBlack(), blur()
-  struct virtualStrip {
-    static void runStrip(size_t stripNr, Ball* balls) {
-      // number of balls based on intensity setting to max of 7 (cycles colors)
-      // non-chosen color is a random color
-      unsigned numBalls = (SEGMENT.intensity * (maxNumBalls - 1)) / 255 + 1; // minimum 1 ball
-      const float gravity = -9.81f; // standard value of gravity
-      const bool hasCol2 = SEGCOLOR(2);
-      const unsigned long time = strip.now;
-
-      if (SEGENV.call == 0) {
-        for (size_t i = 0; i < maxNumBalls; i++) balls[i].lastBounceTime = time;
-      }
-
-      for (size_t i = 0; i < numBalls; i++) {
-        float timeSinceLastBounce = (time - balls[i].lastBounceTime)/((255-SEGMENT.speed)/64 +1);
-        float timeSec = timeSinceLastBounce/1000.0f;
-        balls[i].height = (0.5f * gravity * timeSec + balls[i].impactVelocity) * timeSec; // avoid use pow(x, 2) - its extremely slow !
-
-        if (balls[i].height <= 0.0f) {
-          balls[i].height = 0.0f;
-          //damping for better effect using multiple balls
-          float dampening = 0.9f - float(i)/float(numBalls * numBalls); // avoid use pow(x, 2) - its extremely slow !
-          balls[i].impactVelocity = dampening * balls[i].impactVelocity;
-          balls[i].lastBounceTime = time;
-
-          if (balls[i].impactVelocity < 0.015f) {
-            float impactVelocityStart = sqrtf(-2.0f * gravity) * hw_random8(5,11)/10.0f; // randomize impact velocity
-            balls[i].impactVelocity = impactVelocityStart;
-          }
-        } else if (balls[i].height > 1.0f) {
-          continue; // do not draw OOB ball
-        }
-
-        uint32_t color = SEGCOLOR(0);
-        if (SEGMENT.palette) {
-          color = SEGMENT.color_wheel(i*(256/MAX(numBalls, 8)));
-        } else if (hasCol2) {
-          color = SEGCOLOR(i % NUM_COLORS);
-        }
-
-        int pos = roundf(balls[i].height * (SEGLEN - 1));
-        #ifdef WLED_USE_AA_PIXELS
-        if (SEGLEN<32) SEGMENT.setPixelColor(indexToVStrip(pos, stripNr), color); // encode virtual strip into index
-        else           SEGMENT.setPixelColor(balls[i].height + (stripNr+1)*10.0f, color);
-        #else
-        SEGMENT.setPixelColor(indexToVStrip(pos, stripNr), color); // encode virtual strip into index
-        #endif
-      }
-    }
-  };
-
-  for (unsigned stripNr=0; stripNr<strips; stripNr++)
-    virtualStrip::runStrip(stripNr, &balls[stripNr * maxNumBalls]);
-}
-static const char _data_FX_MODE_BOUNCINGBALLS[] PROGMEM = "Bouncing Balls@Gravity,# of balls,,,,,Overlay;!,!,!;!;1;m12=1"; //bar
 
 #ifdef WLED_PS_DONT_REPLACE_1D_FX
 /*
@@ -2913,176 +2794,6 @@ typedef struct PacManChars {
   bool      eaten;      // used for power dots only
 } pacmancharacters_t;
 
-static void mode_pacman(void) {
-  constexpr uint32_t ORANGEYELLOW = 0xFFCC00;
-  constexpr uint32_t PURPLEISH    = 0xB000B0;
-  constexpr uint32_t ORANGEISH    = 0xFF8800;
-  constexpr uint32_t WHITEISH     = 0x999999;
-  constexpr uint32_t PACMAN = 0;   // PacMan is character[0]
-  constexpr uint32_t ghostColors[] = {RED, PURPLEISH, CYAN, ORANGEISH};
-
-  uint32_t maxPowerDots = min(SEGLEN / 10U, 255U);  // cap the max so packed state fits in 8 bits
-  uint32_t numPowerDots = map(SEGMENT.intensity, 0, 255, 1, maxPowerDots);
-  uint32_t numGhosts = map(SEGMENT.custom3, 0, 31, 2, 8);
-  bool smearMode = SEGMENT.check2;
-
-  // Pack two 8-bit values into one 16-bit field (stored in SEGENV.aux0)
-  uint16_t combined_value = uint16_t(((numPowerDots & 0xFF) << 8) | (numGhosts & 0xFF));
-  if (combined_value != SEGENV.aux0) SEGENV.call = 0;  // Reinitialize on setting change
-  SEGENV.aux0 = combined_value;
-
-  // Allocate segment data
-  uint32_t dataSize = sizeof(pacmancharacters_t) * (numGhosts + maxPowerDots + 1);    // +1 is the PacMan character
-  if (SEGLEN <= 16 + (2*numGhosts) || !SEGENV.allocateData(dataSize)) FX_FALLBACK_STATIC;
-  pacmancharacters_t *character = reinterpret_cast<pacmancharacters_t *>(SEGENV.data);
-
-  // Calculate when blue ghosts start blinking.
-  // On first call (or after settings change), `topPos` is not known yet, so fall back to the full segment length in that case.
-  int maxBlinkPos = (SEGENV.call == 0) ? (int)SEGLEN - 1 : character[PACMAN].topPos;
-  if (maxBlinkPos < 20) maxBlinkPos = 20;
-  int startBlinkingGhostsLED = (SEGLEN < 64U)
-    ? (int)SEGLEN / 3
-    : map(SEGMENT.custom1, 0, 255, 20, maxBlinkPos);
-
-  // Initialize characters on first call
-  if (SEGENV.call == 0) {
-    // Initialize PacMan
-    character[PACMAN].color = YELLOW;
-    character[PACMAN].pos = 0;
-    character[PACMAN].topPos = 0;
-    character[PACMAN].direction = true;
-    character[PACMAN].blue = false;
-
-    // Initialize ghosts with alternating colors
-    for (uint32_t i = 1; i <= numGhosts; i++) {
-      character[i].color = ghostColors[(i-1) % 4];
-      character[i].pos = -2 * int32_t(i + 1);
-      character[i].direction = true;
-      character[i].blue = false;
-    }
-
-    // Initialize power dots
-    for (uint32_t i = 0; i < numPowerDots; i++) {
-      character[i + numGhosts + 1].color = ORANGEYELLOW;
-      character[i + numGhosts + 1].eaten = false;
-    }
-    character[numGhosts + 1].pos = int32_t(SEGLEN - 1);  // Last power dot at end
-  }
-
-  if (strip.now > SEGENV.step) {
-    SEGENV.step = strip.now;
-    SEGENV.aux1++;
-  }
-
-  // Clear background if not in smear mode
-  if (!smearMode) SEGMENT.fill(BLACK);
-
-  // Draw white dots in front of PacMan if option selected
-  if (SEGMENT.check1) {
-    int step = SEGMENT.check3 ? 1 : 2;  // Compact or spaced dots
-    for (int i = (int32_t)(SEGLEN - 1); i > character[PACMAN].topPos; i -= step) {
-      SEGMENT.setPixelColor(i, WHITEISH);
-    }
-  }
-
-  // Update power dot positions dynamically
-  uint32_t everyXLeds = (((uint32_t)SEGLEN - 10U) << 8) / numPowerDots;    // Fixed-point spacing for power dots: use 32-bit math to avoid overflow on long segments.
-  for (uint32_t i = 1; i < numPowerDots; i++) {
-    character[i + numGhosts + 1].pos = int32_t(10 + ((i * everyXLeds) >> 8));
-  }
-
-  // Blink power dots every 10 ticks
-  if (SEGENV.aux1 % 10U == 0) {
-    uint32_t dotColor = (character[numGhosts + 1].color == ORANGEYELLOW) ? BLACK : ORANGEYELLOW;
-    for (uint32_t i = 0; i < numPowerDots; i++) {
-      character[i + numGhosts + 1].color = dotColor;
-    }
-  }
-
-  // Blink blue ghosts when nearing start
-  if (SEGENV.aux1 % 15U == 0 && character[1].blue && character[PACMAN].pos <= startBlinkingGhostsLED) {
-    uint32_t ghostColor = (character[1].color == BLUE) ? WHITEISH : BLUE;
-    for (uint32_t i = 1; i <= numGhosts; i++) {
-      character[i].color = ghostColor;
-    }
-  }
-
-  // Draw uneaten power dots
-  for (uint32_t i = 0; i < numPowerDots; i++) {
-    if (!character[i + numGhosts + 1].eaten && (uint32_t)character[i + numGhosts + 1].pos < SEGLEN) {
-      SEGMENT.setPixelColor(character[i + numGhosts + 1].pos, character[i + numGhosts + 1].color);
-    }
-  }
-
-  // Check if PacMan ate a power dot
-  for (uint32_t j = 0; j < numPowerDots; j++) {
-    auto &dot = character[j + numGhosts + 1];
-    if (character[PACMAN].pos == dot.pos && !dot.eaten) {
-      // Reverse all characters - PacMan now chases ghosts
-      for (uint32_t i = 0; i <= numGhosts; i++) {
-        character[i].direction = false;
-      }
-      // Turn ghosts blue
-      for (uint32_t i = 1; i <= numGhosts; i++) {
-        character[i].color = BLUE;
-        character[i].blue = true;
-      }
-      dot.eaten = true;
-      break; // only one power dot per frame
-    }
-  }
-
-  // Reset when PacMan reaches start with blue ghosts
-  if (character[1].blue && character[PACMAN].pos <= 0) {
-    // Reverse direction back
-    for (uint32_t i = 0; i <= numGhosts; i++) {
-      character[i].direction = true;
-    }
-    // Reset ghost colors
-    for (uint32_t i = 1; i <= numGhosts; i++) {
-      character[i].color = ghostColors[(i-1) % 4];
-      character[i].blue = false;
-    }
-    // Reset power dots if last one was eaten
-    if (character[numGhosts + 1].eaten) {
-      for (uint32_t i = 0; i < numPowerDots; i++) {
-        character[i + numGhosts + 1].eaten = false;
-      }
-      character[PACMAN].topPos = 0;    // set the top position of PacMan to LED 0 (beginning of the segment)
-    }
-  }
-
-  // Update and draw characters based on speed setting
-  bool updatePositions = (SEGENV.aux1 % uint32_t(map(SEGMENT.speed, 0, 255, 15, 1)) == 0);
-
-  // update positions of characters if it's time to do so
-  if (updatePositions) {
-    character[PACMAN].pos += character[PACMAN].direction ? 1 : -1;
-    for (uint32_t i = 1; i <= numGhosts; i++) {
-      character[i].pos += character[i].direction ? 1 : -1;
-    }
-  }
-
-  // Draw PacMan
-  if ((uint32_t)character[PACMAN].pos < SEGLEN) {
-    SEGMENT.setPixelColor(character[PACMAN].pos, character[PACMAN].color);
-  }
-
-  // Draw ghosts
-  for (uint32_t i = 1; i <= numGhosts; i++) {
-    if ((uint32_t)character[i].pos < SEGLEN) {
-      SEGMENT.setPixelColor(character[i].pos, character[i].color);
-    }
-  }
-
-  // Track farthest position of PacMan
-  if (character[PACMAN].topPos < character[PACMAN].pos) {
-    character[PACMAN].topPos = character[PACMAN].pos;
-  }
-
-  SEGMENT.blur(SEGMENT.custom2>>1);
-}
-static const char _data_FX_MODE_PACMAN[] PROGMEM = "PacMan@Speed,# of PowerDots,Blink distance,Blur,# of Ghosts,Dots,Smear,Compact;;!;1;m12=0,sx=192,ix=64,c1=64,c2=0,c3=12,o1=1,o2=0";
 
 
 /*
@@ -4395,16 +4106,6 @@ static const char _data_FX_MODE_PERLINMOVE[] PROGMEM = "Perlin Move@!,# of pixel
 //     Waveins         //
 /////////////////////////
 // Uses beatsin8() + phase shifting. By: Andrew Tuline
-void mode_wavesins(void) {
-
-  for (unsigned i = 0; i < SEGLEN; i++) {
-    uint8_t bri = sin8_t(strip.now/4 + i * SEGMENT.intensity);
-    uint8_t index = beatsin8_t(SEGMENT.speed, SEGMENT.custom1, SEGMENT.custom1+SEGMENT.custom2, 0, i * (SEGMENT.custom3<<3)); // custom3 is reduced resolution slider
-    //SEGMENT.setPixelColor(i, ColorFromPalette(SEGPALETTE, index, bri, LINEARBLEND));
-    SEGMENT.setPixelColor(i, SEGMENT.color_from_palette(index, false, PALETTE_SOLID_WRAP, 0, bri));
-  }
-} // mode_waveins()
-static const char _data_FX_MODE_WAVESINS[] PROGMEM = "Wavesins@!,Brightness variation,Starting color,Range of colors,Color variation;!;!";
 
 
 //////////////////////////////
@@ -7603,31 +7304,6 @@ static const char _data_FX_MODE_MATRIPIX[] PROGMEM = "Matripix@!,Brightness;!,!;
 //////////////////////
 //   * MIDNOISE     //
 //////////////////////
-void mode_midnoise(void) {                  // Midnoise. By Andrew Tuline.
-  if (SEGLEN <= 1) FX_FALLBACK_STATIC;
-// Changing xdist to SEGENV.aux0 and ydist to SEGENV.aux1.
-
-  um_data_t *um_data = getAudioData();
-  float   volumeSmth   = *(float*)  um_data->u_data[0];
-
-  SEGMENT.fade_out(SEGMENT.speed);
-  SEGMENT.fade_out(SEGMENT.speed);
-
-  float tmpSound2 = volumeSmth * (float)SEGMENT.intensity / 256.0;  // Too sensitive.
-  tmpSound2 *= (float)SEGMENT.intensity / 128.0;              // Reduce sensitivity/length.
-
-  unsigned maxLen = mapf(tmpSound2, 0, 127, 0, SEGLEN/2);
-  if (maxLen >SEGLEN/2) maxLen = SEGLEN/2;
-
-  for (unsigned i=(SEGLEN/2-maxLen); i<(SEGLEN/2+maxLen); i++) {
-    uint8_t index = perlin8(i*volumeSmth+SEGENV.aux0, SEGENV.aux1+i*volumeSmth);  // Get a value from the noise function. I'm using both x and y axis.
-    SEGMENT.setPixelColor(i, SEGMENT.color_from_palette(index, false, PALETTE_SOLID_WRAP, 0));
-  }
-
-  SEGENV.aux0=SEGENV.aux0+beatsin8_t(5,0,10);
-  SEGENV.aux1=SEGENV.aux1+beatsin8_t(4,0,10);
-} // mode_midnoise()
-static const char _data_FX_MODE_MIDNOISE[] PROGMEM = "Midnoise@Fade rate,Max. length;!,!;!;1v;ix=128,m12=1,si=0"; // Bar, Beatsin
 
 
 //////////////////////
@@ -7771,28 +7447,6 @@ static const char _data_FX_MODE_PUDDLES[] PROGMEM = "Puddles@Fade rate,Puddle si
 //////////////////////
 //     * PIXELS     //
 //////////////////////
-void mode_pixels(void) {                    // Pixels. By Andrew Tuline.
-  if (SEGLEN <= 1) FX_FALLBACK_STATIC;
-
-  if (!SEGENV.allocateData(32*sizeof(uint8_t))) FX_FALLBACK_STATIC; //allocation failed
-  uint8_t *myVals = reinterpret_cast<uint8_t*>(SEGENV.data); // Used to store a pile of samples because WLED frame rate and WLED sample rate are not synchronized. Frame rate is too low.
-
-  um_data_t *um_data;
-  if (!UsermodManager::getUMData(&um_data, USERMOD_ID_AUDIOREACTIVE)) {
-    um_data = simulateSound(SEGMENT.soundSim);
-  }
-  float   volumeSmth   = *(float*)  um_data->u_data[0];
-
-  myVals[strip.now%32] = volumeSmth;    // filling values semi randomly
-
-  SEGMENT.fade_out(64+(SEGMENT.speed>>1));
-
-  for (int i=0; i <SEGMENT.intensity/8; i++) {
-    unsigned segLoc = hw_random16(SEGLEN);                    // 16 bit for larger strands of LED's.
-    SEGMENT.setPixelColor(segLoc, color_blend(SEGCOLOR(1), SEGMENT.color_from_palette(myVals[i%32]+i*4, false, PALETTE_SOLID_WRAP, 0), uint8_t(volumeSmth)));
-  }
-} // mode_pixels()
-static const char _data_FX_MODE_PIXELS[] PROGMEM = "Pixels@Fade rate,# of pixels;!,!;!;1v;m12=0,si=0"; // Pixels, Beatsin
 
 //////////////////////
 //    ** Blurz      //
@@ -8439,112 +8093,7 @@ static const char _data_FX_MODE_2DWAVINGCELL[] PROGMEM = "Waving Cell@!,Blur,Amp
   by DedeHai (Damian Schneider)
 */
 #define NUMBEROFSOURCES 8
-void mode_particlevortex(void) {
-  if (SEGLEN == 1)
-    FX_FALLBACK_STATIC;
-  ParticleSystem2D *PartSys = nullptr;
-  uint32_t i, j;
-
-  if (SEGMENT.call == 0) { // initialization
-    if (!initParticleSystem2D(PartSys, NUMBEROFSOURCES))
-      FX_FALLBACK_STATIC; // allocation failed
-    #ifdef ESP8266
-    PartSys->setMotionBlur(180);
-    #else
-    PartSys->setMotionBlur(130);
-    #endif
-    for (i = 0; i < min(PartSys->numSources, (uint32_t)NUMBEROFSOURCES); i++) {
-      PartSys->sources[i].source.x = (PartSys->maxX + 1) >> 1; // center
-      PartSys->sources[i].source.y = (PartSys->maxY + 1) >> 1; // center
-      PartSys->sources[i].maxLife = 900;
-      PartSys->sources[i].minLife = 800;
-    }
-    PartSys->setKillOutOfBounds(true);
-  }
-  else
-    PartSys = reinterpret_cast<ParticleSystem2D *>(SEGENV.data); // if not first call, just set the pointer to the PS
-
-  if (PartSys == nullptr)
-    FX_FALLBACK_STATIC; // something went wrong, no data!
-
-  PartSys->updateSystem(); // update system properties (dimensions and data pointers)
-  uint32_t spraycount = min(PartSys->numSources, (uint32_t)(1 + (SEGMENT.custom1 >> 5))); // number of sprays to display, 1-8
-  #ifdef ESP8266
-  for (i = 1; i < 4; i++) { // need static particles in the center to reduce blinking (would be black every other frame without this hack), just set them there fixed
-    int partindex = (int)PartSys->usedParticles - (int)i;
-    if (partindex >= 0) {
-      PartSys->particles[partindex].x = (PartSys->maxX + 1) >> 1; // center
-      PartSys->particles[partindex].y = (PartSys->maxY + 1) >> 1; // center
-      PartSys->particles[partindex].sat = 230;
-      PartSys->particles[partindex].ttl = 256; //keep alive
-    }
-  }
-  #endif
-
-  if (SEGMENT.check1)
-    PartSys->setSmearBlur(90); // enable smear blur
-  else
-    PartSys->setSmearBlur(0); // disable smear blur
-
-  // update colors of the sprays
-  for (i = 0; i < spraycount; i++) {
-      uint32_t coloroffset = 0xFF / spraycount;
-      PartSys->sources[i].source.hue = coloroffset * i;
-  }
-
-  // set rotation direction and speed
-  // can use direction flag to determine current direction
-  bool direction = SEGMENT.check2; //no automatic direction change, set it to flag
-  int32_t currentspeed = (int32_t)SEGENV.step; // make a signed integer out of step
-
-  if (SEGMENT.custom2 > 0) { // automatic direction change enabled
-    uint32_t changeinterval = 1040 - ((uint32_t)SEGMENT.custom2 << 2);
-    direction = SEGENV.aux1 & 0x01; //set direction according to flag
-
-    if (SEGMENT.check3) // random interval
-      changeinterval = 20 + changeinterval + hw_random16(changeinterval);
-
-    if (SEGMENT.call % changeinterval == 0) { //flip direction on next frame
-      SEGENV.aux1 |= 0x02; // set the update flag (for random interval update)
-      if (direction)
-        SEGENV.aux1 &= ~0x01; // clear the direction flag
-      else
-        SEGENV.aux1 |= 0x01; // set the direction flag
-    }
-  }
-
-  int32_t targetspeed = (direction ? 1 : -1) * (SEGMENT.speed << 3);
-  int32_t speeddiff = targetspeed - currentspeed;
-  int32_t speedincrement = speeddiff / 50;
-
-  if (speedincrement == 0) { //if speeddiff is not zero, make the increment at least 1 so it reaches target speed
-    if (speeddiff < 0)
-      speedincrement = -1;
-    else if (speeddiff > 0)
-      speedincrement = 1;
-  }
-
-  currentspeed += speedincrement;
-  SEGENV.aux0 += currentspeed;
-  SEGENV.step = (uint32_t)currentspeed; //save it back
-
-  uint16_t angleoffset = 0xFFFF / spraycount; // angle offset for an even distribution
-  uint32_t skip = PS_P_HALFRADIUS / (SEGMENT.intensity + 1) + 1; // intensity is emit speed, emit less on low speeds
-  if (SEGMENT.call % skip == 0) {
-    j = hw_random16(spraycount); // start with random spray so all get a chance to emit a particle if maximum number of particles alive is reached.
-    for (i = 0; i < spraycount; i++) { // emit one particle per spray (if available)
-      PartSys->sources[j].var = (SEGMENT.custom3 >> 1); //update speed variation
-      #ifdef ESP8266
-      if (SEGMENT.call & 0x01) // every other frame, do not emit to save particles
-      #endif
-      PartSys->angleEmit(PartSys->sources[j], SEGENV.aux0 + angleoffset * j, (SEGMENT.intensity >> 2)+1);
-      j = (j + 1) % spraycount;
-    }
-  }
-  PartSys->update(); //update all particles and render to frame
-}
 #undef NUMBEROFSOURCES
-static const char _data_FX_MODE_PARTICLEVORTEX[] PROGMEM = "PS Vortex@Rotation Speed,Particle Speed,Arms,Flip,Nozzle,Smear,Direction,Random Flip;;!;2;pal=27,c1=200,c2=0,c3=0";
 
 /*
   Particle Fireworks
@@ -8871,68 +8420,6 @@ static const char _data_FX_MODE_PARTICLEFIRE[] PROGMEM = "PS Fire@Speed,Intensit
   Uses palette for particle color
   by DedeHai (Damian Schneider)
 */
-void mode_particlepit(void) {
-  ParticleSystem2D *PartSys = nullptr;
-
-  if (SEGMENT.call == 0) { // initialization
-    if (!initParticleSystem2D(PartSys, 0, 0, true, false)) // init
-      FX_FALLBACK_STATIC; // allocation failed or not 2D
-    PartSys->setKillOutOfBounds(true);
-    PartSys->setGravity(); // enable with default gravity
-    PartSys->setUsedParticles(170); // use 75% of available particles
-  }
-  else
-    PartSys = reinterpret_cast<ParticleSystem2D *>(SEGENV.data); // if not first call, just set the pointer to the PS
-  if (PartSys == nullptr)
-    FX_FALLBACK_STATIC; // something went wrong, no data!
-
-  PartSys->updateSystem(); // update system properties (dimensions and data pointers)
-
-  PartSys->setWrapX(SEGMENT.check1);
-  PartSys->setBounceX(SEGMENT.check2);
-  PartSys->setBounceY(SEGMENT.check3);
-  PartSys->setWallHardness(min(SEGMENT.custom2, (uint8_t)150)); // limit to 100 min (if collisions are disabled, still want bouncy)
-  if (SEGMENT.custom2 > 0)
-    PartSys->enableParticleCollisions(true, SEGMENT.custom2); // enable collisions and set particle collision hardness
-  else
-    PartSys->enableParticleCollisions(false);
-
-  uint32_t i;
-  if (SEGMENT.call % (128 - (SEGMENT.intensity >> 1)) == 0 && SEGMENT.intensity > 0) { // every nth frame emit particles, stop emitting if set to zero
-    for (i = 0; i < PartSys->usedParticles; i++) { // emit particles
-      if (PartSys->particles[i].ttl == 0) { // find a dead particle
-        // emit particle at random position over the top of the matrix (random16 is not random enough)
-        PartSys->particles[i].ttl = 1500 - (SEGMENT.speed << 2) + hw_random16(500); // if speed is higher, make them die sooner
-        PartSys->particles[i].x = hw_random(PartSys->maxX); //random(PartSys->maxX >> 1) + (PartSys->maxX >> 2);
-        PartSys->particles[i].y = (PartSys->maxY << 1); // particles appear somewhere above the matrix, maximum is double the height
-        PartSys->particles[i].vx = (int16_t)hw_random16(SEGMENT.speed >> 1) - (SEGMENT.speed >> 2); // side speed is +/-
-        PartSys->particles[i].vy = map(SEGMENT.speed, 0, 255, -5, -100); // downward speed
-        PartSys->particles[i].hue = hw_random16(); // set random color
-        PartSys->particleFlags[i].collide = true; // enable collision for particle
-        PartSys->particles[i].sat = ((SEGMENT.custom3) << 3) + 7;
-        // set particle size
-        if (SEGMENT.custom1 == 255) {
-          PartSys->perParticleSize = true;
-          PartSys->advPartProps[i].size = hw_random16(SEGMENT.custom1); // set each particle to random size
-        } else {
-          PartSys->setParticleSize(SEGMENT.custom1); // set global size
-          PartSys->advPartProps[i].size = SEGMENT.custom1; // also set individual size for consistency
-        }
-        break; // emit only one particle per round
-      }
-    }
-  }
-
-  uint32_t frictioncoefficient = 1 + SEGMENT.check1; //need more friction if wrapX is set, see below note
-  if (SEGMENT.speed < 50) // for low speeds, apply more friction
-    frictioncoefficient = 50 - SEGMENT.speed;
-
-  if (SEGMENT.call % 6 == 0)// (3 + max(3, (SEGMENT.speed >> 2))) == 0) // note: if friction is too low, hard particles uncontrollably 'wander' left and right if wrapX is enabled
-    PartSys->applyFriction(frictioncoefficient);
-
-  PartSys->update(); // update and render
-}
-static const char _data_FX_MODE_PARTICLEPIT[] PROGMEM = "PS Ballpit@Speed,Intensity,Size,Hardness,Saturation,Cylinder,Walls,Ground;;!;2;pal=11,sx=100,ix=220,c1=70,c2=180,c3=31,o3=1";
 
 /*
   Particle Waterfall
@@ -9356,72 +8843,6 @@ static const char _data_FX_MODE_PARTICLEATTRACTOR[] PROGMEM = "PS Attractor@Mass
   Uses palette for particle color
   by DedeHai (Damian Schneider)
 */
-void mode_particlespray(void) {
-  ParticleSystem2D *PartSys = nullptr;
-  const uint8_t hardness = 200; // collision hardness is fixed
-
-  if (SEGMENT.call == 0) { // initialization
-    if (!initParticleSystem2D(PartSys, 1)) // init, no additional data needed
-      FX_FALLBACK_STATIC; // allocation failed or not 2D
-    PartSys->setKillOutOfBounds(true); // out of bounds particles dont return (except on top, taken care of by gravity setting)
-    PartSys->setBounceY(true);
-    PartSys->setMotionBlur(200); // anable motion blur
-    PartSys->setSmearBlur(10); // anable motion blur
-    PartSys->sources[0].source.hue = hw_random16();
-    PartSys->sources[0].sourceFlags.collide = true; // seeded particles will collide (if enabled)
-    PartSys->sources[0].var = 3;
-  }
-  else
-    PartSys = reinterpret_cast<ParticleSystem2D *>(SEGENV.data); // if not first call, just set the pointer to the PS
-
-  if (PartSys == nullptr)
-    FX_FALLBACK_STATIC; // something went wrong, no data!
-
-  // Particle System settings
-  PartSys->updateSystem(); // update system properties (dimensions and data pointers)
-  PartSys->setBounceX(!SEGMENT.check2);
-  PartSys->setWrapX(SEGMENT.check2);
-  PartSys->setWallHardness(hardness);
-  PartSys->setGravity(8 * SEGMENT.check1); // enable gravity if checked (8 is default strength)
-  //numSprays = min(PartSys->numSources, (uint8_t)1); // number of sprays
-
-  if (SEGMENT.check3) // collisions enabled
-    PartSys->enableParticleCollisions(true, hardness); // enable collisions and set particle collision hardness
-  else
-    PartSys->enableParticleCollisions(false);
-
-  //position according to sliders
-  PartSys->sources[0].source.x = map(SEGMENT.custom1, 0, 255, 0, PartSys->maxX);
-  PartSys->sources[0].source.y = map(SEGMENT.custom2, 0, 255, 0, PartSys->maxY);
-  uint16_t angle = (256 - (((int32_t)SEGMENT.custom3 + 1) << 3)) << 8;
-
-  um_data_t *um_data;
-  if (UsermodManager::getUMData(&um_data, USERMOD_ID_AUDIOREACTIVE)) { // get AR data, do not use simulated data
-    uint32_t volumeSmth  = (uint8_t)(*(float*)   um_data->u_data[0]); //0 to 255
-    uint32_t volumeRaw    = *(int16_t*)um_data->u_data[1]; //0 to 255
-    PartSys->sources[0].minLife = 30;
-
-    if (SEGMENT.call % 20 == 0 || SEGMENT.call % (11 - volumeSmth / 25) == 0) { // defines interval of particle emit
-      PartSys->sources[0].maxLife = (volumeSmth >> 1) + (SEGMENT.intensity >> 1); // lifetime in frames
-      PartSys->sources[0].var = 1 + ((volumeRaw * SEGMENT.speed)  >> 12);
-      uint32_t emitspeed = (SEGMENT.speed >> 2) + (volumeRaw >> 3);
-      PartSys->sources[0].source.hue += volumeSmth/30;
-      PartSys->angleEmit(PartSys->sources[0], angle, emitspeed);
-    }
-  }
-  else { //no AR data, fall back to normal mode
-    // change source properties
-    if (SEGMENT.call % (11 - (SEGMENT.intensity / 25)) == 0) { // every nth frame, cycle color and emit particles
-      PartSys->sources[0].maxLife = 300 + SEGMENT.intensity; // lifetime in frames
-      PartSys->sources[0].minLife = 150 + SEGMENT.intensity;
-      PartSys->sources[0].source.hue++; // = hw_random16(); //change hue of spray source
-      PartSys->angleEmit(PartSys->sources[0], angle, SEGMENT.speed >> 2);
-    }
-  }
-
-  PartSys->update(); // update and render
-}
-static const char _data_FX_MODE_PARTICLESPRAY[] PROGMEM = "PS Spray@Speed,!,Left/Right,Up/Down,Angle,Gravity,Cylinder/Square,Collide;;!;2v;pal=0,sx=150,ix=150,c1=220,c2=30,c3=21";
 
 
 /*
@@ -9443,251 +8864,18 @@ static const char _data_FX_MODE_PARTICLESPRAY[] PROGMEM = "PS Spray@Speed,!,Left
   Particle replacement of Ghost Rider by DedeHai (Damian Schneider), original FX by stepko adapted by Blaz Kristan (AKA blazoncek)
 */
 #define MAXANGLESTEP 2200 //32767 means 180°
-void mode_particleghostrider(void) {
-  ParticleSystem2D *PartSys = nullptr;
-  PSsettings2D ghostsettings;
-  ghostsettings.asByte = 0b0000011; //enable wrapX and wrapY
-
-  if (SEGMENT.call == 0) { // initialization
-    if (!initParticleSystem2D(PartSys, 1)) // init, no additional data needed
-      FX_FALLBACK_STATIC; // allocation failed or not 2D
-    PartSys->setKillOutOfBounds(true); // out of bounds particles dont return (except on top, taken care of by gravity setting)
-    PartSys->sources[0].maxLife = 260; // lifetime in frames
-    PartSys->sources[0].minLife = 250;
-    PartSys->sources[0].source.x = hw_random16(PartSys->maxX);
-    PartSys->sources[0].source.y = hw_random16(PartSys->maxY);
-    SEGENV.step = hw_random16(MAXANGLESTEP) - (MAXANGLESTEP>>1); // angle increment
-  }
-  else {
-    PartSys = reinterpret_cast<ParticleSystem2D *>(SEGENV.data); // if not first call, just set the pointer to the PS
-  }
-
-  if (PartSys == nullptr)
-    FX_FALLBACK_STATIC; // something went wrong, no data!
-
-  if (SEGMENT.intensity > 0) { // spiraling
-    if (SEGENV.aux1) {
-      SEGENV.step += SEGMENT.intensity>>3;
-      if ((int32_t)SEGENV.step > MAXANGLESTEP)
-        SEGENV.aux1 = 0;
-    }
-    else {
-      SEGENV.step -= SEGMENT.intensity>>3;
-      if ((int32_t)SEGENV.step < -MAXANGLESTEP)
-        SEGENV.aux1 = 1;
-    }
-  }
-  // Particle System settings
-  PartSys->updateSystem(); // update system properties (dimensions and data pointers)
-  PartSys->setMotionBlur(SEGMENT.custom1);
-  PartSys->sources[0].var = SEGMENT.custom3 >> 1;
-
-  // color by age (PS 'color by age' always starts with hue = 255, don't want that here)
-  if (SEGMENT.check1) {
-    for (uint32_t i = 0; i < PartSys->usedParticles; i++) {
-      PartSys->particles[i].hue = PartSys->sources[0].source.hue + (PartSys->particles[i].ttl<<2);
-    }
-  }
-
-  // enable/disable walls
-  ghostsettings.bounceX = SEGMENT.check2;
-  ghostsettings.bounceY = SEGMENT.check2;
-
-  SEGENV.aux0 += (int32_t)SEGENV.step; // step is angle increment
-  uint16_t emitangle = SEGENV.aux0 + 32767; // +180°
-  int32_t speed = map(SEGMENT.speed, 0, 255, 12, 64);
-  PartSys->sources[0].source.vx = ((int32_t)cos16_t(SEGENV.aux0) * speed) / (int32_t)32767;
-  PartSys->sources[0].source.vy = ((int32_t)sin16_t(SEGENV.aux0) * speed) / (int32_t)32767;
-  PartSys->sources[0].source.ttl = 500; // source never dies (note: setting 'perpetual' is not needed if replenished each frame)
-  PartSys->particleMoveUpdate(PartSys->sources[0].source, PartSys->sources[0].sourceFlags, &ghostsettings);
-  // set head (steal one of the particles)
-  PartSys->particles[PartSys->usedParticles-1].x = PartSys->sources[0].source.x;
-  PartSys->particles[PartSys->usedParticles-1].y = PartSys->sources[0].source.y;
-  PartSys->particles[PartSys->usedParticles-1].ttl = 255;
-  PartSys->particles[PartSys->usedParticles-1].sat = 0; //white
-  // emit two particles
-  PartSys->angleEmit(PartSys->sources[0], emitangle, speed);
-  PartSys->angleEmit(PartSys->sources[0], emitangle, speed);
-  if (SEGMENT.call % (11 - (SEGMENT.custom2 / 25)) == 0) { // every nth frame, cycle color and emit particles
-    PartSys->sources[0].source.hue++;
-  }
-  if (SEGMENT.custom2 > 190) //fast color change
-    PartSys->sources[0].source.hue += (SEGMENT.custom2 - 190) >> 2;
-
-  PartSys->update(); // update and render
-}
-static const char _data_FX_MODE_PARTICLEGHOSTRIDER[] PROGMEM = "PS Ghost Rider@Speed,Spiral,Blur,Color Cycle,Spread,AgeColor,Walls;;!;2;pal=1,sx=70,ix=0,c1=220,c2=30,c3=21,o1=1";
 
 /*
   PS Blobs: large particles bouncing around, changing size and form
   Uses palette for particle color
   by DedeHai (Damian Schneider)
 */
-void mode_particleblobs(void) {
-  ParticleSystem2D *PartSys = nullptr;
-
-  if (SEGMENT.call == 0) {
-    if (!initParticleSystem2D(PartSys, 0, 0, true, true)) //init, no additional bytes, advanced size & size control
-      FX_FALLBACK_STATIC; // allocation failed or not 2D
-    PartSys->setBounceX(true);
-    PartSys->setBounceY(true);
-    PartSys->setWallHardness(255);
-    PartSys->setWallRoughness(255);
-    PartSys->setCollisionHardness(255);
-    PartSys->perParticleSize = true; // enable per particle size control
-  }
-  else
-    PartSys = reinterpret_cast<ParticleSystem2D *>(SEGENV.data); // if not first call, just set the pointer to the PS
-
-  if (PartSys == nullptr)
-    FX_FALLBACK_STATIC; // something went wrong, no data!
-
-  PartSys->updateSystem(); // update system properties (dimensions and data pointers)
-  PartSys->setUsedParticles(map(SEGMENT.intensity, 0, 255, 25, 128)); // minimum 10%, maximum 50% of available particles (note: PS ensures at least 1)
-  PartSys->enableParticleCollisions(SEGMENT.check2);
-
-  for (uint32_t i = 0; i < PartSys->usedParticles; i++) { // update particles
-    if (SEGENV.aux0 != SEGMENT.speed || PartSys->particles[i].ttl == 0) { // speed changed or dead
-      PartSys->particles[i].vx = (int8_t)hw_random16(SEGMENT.speed >> 1) - (SEGMENT.speed >> 2); // +/- speed/4
-      PartSys->particles[i].vy = (int8_t)hw_random16(SEGMENT.speed >> 1) - (SEGMENT.speed >> 2);
-    }
-    if (SEGENV.aux1 != SEGMENT.custom1 || PartSys->particles[i].ttl == 0) // size changed or dead
-      PartSys->advPartSize[i].maxsize = 60 + (SEGMENT.custom1 >> 1) + hw_random16((SEGMENT.custom1 >> 2)); // set each particle to slightly randomized size
-
-    //PartSys->particles[i].perpetual = SEGMENT.check2; //infinite life if set
-    if (PartSys->particles[i].ttl == 0) { // find dead particle, renitialize
-      PartSys->particles[i].ttl = 300 + hw_random16(((uint16_t)SEGMENT.custom2 << 3) + 100);
-      PartSys->particles[i].x = hw_random(PartSys->maxX);
-      PartSys->particles[i].y = hw_random16(PartSys->maxY);
-      PartSys->particles[i].hue = hw_random16(); // set random color
-      PartSys->particleFlags[i].collide = true; // enable collision for particle
-      PartSys->advPartProps[i].size = 0; // start out small
-      PartSys->advPartSize[i].asymmetry = hw_random16(220);
-      PartSys->advPartSize[i].asymdir = hw_random16(255);
-      // set advanced size control properties
-      PartSys->advPartSize[i].grow = true;
-      PartSys->advPartSize[i].growspeed = 1 + hw_random16(9);
-      PartSys->advPartSize[i].shrinkspeed = 1 + hw_random16(9);
-      PartSys->advPartSize[i].wobblespeed = 1 + hw_random16(3);
-    }
-    //PartSys->advPartSize[i].asymmetry++;
-    PartSys->advPartSize[i].pulsate = SEGMENT.check3;
-    PartSys->advPartSize[i].wobble = SEGMENT.check1;
-  }
-  SEGENV.aux0 = SEGMENT.speed; //write state back
-  SEGENV.aux1 = SEGMENT.custom1;
-
-  um_data_t *um_data;
-  if (UsermodManager::getUMData(&um_data, USERMOD_ID_AUDIOREACTIVE)) { // get AR data if available, do not use simulated data
-    uint8_t volumeSmth = (uint8_t)(*(float*)um_data->u_data[0]);
-    for (uint32_t i = 0; i < PartSys->usedParticles; i++) { // update particles
-      if (SEGMENT.check3) //pulsate selected
-        PartSys->advPartProps[i].size = volumeSmth;
-    }
-  }
-
-  PartSys->setMotionBlur(((SEGMENT.custom3) << 3) + 7);
-  PartSys->update(); // update and render
-}
-static const char _data_FX_MODE_PARTICLEBLOBS[] PROGMEM = "PS Blobs@Speed,Blobs,Size,Life,Blur,Wobble,Collide,Pulsate;;!;2v;sx=30,ix=64,c1=200,c2=130,c3=0,o3=1";
 
 /*
   Particle Galaxy, particles spiral like in a galaxy
   Uses palette for particle color
   by DedeHai (Damian Schneider)
 */
-void mode_particlegalaxy(void) {
-  ParticleSystem2D *PartSys = nullptr;
-  PSsettings2D sourcesettings;
-  sourcesettings.asByte = 0b00001100; // PS settings for bounceY, bounceY used for source movement (it always bounces whereas particles do not)
-  if (SEGMENT.call == 0) { // initialization
-    if (!initParticleSystem2D(PartSys, 1, 0, true)) // init using 1 source and advanced particle settings
-      FX_FALLBACK_STATIC; // allocation failed or not 2D
-    PartSys->sources[0].source.vx = -4; // will collide with wall and get random bounce direction
-    PartSys->sources[0].source.x =  PartSys->maxX >> 1; // start in the center
-    PartSys->sources[0].source.y =  PartSys->maxY >> 1;
-    PartSys->sources[0].sourceFlags.perpetual = true; //source does not age
-    PartSys->sources[0].maxLife = 4000; // lifetime in frames
-    PartSys->sources[0].minLife = 800;
-    PartSys->sources[0].source.hue = hw_random16(); // start with random color
-    PartSys->setWallHardness(255);  //bounce forever
-    PartSys->setWallRoughness(200); //randomize wall bounce
-  }
-  else {
-    PartSys = reinterpret_cast<ParticleSystem2D *>(SEGENV.data); // if not first call, just set the pointer to the PS
-  }
-  if (PartSys == nullptr)
-    FX_FALLBACK_STATIC; // something went wrong, no data!
-  // Particle System settings
-  PartSys->updateSystem(); // update system properties (dimensions and data pointers)
-  uint8_t particlesize = SEGMENT.custom1;
-  PartSys->setParticleSize(particlesize); // set size globally
-  PartSys->setMotionBlur(250 * SEGMENT.check3); // adds trails to single/quad pixel particles, no effect if size > 1
-
-  if ((SEGMENT.call % ((33 - SEGMENT.custom3) >> 1)) == 0) // change hue of emitted particles
-    PartSys->sources[0].source.hue+=2;
-
-  if (hw_random8() < (10 + (SEGMENT.intensity >> 1))) // 5%-55% chance to emit a particle in this frame
-    PartSys->sprayEmit(PartSys->sources[0]);
-
-  if ((SEGMENT.call & 0x3) == 0) // every 4th frame, move the emitter
-    PartSys->particleMoveUpdate(PartSys->sources[0].source, PartSys->sources[0].sourceFlags, &sourcesettings);
-
-  // move alive particles in a spiral motion (or almost straight in fast starfield mode)
-  int32_t centerx = PartSys->maxX >> 1; // center of matrix in subpixel coordinates
-  int32_t centery = PartSys->maxY >> 1;
-  if (SEGMENT.check2) { // starfield mode
-    PartSys->setKillOutOfBounds(true);
-    PartSys->sources[0].var = 7; // emiting variation
-    PartSys->sources[0].source.x =  centerx; // set emitter to center
-    PartSys->sources[0].source.y =  centery;
-  }
-  else {
-    PartSys->setKillOutOfBounds(false);
-    PartSys->sources[0].var = 1; // emiting variation
-  }
-  for (uint32_t i = 0; i < PartSys->usedParticles; i++) { //check all particles
-    if (PartSys->particles[i].ttl == 0) continue; //skip dead particles
-    // (dx/dy): vector pointing from particle to center
-    int32_t dx = centerx - PartSys->particles[i].x;
-    int32_t dy = centery - PartSys->particles[i].y;
-    //speed towards center:
-    int32_t distance = sqrt32_bw(dx * dx + dy * dy); // absolute distance to center
-    if (distance < 20) distance = 20; // avoid division by zero, keep a minimum
-    int32_t speedfactor;
-    if (SEGMENT.check2) { // starfield mode
-      speedfactor = 1 + (1 + (SEGMENT.speed >> 1)) * distance; // speed increases towards edge
-      //apply velocity
-      PartSys->particles[i].x += (-speedfactor * dx) / 400000 - (dy >> 6);
-      PartSys->particles[i].y += (-speedfactor * dy) / 400000 + (dx >> 6);
-    }
-    else {
-      speedfactor = 2 + (((50 + SEGMENT.speed) << 6) / distance); // speed increases towards center
-      // rotate clockwise
-      int32_t tempVx = (-speedfactor * dy); // speed is orthogonal to center vector
-      int32_t tempVy =  (speedfactor * dx);
-      //add speed towards center to make particles spiral in
-      int vxc = (dx << 9) / (distance - 19); // subtract value from distance to make the pull-in force a bit stronger (helps on faster speeds)
-      int vyc = (dy << 9) / (distance - 19);
-      //apply velocity
-      PartSys->particles[i].x += (tempVx + vxc) / 1024; // note: cannot use bit shift as that causes asymmetric rounding
-      PartSys->particles[i].y += (tempVy + vyc) / 1024;
-
-      if (distance < 128) { // close to center
-        if (PartSys->particles[i].ttl > 3)
-          PartSys->particles[i].ttl -= 4; //age fast
-        PartSys->particles[i].sat = distance << 1; // turn white towards center
-      }
-    }
-    if(SEGMENT.custom3 == 31) // color by age but mapped to 1024 as particles have a long life, since age is random, this gives more or less random colors
-      PartSys->particles[i].hue = PartSys->particles[i].ttl >> 2;
-    else if(SEGMENT.custom3 == 0) // color by distance
-      PartSys->particles[i].hue = map(distance, 20, (PartSys->maxX + PartSys->maxY) >> 2, 0, 180); // color by distance to center
-  }
-
-  PartSys->update(); // update and render
-}
-static const char _data_FX_MODE_PARTICLEGALAXY[] PROGMEM = "PS Galaxy@!,!,Size,,Color,,Starfield,Trace;;!;2;pal=59,sx=80,c1=1,c3=4";
 
 #endif //WLED_DISABLE_PARTICLESYSTEM2D
 #endif // WLED_DISABLE_2D
@@ -9932,114 +9120,6 @@ static const char _data_FX_MODE_PSPINBALL[] PROGMEM = "PS Pinball@Speed,!,Size,B
   Uses palette for particle color
   by DedeHai (Damian Schneider)
 */
-void mode_particleDancingShadows(void) {
-  ParticleSystem1D *PartSys = nullptr;
-
-  if (SEGMENT.call == 0) { // initialization
-    if (!initParticleSystem1D(PartSys, 1)) // init, one source
-      FX_FALLBACK_STATIC; // allocation failed or is single pixel
-    PartSys->sources[0].maxLife = 1000; //set long life (kill out of bounds is done in custom way)
-    PartSys->sources[0].minLife = PartSys->sources[0].maxLife;
-  }
-  else {
-    PartSys = reinterpret_cast<ParticleSystem1D *>(SEGENV.data); // if not first call, just set the pointer to the PS
-  }
-
-  if (PartSys == nullptr)
-    FX_FALLBACK_STATIC; // something went wrong, no data!
-
-  // Particle System settings
-  PartSys->updateSystem(); // update system properties (dimensions and data pointers)
-  PartSys->setMotionBlur(SEGMENT.custom1);
-  if (SEGMENT.check1)
-    PartSys->setSmearBlur(120); // enable smear blur
-  else
-    PartSys->setSmearBlur(0); // disable smear blur
-  PartSys->setParticleSize(SEGMENT.check3); // 1 or 2 pixel rendering
-  PartSys->setColorByPosition(SEGMENT.check2); // color fixed by position
-  PartSys->setUsedParticles(map(SEGMENT.intensity, 0, 255, 10, 255)); // set percentage of particles to use
-
-  uint32_t deadparticles = 0;
-  //kill out of bounds and moving away plus change color
-  for (uint32_t i = 0; i < PartSys->usedParticles; i++) {
-    if (((SEGMENT.call & 0x07) == 0) && PartSys->particleFlags[i].outofbounds) { //check if out of bounds particle move away from strip, only update every 8th frame
-      if ((int32_t)PartSys->particles[i].vx * PartSys->particles[i].x > 0) PartSys->particles[i].ttl = 0; //particle is moving away, kill it
-    }
-    PartSys->particleFlags[i].perpetual = true; //particles do not age
-    if (SEGMENT.call % (32 / (1 + (SEGMENT.custom2 >> 3))) == 0)
-       PartSys->particles[i].hue += 2 + (SEGMENT.custom2 >> 5);
-    //note: updating speed on the fly is not accurately possible, since it is unknown which particles are assigned to which spot
-    if (SEGENV.aux0 != SEGMENT.speed) { //speed changed
-      //update all particle speed by setting them to current value
-       PartSys->particles[i].vx = PartSys->particles[i].vx > 0 ? SEGMENT.speed >> 3 : -SEGMENT.speed >> 3;
-    }
-    if (PartSys->particles[i].ttl == 0) deadparticles++; // count dead particles
-  }
-  SEGENV.aux0 = SEGMENT.speed;
-
-  //generate a spotlight: generates particles just outside of view
-  if (deadparticles > 5 && (SEGMENT.call & 0x03) == 0) {
-    //random color, random type
-    uint32_t type = hw_random16(SPOT_TYPES_COUNT);
-    int8_t speed = 2 + hw_random16(2 + (SEGMENT.speed >> 1)) + (SEGMENT.speed >> 4);
-    int32_t width = hw_random16(1, 10);
-    uint32_t ttl = 300; //ttl is particle brightness (below perpetual is set so it does not age, i.e. ttl stays at this value)
-    int32_t position;
-    //choose random start position, left and right from the segment
-    if (hw_random() & 0x01) {
-      position = PartSys->maxXpixel;
-      speed = -speed;
-    }
-    else
-      position = -width;
-
-    PartSys->sources[0].v = speed; //emitted particle speed
-    PartSys->sources[0].source.hue = hw_random8(); //random spotlight color
-    for (int32_t i = 0; i < width; i++) {
-      if (width > 1) {
-        switch (type) {
-          case SPOT_TYPE_SOLID:
-            //nothing to do
-            break;
-
-          case SPOT_TYPE_GRADIENT:
-            ttl = cubicwave8(map(i, 0, width - 1, 0, 255));
-            ttl = ttl*ttl >> 8; //make gradient more pronounced
-            break;
-
-          case SPOT_TYPE_2X_GRADIENT:
-            ttl = cubicwave8(2 * map(i, 0, width - 1, 0, 255));
-            ttl = ttl*ttl >> 8;
-            break;
-
-          case SPOT_TYPE_2X_DOT:
-            if (i > 0) position++; //skip one pixel
-            i++;
-            break;
-
-          case SPOT_TYPE_3X_DOT:
-            if (i > 0) position += 2; //skip two pixels
-            i+=2;
-            break;
-
-          case SPOT_TYPE_4X_DOT:
-            if (i > 0) position += 3; //skip three pixels
-            i+=3;
-            break;
-        }
-      }
-      //emit particle
-      //set the particle source position:
-      PartSys->sources[0].source.x = position * PS_P_RADIUS_1D;
-      uint32_t partidx = PartSys->sprayEmit(PartSys->sources[0]);
-      PartSys->particles[partidx].ttl = ttl;
-      position++; //do the next pixel
-    }
-  }
-
-  PartSys->update(); // update and render
-}
-static const char _data_FX_MODE_PARTICLEDANCINGSHADOWS[] PROGMEM = "PS Dancing Shadows@Speed,!,Blur,Color Cycle,,Smear,Position Color,Smooth;,!;!;1;sx=100,ix=180,c1=0,c2=0";
 
 /*
   Particle Fireworks 1D replacement
@@ -10489,95 +9569,6 @@ Particle based Chase effect
 Uses palette for particle color
 by DedeHai (Damian Schneider)
 */
-void mode_particleChase(void) {
-  ParticleSystem1D *PartSys = nullptr;
-  if (SEGMENT.call == 0) { // initialization
-    if (!initParticleSystem1D(PartSys, 1, 191, 2, true)) // init
-      FX_FALLBACK_STATIC; // allocation failed or is single pixel
-    SEGENV.aux0 = 0xFFFF; // invalidate
-    *PartSys->PSdataEnd = 1; // huedir
-    *(PartSys->PSdataEnd + 1) = 1; // sizedir
-  }
-  else
-    PartSys = reinterpret_cast<ParticleSystem1D *>(SEGENV.data); // if not first call, just set the pointer to the PS
-  if (PartSys == nullptr)
-    FX_FALLBACK_STATIC; // something went wrong, no data!
-  // Particle System settings
-  PartSys->updateSystem(); // update system properties (dimensions and data pointers)
-  PartSys->setColorByPosition(SEGMENT.check3);
-  PartSys->setMotionBlur(7 + ((SEGMENT.custom3) << 3)); // anable motion blur
-  uint32_t numParticles = 1 + map(SEGMENT.intensity, 0, 255, 0, PartSys->usedParticles / (1 + (SEGMENT.custom1 >> 5))); // depends on intensity and particle size (custom1), minimum 1
-  numParticles = min(numParticles, PartSys->usedParticles); // limit to available particles
-  int32_t huestep = 1 + ((((uint32_t)SEGMENT.custom2 << 19) / numParticles) >> 16); // hue increment
-  uint32_t settingssum = SEGMENT.speed + SEGMENT.intensity + SEGMENT.custom1 + SEGMENT.custom2 + SEGMENT.check1 + SEGMENT.check2 + SEGMENT.check3;
-  if (SEGENV.aux0 != settingssum) { // settings changed changed, update
-    if (SEGMENT.check1)
-      SEGENV.step = PartSys->advPartProps[0].size / 2 + (PartSys->maxX / numParticles);
-    else {
-      SEGENV.step = (PartSys->maxX + (PS_P_RADIUS_1D << 6)) / numParticles; // spacing between particles
-      SEGENV.step = (SEGENV.step / PS_P_RADIUS_1D) * PS_P_RADIUS_1D; // round down to nearest multiple of particle subpixel unit to align to pixel grid (makes them move in union)
-    }
-    for (int32_t i = 0; i < (int32_t)PartSys->usedParticles; i++) {
-      PartSys->advPartProps[i].sat = 255;
-      PartSys->particles[i].x = (i - 1) * SEGENV.step; // distribute evenly (starts out of frame for i=0)
-      PartSys->particles[i].vx =  SEGMENT.speed >> 2;
-      PartSys->advPartProps[i].size = SEGMENT.custom1;
-      if (SEGMENT.custom2 < 255)
-        PartSys->particles[i].hue = i * huestep; // gradient distribution
-      else
-        PartSys->particles[i].hue = hw_random16();
-    }
-    SEGENV.aux0 = settingssum;
-  }
-
-  if(SEGMENT.check1) {
-    huestep = 1 + (max((int)huestep, 3)  * ((int(sin16_t(strip.now * 3) + 32767))) >> 15); // changes gradient spread (scale hue step)
-  }
-
-  // wrap around (cannot use particle system wrap if distributing colors manually, it also wraps rendering which does not look good)
-  for (int32_t i = (int32_t)PartSys->usedParticles - 1; i >= 0; i--) { // check from the back, last particle wraps first, multiple particles can overrun per frame
-    if (PartSys->particles[i].x > PartSys->maxX + PS_P_RADIUS_1D + PartSys->advPartProps[i].size) { // wrap it around
-      uint32_t nextindex = (i + 1) % PartSys->usedParticles;
-      PartSys->particles[i].x = PartSys->particles[nextindex].x - (int)SEGENV.step;
-      if(SEGMENT.check1) // playful mode, vary size
-        PartSys->advPartProps[i].size = max(1 + (SEGMENT.custom1 >> 1), ((int(sin16_t(strip.now << 1) + 32767)) >> 8)); // cycle size
-      if (SEGMENT.custom2 < 255)
-        PartSys->particles[i].hue = PartSys->particles[nextindex].hue - huestep;
-      else
-        PartSys->particles[i].hue = hw_random16();
-    }
-    PartSys->particles[i].ttl = 300; // reset ttl, cannot use perpetual because memmanager can change pointer at any time
-  }
-
-  if (SEGMENT.check1) { // playful mode, changes hue, size, speed, density dynamically
-    int8_t* huedir = reinterpret_cast<int8_t *>(PartSys->PSdataEnd);  //assign data pointer
-    int8_t* stepdir = reinterpret_cast<int8_t *>(PartSys->PSdataEnd + 1);
-    if(*stepdir == 0) *stepdir = 1; // initialize directions
-    if(*huedir == 0) *huedir = 1;
-    if (SEGENV.step >= (PartSys->advPartProps[0].size + PS_P_RADIUS_1D * 4) + PartSys->maxX / numParticles)
-      *stepdir = -1; // increase density (decrease space between particles)
-    else if (SEGENV.step <= (PartSys->advPartProps[0].size >> 1) + ((PartSys->maxX / numParticles)))
-      *stepdir = 1; // decrease density
-    if (SEGENV.aux1 > 512)
-      *huedir = -1;
-    else if (SEGENV.aux1 < 50)
-      *huedir = 1;
-    if (SEGMENT.call % (1024 / (1 + (SEGMENT.speed >> 2))) == 0)
-      SEGENV.aux1 += *huedir;
-    int8_t globalhuestep = 0; // global hue increment
-    if (SEGMENT.call % (1 + (int(sin16_t(strip.now) + 32767) >> 12))  == 0)
-      globalhuestep = 2; // global hue change to add some color variation
-    if ((SEGMENT.call & 0x1F) == 0)
-      SEGENV.step += *stepdir; // change density
-    for(uint32_t i = 0; i < PartSys->usedParticles; i++) {
-      PartSys->particles[i].hue -= globalhuestep; // shift global hue (both directions)
-      PartSys->particles[i].vx = 1 + (SEGMENT.speed >> 2) + ((int32_t(sin16_t(strip.now >> 1) + 32767) * (SEGMENT.speed >> 2)) >> 16);
-    }
-  }
-
-  PartSys->update(); // update and render
-}
-static const char _data_FX_MODE_PS_CHASE[] PROGMEM = "PS Chase@!,Density,Size,Hue,Blur,Playful,,Position Color;,!;!;1;pal=11,sx=50,c2=5,c3=0";
 
 /*
   Particle Fireworks Starburst replacement (smoother rendering, more settings)
@@ -10784,169 +9775,6 @@ static const char _data_FX_MODE_PS_FIRE1D[] PROGMEM = "PS Fire 1D@!,!,Cooling,Bl
 Particles bound by springs
 by DedeHai (Damian Schneider)
 */
-void mode_particleSpringy(void) {
-  ParticleSystem1D *PartSys = nullptr;
-  if (SEGMENT.call == 0) { // initialization
-    if (!initParticleSystem1D(PartSys, 1, 128, 0, true)) // init with advanced properties (used for spring forces)
-      FX_FALLBACK_STATIC; // allocation failed or is single pixel
-    SEGENV.aux0 = SEGENV.aux1 = 0xFFFF; // invalidate settings
-  }
-  else
-    PartSys = reinterpret_cast<ParticleSystem1D *>(SEGENV.data); // if not first call, just set the pointer to the PS
-  if (PartSys == nullptr)
-    FX_FALLBACK_STATIC; // something went wrong, no data!
-  // Particle System settings
-  PartSys->updateSystem(); // update system properties (dimensions and data pointers)
-  PartSys->setMotionBlur(220 * SEGMENT.check1); // anable motion blur
-  PartSys->setSmearBlur(50); // smear a little
-  PartSys->setUsedParticles(map(SEGMENT.custom1, 0, 255, 30 >> SEGMENT.check2, 255  >> (SEGMENT.check2*2))); // depends on density and particle size
-  //PartSys->enableParticleCollisions(true, 140); // enable particle collisions, can not be set too hard or impulses will not strech the springs if soft.
-  int32_t springlength = PartSys->maxX / (PartSys->usedParticles); // spring length (spacing between particles)
-  int32_t springK = map(SEGMENT.speed, 0, 255, 5, 35); // spring constant (stiffness)
-
-  uint32_t settingssum = SEGMENT.custom1 + SEGMENT.check2;
-  PartSys->setParticleSize(SEGMENT.check2 ? 120 : 1); // large or small particles
-
-  if (SEGENV.aux0 != settingssum) { // number of particles changed, update distribution
-    for (int32_t i = 0; i < (int32_t)PartSys->usedParticles; i++) {
-      PartSys->advPartProps[i].sat = 255; // full saturation
-      //PartSys->particleFlags[i].collide = true; // enable collision for particles -> results in chaos, removed for now
-      PartSys->particles[i].x = (i+1) * ((PartSys->maxX) / (PartSys->usedParticles)); // distribute
-      //PartSys->particles[i].vx = 0; //reset speed
-      //PartSys->advPartProps[i].size = SEGMENT.check2 ? 190 : 2; // set size, small or big -> use global size
-    }
-    SEGENV.aux0 = settingssum;
-  }
-  int dxlimit = (2 + ((255 - SEGMENT.speed) >> 5)) * springlength; // limit for spring length to avoid overstretching
-
-  int springforce[PartSys->usedParticles]; // spring forces
-  memset(springforce, 0, PartSys->usedParticles * sizeof(int32_t)); // reset spring forces
-
-  // calculate spring forces and limit particle positions
-  if (PartSys->particles[0].x < -springlength)
-    PartSys->particles[0].x = -springlength; // limit the spring length
-  else if (PartSys->particles[0].x > dxlimit)
-    PartSys->particles[0].x = dxlimit; // limit the spring length
-  springforce[0] += ((springlength >> 1) - (PartSys->particles[0].x)) * springK; // first particle anchors to x=0
-
-  for (uint32_t i = 1; i < PartSys->usedParticles; i++) {
-    // reorder particles if they are out of order to prevent chaos
-    if (PartSys->particles[i].x < PartSys->particles[i-1].x)
-        std::swap(PartSys->particles[i].x, PartSys->particles[i-1].x); // swap particle positions to maintain order
-    int dx = PartSys->particles[i].x - PartSys->particles[i-1].x; // distance, always positive
-    if (dx > dxlimit) { // limit the spring length
-      PartSys->particles[i].x = PartSys->particles[i-1].x + dxlimit;
-      dx = dxlimit;
-    }
-    int dxleft = (springlength - dx); // offset from spring resting position
-    springforce[i] += dxleft * springK;
-    springforce[i-1] -= dxleft * springK;
-    if (i == (PartSys->usedParticles - 1)) {
-     if (PartSys->particles[i].x >= PartSys->maxX + springlength)
-        PartSys->particles[i].x = PartSys->maxX + springlength;
-      int dxright = (springlength >> 1) - (PartSys->maxX - PartSys->particles[i].x); // last particle anchors to x=maxX
-      springforce[i] -= dxright * springK;
-    }
-  }
-  // apply spring forces to particles
-  bool dampenoscillations = (SEGMENT.call % (9 - (SEGMENT.speed >> 5))) == 0; // dampen oscillation if particles are slow, more damping on stiffer springs
-  for (uint32_t i = 0; i < PartSys->usedParticles; i++) {
-    springforce[i] = springforce[i] / 64; // scale spring force (cannot use shifts because of negative values)
-    int maxforce = 120; // limit spring force
-    springforce[i] = springforce[i] > maxforce ? maxforce : springforce[i] < -maxforce ? -maxforce : springforce[i]; // limit spring force
-    PartSys->applyForce(PartSys->particles[i], springforce[i], PartSys->advPartProps[i].forcecounter);
-    //dampen slow particles to avoid persisting oscillations on higher stiffness
-    if (dampenoscillations) {
-      if (abs(PartSys->particles[i].vx) < 3 && abs(springforce[i]) < (springK >> 2))
-        PartSys->particles[i].vx = (PartSys->particles[i].vx * 254) / 256; // take out some energy
-    }
-    PartSys->particles[i].ttl = 300; // reset ttl, cannot use perpetual
-  }
-
-  if (SEGMENT.call % ((65 - ((SEGMENT.intensity * (1 + (SEGMENT.speed>>3))) >> 7))) == 0) // more damping for higher stiffness
-    PartSys->applyFriction((SEGMENT.intensity >> 2));
-
-  // add a small resetting force so particles return to resting position even under high damping
-  for (uint32_t i = 1; i < PartSys->usedParticles - 1; i++) {
-    int restposition = (springlength >> 1) + i * springlength; // resting position
-    int dx = restposition - PartSys->particles[i].x; // distance, always positive
-    PartSys->applyForce(PartSys->particles[i], dx > 0 ? 1 : (dx < 0 ? -1 : 0), PartSys->advPartProps[i].forcecounter);
-  }
-
-  // Modes
-  if (SEGMENT.check3) { // use AR, custom 3 becomes frequency band to use, applies velocity to center particle according to loudness
-    um_data_t *um_data = getAudioData();
-    uint8_t *fftResult = (uint8_t *)um_data->u_data[2]; // 16 bins with FFT data, log mapped already, each band contains frequency amplitude 0-255
-    uint32_t baseBin = map(SEGMENT.custom3, 0, 31, 0, 14);
-    uint32_t loudness = fftResult[baseBin] + fftResult[baseBin+1];
-    uint32_t threshold = 80; //150 - (SEGMENT.intensity >> 1);
-    if (loudness > threshold) {
-        int offset = (PartSys->maxX >> 1) - PartSys->particles[PartSys->usedParticles>>1].x; // offset from center
-        if (abs(offset) < PartSys->maxX >> 5) // push particle around in center sector
-          PartSys->particles[PartSys->usedParticles>>1].vx = ((PartSys->particles[PartSys->usedParticles>>1].vx > 0 ? 1 : -1)) * (loudness >> 3);
-    }
-  }
-  else{
-    if (SEGMENT.custom3 <= 10) { // periodic pulse: 0-5 apply at start, 6-10 apply at center
-      if (strip.now > SEGMENT.step) {
-        int speed = (SEGMENT.custom3 > 5) ? (SEGMENT.custom3 - 6) : SEGMENT.custom3;
-        SEGMENT.step = strip.now + 7500 - ((SEGMENT.speed << 3) + (speed << 10));
-        int amplitude = 40 + (SEGMENT.custom1 >> 2);
-        int index = (SEGMENT.custom3 > 5) ? (PartSys->usedParticles / 2) : 0; // center or start particle
-        PartSys->particles[index].vx += amplitude;
-      }
-    }
-    else if (SEGMENT.custom3 <= 30) { // sinusoidal wave: 11-20 apply at start, 21-30 apply at center
-      int index = (SEGMENT.custom3 > 20) ? (PartSys->usedParticles / 2) : 0; // center or start particle
-      int restposition = 0;
-      if (index > 0) restposition = PartSys->maxX >> 1; // center
-      //int amplitude = 5 + (SEGMENT.speed >> 3) + (SEGMENT.custom1 >> 2); // amplitude depends on density
-      int amplitude = 5 + (SEGMENT.custom1 >> 2); // amplitude depends on density
-      int speed = SEGMENT.custom3 - 10 - (index ? 10 : 0); // map 11-20 and 21-30 to 1-10
-      int phase = strip.now * ((1 + (SEGMENT.speed >> 4)) * speed);
-      if (SEGMENT.check2) amplitude <<= 1; // double amplitude for XL particles
-      PartSys->particles[index].x = restposition + ((sin16_t(phase) * amplitude) >> 12); // apply position
-    }
-    else {
-      if (hw_random16() < 656) { // ~1% chance to add a pulse
-        int amplitude = 60;
-        if (SEGMENT.check2) amplitude <<= 1; // double amplitude for XL particles
-        PartSys->particles[PartSys->usedParticles >> 1].vx += hw_random16(amplitude << 1) - amplitude; // apply acceleration
-      }
-    }
-  }
-
-  for (uint32_t i = 0; i < PartSys->usedParticles; i++) {
-    if (SEGMENT.custom2 == 255) { // map speed to hue
-       int speedclr = ((int8_t(abs(PartSys->particles[i].vx))) >> 2) << 4; // scale for greater color variation, dump small values to avoid flickering
-       //int speed = PartSys->particles[i].vx << 2; // +/- 512
-       if (speedclr > 240) speedclr = 240; // limit color to non-wrapping part of palette
-       PartSys->particles[i].hue = speedclr;
-    }
-    else if (SEGMENT.custom2 > 0)
-      PartSys->particles[i].hue = i * (SEGMENT.custom2 >> 2); // gradient distribution
-    else {
-      // map hue to particle density
-      int deviation;
-      if (i == 0) // First particle: measure density based on distance to anchor point
-        deviation = springlength/2 - PartSys->particles[i].x;
-      else if (i == PartSys->usedParticles - 1) // Last particle: measure density based on distance to right boundary
-        deviation = springlength/2 - (PartSys->maxX - PartSys->particles[i].x);
-      else {
-        // Middle particles: average of compression/expansion from both sides
-        int leftDx = PartSys->particles[i].x - PartSys->particles[i-1].x;
-        int rightDx = PartSys->particles[i+1].x - PartSys->particles[i].x;
-        int avgDistance = (leftDx + rightDx) >> 1;
-        if (avgDistance < 0) avgDistance = 0; // avoid negative distances (not sure why this happens)
-        deviation = (springlength - avgDistance);
-      }
-      deviation = constrain(deviation, -127, 112); // limit deviation to -127..112 (do not go intwo wrapping part of palette)
-      PartSys->particles[i].hue = 127 + deviation; // map density to hue
-    }
-  }
-  PartSys->update(); // update and render
-}
-static const char _data_FX_MODE_PS_SPRINGY[] PROGMEM = "PS Springy@Stiffness,Damping,Density,Hue,Mode,Smear,XL,AR;,!;!;1f;pal=54,c2=0,c3=23";
 
 #endif // WLED_DISABLE_PARTICLESYSTEM1D
 
@@ -11087,7 +9915,6 @@ void WS2812FX::setupEffectData() {
   }
   // now replace all pre-allocated effects
   // NOTE: effects removed for the C01 product have been compacted out of the FX_MODE_* list. Add new effects only at the end.
-  addEffect(FX_MODE_COPY, &mode_copy_segment, _data_FX_MODE_COPY);
   // --- 1D non-audio effects ---
   addEffect(FX_MODE_BLINK, &mode_blink, _data_FX_MODE_BLINK);
   addEffect(FX_MODE_BREATH, &mode_breath, _data_FX_MODE_BREATH);
@@ -11115,25 +9942,20 @@ void WS2812FX::setupEffectData() {
   //addEffect(FX_MODE_METEOR_SMOOTH, &mode_meteor_smooth, _data_FX_MODE_METEOR_SMOOTH); // merged with mode_meteor 
   addEffect(FX_MODE_RAILWAY, &mode_railway, _data_FX_MODE_RAILWAY);
   addEffect(FX_MODE_RIPPLE, &mode_ripple, _data_FX_MODE_RIPPLE);
-  addEffect(FX_MODE_TWINKLEFOX, &mode_twinklefox, _data_FX_MODE_TWINKLEFOX);
   addEffect(FX_MODE_GLITTER, &mode_glitter, _data_FX_MODE_GLITTER);
   #ifdef WLED_PS_DONT_REPLACE_1D_FX
   addEffect(FX_MODE_ROLLINGBALLS, &mode_rolling_balls, _data_FX_MODE_ROLLINGBALLS);
   addEffect(FX_MODE_STARBURST, &mode_starburst, _data_FX_MODE_STARBURST);
   #endif
-  addEffect(FX_MODE_BOUNCINGBALLS, &mode_bouncing_balls, _data_FX_MODE_BOUNCINGBALLS);
   addEffect(FX_MODE_SUNRISE, &mode_sunrise, _data_FX_MODE_SUNRISE);
-  addEffect(FX_MODE_PACMAN, &mode_pacman, _data_FX_MODE_PACMAN);
 
   // --- 1D audio effects ---
-  addEffect(FX_MODE_PIXELS, &mode_pixels, _data_FX_MODE_PIXELS);
   addEffect(FX_MODE_PIXELWAVE, &mode_pixelwave, _data_FX_MODE_PIXELWAVE);
   addEffect(FX_MODE_JUGGLES, &mode_juggles, _data_FX_MODE_JUGGLES);
   addEffect(FX_MODE_MATRIPIX, &mode_matripix, _data_FX_MODE_MATRIPIX);
   addEffect(FX_MODE_GRAVIMETER, &mode_gravimeter, _data_FX_MODE_GRAVIMETER);
   addEffect(FX_MODE_PLASMOID, &mode_plasmoid, _data_FX_MODE_PLASMOID);
   addEffect(FX_MODE_PUDDLES, &mode_puddles, _data_FX_MODE_PUDDLES);
-  addEffect(FX_MODE_MIDNOISE, &mode_midnoise, _data_FX_MODE_MIDNOISE);
   addEffect(FX_MODE_WATERFALL, &mode_waterfall, _data_FX_MODE_WATERFALL);
   addEffect(FX_MODE_FREQPIXELS, &mode_freqpixels, _data_FX_MODE_FREQPIXELS);
   addEffect(FX_MODE_NOISEFIRE, &mode_noisefire, _data_FX_MODE_NOISEFIRE);
@@ -11141,7 +9963,6 @@ void WS2812FX::setupEffectData() {
   addEffect(FX_MODE_GRAVCENTER, &mode_gravcenter, _data_FX_MODE_GRAVCENTER);
   addEffect(FX_MODE_BLURZ, &mode_blurz, _data_FX_MODE_BLURZ);
   addEffect(FX_MODE_FLOWSTRIPE, &mode_FlowStripe, _data_FX_MODE_FLOWSTRIPE);
-  addEffect(FX_MODE_WAVESINS, &mode_wavesins, _data_FX_MODE_WAVESINS);
   addEffect(FX_MODE_ROCKTAVES, &mode_rocktaves, _data_FX_MODE_ROCKTAVES);
 
   // --- 2D  effects ---
@@ -11195,23 +10016,14 @@ void WS2812FX::setupEffectData() {
   addEffect(FX_MODE_2DWAVINGCELL, &mode_2Dwavingcell, _data_FX_MODE_2DWAVINGCELL);
 
 #ifndef WLED_DISABLE_PARTICLESYSTEM2D
-  addEffect(FX_MODE_PARTICLEVORTEX, &mode_particlevortex, _data_FX_MODE_PARTICLEVORTEX);
   addEffect(FX_MODE_PARTICLEPERLIN, &mode_particleperlin, _data_FX_MODE_PARTICLEPERLIN);
-  addEffect(FX_MODE_PARTICLEPIT, &mode_particlepit, _data_FX_MODE_PARTICLEPIT);
   addEffect(FX_MODE_PARTICLEBOX, &mode_particlebox, _data_FX_MODE_PARTICLEBOX);
   addEffect(FX_MODE_PARTICLEATTRACTOR, &mode_particleattractor, _data_FX_MODE_PARTICLEATTRACTOR); // 872 bytes
-  addEffect(FX_MODE_PARTICLESPRAY, &mode_particlespray, _data_FX_MODE_PARTICLESPRAY);
-  addEffect(FX_MODE_PARTICLEGHOSTRIDER, &mode_particleghostrider, _data_FX_MODE_PARTICLEGHOSTRIDER);
-  addEffect(FX_MODE_PARTICLEBLOBS, &mode_particleblobs, _data_FX_MODE_PARTICLEBLOBS);
-  addEffect(FX_MODE_PARTICLEGALAXY, &mode_particlegalaxy, _data_FX_MODE_PARTICLEGALAXY);
 #endif // WLED_DISABLE_PARTICLESYSTEM2D
 #endif // WLED_DISABLE_2D
 
 #ifndef WLED_DISABLE_PARTICLESYSTEM1D
-addEffect(FX_MODE_PSDANCINGSHADOWS, &mode_particleDancingShadows, _data_FX_MODE_PARTICLEDANCINGSHADOWS);
-addEffect(FX_MODE_PSCHASE, &mode_particleChase, _data_FX_MODE_PS_CHASE);
 addEffect(FX_MODE_PS1DGEQ, &mode_particle1DGEQ, _data_FX_MODE_PS_1D_GEQ);
-addEffect(FX_MODE_PS1DSPRINGY, &mode_particleSpringy, _data_FX_MODE_PS_SPRINGY);
 #endif // WLED_DISABLE_PARTICLESYSTEM1D
 
 }

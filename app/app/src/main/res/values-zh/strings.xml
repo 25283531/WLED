@@ -322,6 +322,7 @@
     <string name="isle_search">搜索灯效</string>
     <string name="isle_search_empty">没有匹配的灯效</string>
     <string name="isle_filter_all">全部</string>
+    <string name="isle_filter_aurora">幻彩</string>
     <string name="isle_filter_popular">常用</string>
     <string name="isle_filter_favorite">收藏</string>
     <string name="isle_filter_art">字画</string>

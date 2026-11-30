@@ -324,6 +324,7 @@
     <string name="isle_search">Rechercher un effet</string>
     <string name="isle_search_empty">Aucun effet trouvé</string>
     <string name="isle_filter_all">Tous</string>
+    <string name="isle_filter_aurora">Aurore</string>
     <string name="isle_filter_popular">Populaires</string>
     <string name="isle_filter_favorite">Favoris</string>
     <string name="isle_filter_art">Image/Texte</string>
