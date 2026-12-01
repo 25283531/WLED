@@ -693,7 +693,7 @@ private fun HeaderRow(
                         // 未改名时显示型号（C01），而不是固件默认的 "WLED"
                         text = "· " + (
                             device.device.customName.takeIf { it.isNotBlank() }
-                                ?: device.device.stateInfo?.info?.product?.takeIf { it.isNotBlank() }
+                                ?: device.stateInfo?.info?.product?.takeIf { it.isNotBlank() }
                                 ?: device.device.originalName.takeIf { it.isNotBlank() }
                                 ?: device.device.address
                             ),
