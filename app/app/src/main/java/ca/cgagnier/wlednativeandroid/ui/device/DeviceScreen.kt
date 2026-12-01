@@ -55,7 +55,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.cgagnier.wlednativeandroid.R
-import ca.cgagnier.wlednativeandroid.model.Device
 import ca.cgagnier.wlednativeandroid.model.wledapi.Segment
 import ca.cgagnier.wlednativeandroid.service.websocket.DeviceWithState
 import ca.cgagnier.wlednativeandroid.ui.create.CustomGraphicFavorite
@@ -530,7 +529,10 @@ fun DeviceScreen(
         BottomSheet(onDismiss = { showDeviceSheet = false }) {
             SheetTitle(stringResource(R.string.isle_devices))
             devices.forEach { item ->
-                val name = item.device.displayName()
+                val name = item.device.customName.takeIf { it.isNotBlank() }
+                    ?: item.stateInfo?.info?.product?.takeIf { it.isNotBlank() }
+                    ?: item.device.originalName.takeIf { it.isNotBlank() }
+                    ?: item.device.address
                 SheetRow(
                     label = name,
                     subtitle = item.device.address,
@@ -643,8 +645,6 @@ fun DeviceScreen(
     }
 }
 
-private fun Device.displayName(): String = customName.ifBlank { originalName.ifBlank { address } }
-
 private fun Segment.tubeColors(): List<Color> = colors.orEmpty().mapNotNull { color ->
     if (color.size >= 3) Color(color[0], color[1], color[2]) else null
 }
@@ -690,7 +690,13 @@ private fun HeaderRow(
                 )
                 if (device != null) {
                     Text(
-                        text = "· ${device.device.displayName()}",
+                        // 未改名时显示型号（C01），而不是固件默认的 "WLED"
+                        text = "· " + (
+                            device.device.customName.takeIf { it.isNotBlank() }
+                                ?: device.device.stateInfo?.info?.product?.takeIf { it.isNotBlank() }
+                                ?: device.device.originalName.takeIf { it.isNotBlank() }
+                                ?: device.device.address
+                            ),
                         color = IsleColors.TextMuted,
                         fontSize = 12.sp,
                         maxLines = 1,

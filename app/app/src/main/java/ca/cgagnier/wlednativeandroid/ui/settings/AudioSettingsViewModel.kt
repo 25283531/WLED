@@ -33,7 +33,8 @@ enum class DeviceAudioSource {
  * - 蓝牙 / 直通：`sync.mode = 2`（只收网络音频，手机当音源）
  *
  * 后两者在固件里完全相同，具体走 BLE 还是 UDP 由界面选择并持久化在本地。
- * 写入后请求设备重启；重启期间页面只提示，不假设配置已经生效。
+ * 音频 usermod 在收到配置后会立即重新读取 `sync.mode`，因此切换来源**不需要重启设备**；
+ * 写配置时显式 `rb=false`，避免旧行为把整台灯重启导致手机侧发送中断。
  */
 class AudioSettingsViewModel(
     private val deviceApiFactory: DeviceApiFactory,
@@ -130,10 +131,8 @@ class AudioSettingsViewModel(
                 it.copy(
                     switching = false,
                     switchFailed = !accepted,
-                    rebootPending = accepted,
+                    rebootPending = false,
                     source = if (accepted) source else it.source,
-                    // 设备正在重启，旧的运行状态立刻失效，避免继续显示上一次的来源
-                    deviceAudioStatus = if (accepted) null else it.deviceAudioStatus,
                 )
             }
         }
@@ -157,7 +156,7 @@ class AudioSettingsViewModel(
                 sync = AudioSyncConfig(port = AUDIO_SYNC_PORT, mode = SYNC_MODE_RECEIVE),
             )
         }
-        return WledConfig(um = UserModsConfig(audioReactive = audio), rb = true)
+        return WledConfig(um = UserModsConfig(audioReactive = audio), rb = false)
     }
 
     private companion object {

@@ -3,9 +3,12 @@ package ca.cgagnier.wlednativeandroid.ui.device
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ca.cgagnier.wlednativeandroid.model.FavoriteEffect
+import ca.cgagnier.wlednativeandroid.model.wledapi.BootConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.JsonPost
 import ca.cgagnier.wlednativeandroid.model.wledapi.Nightlight
 import ca.cgagnier.wlednativeandroid.model.wledapi.Segment
 import ca.cgagnier.wlednativeandroid.model.wledapi.State
+import ca.cgagnier.wlednativeandroid.model.wledapi.WledConfig
 import ca.cgagnier.wlednativeandroid.repository.FavoriteEffectDao
 import ca.cgagnier.wlednativeandroid.service.DeviceConnectionManager
 import ca.cgagnier.wlednativeandroid.service.api.DeviceApiFactory
@@ -37,6 +40,7 @@ import ca.cgagnier.wlednativeandroid.ui.isle.SelectedDeviceStore
 import ca.cgagnier.wlednativeandroid.util.normalizedToBrightnessChannel
 import ca.cgagnier.wlednativeandroid.util.normalizedToChannel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -93,6 +97,13 @@ sealed interface PaletteTemplateEvent {
 
     /** 模板色标没能写进设备（离线、上传被关闭或段落补丁失败）。 */
     data object Failed : PaletteTemplateEvent
+}
+
+/** 设置「开机默认灯效」的结果。 */
+sealed interface BootEffectEvent {
+    data class Saved(val name: String) : BootEffectEvent
+
+    data object Failed : BootEffectEvent
 }
 
 /** WLED 颜色槽位数量（主色 / 次色 / 第三色）。 */
@@ -175,6 +186,11 @@ class DeviceHomeViewModel(
 
     /** 调用多色模板的结果，界面用它弹 Toast。 */
     val paletteEvents: SharedFlow<PaletteTemplateEvent> = _paletteEvents.asSharedFlow()
+
+    private val _bootEffectEvents = MutableSharedFlow<BootEffectEvent>(extraBufferCapacity = 4)
+
+    /** 设置开机默认灯效的结果，界面用它弹 Toast。 */
+    val bootEffectEvents: SharedFlow<BootEffectEvent> = _bootEffectEvents.asSharedFlow()
 
     fun selectDevice(macAddress: String?) = selectedDeviceStore.select(macAddress)
 
@@ -492,6 +508,54 @@ class DeviceHomeViewModel(
     }
 
     /**
+     * 把某个灯效设为「开机默认灯效」。
+     *
+     * 固件的 `def.ps` 只认预设编号，所以这里先把当前段落的灯效/参数写进设备，
+     * 再用 `psave` 固化成 [BOOT_PRESET_ID] 号预设，最后把 `def.ps` 指向它。
+     * 写配置时 `rb=false`：开机预设只在下次上电时生效，不需要立刻重启设备。
+     */
+    fun setBootEffect(device: DeviceWithState, effectId: Int, favorite: FavoriteEffect?) {
+        viewModelScope.launch {
+            val target = devices.value.firstOrNull { it.device.macAddress == device.device.macAddress } ?: device
+            val mac = target.device.macAddress
+            val name = favorite?.effectName
+                ?: EffectCatalog.find(effectId)?.nameZh
+                ?: target.device.displayNameForBoot()
+            val applied = deviceConnectionManager.sendSegmentPatch(mac) { segment ->
+                buildEffectSegment(segment, effectId, favorite)
+            }
+            if (!applied) {
+                _bootEffectEvents.emit(BootEffectEvent.Failed)
+                return@launch
+            }
+            // 给固件一点时间把段落补丁应用到运行状态，再保存预设
+            delay(500)
+            val api = deviceApiFactory.create(target.device)
+            val saved = runCatching {
+                api.postJson(JsonPost(savePresetId = BOOT_PRESET_ID, presetName = name))
+            }.getOrNull()?.let { it.code in 200..299 } == true
+            if (!saved) {
+                _bootEffectEvents.emit(BootEffectEvent.Failed)
+                return@launch
+            }
+            val configured = runCatching {
+                api.postConfig(
+                    WledConfig(
+                        def = BootConfig(presetId = BOOT_PRESET_ID),
+                        rb = false,
+                    ),
+                )
+            }.getOrNull()?.let { it.code in 200..299 } == true
+            _bootEffectEvents.emit(
+                if (configured) BootEffectEvent.Saved(name) else BootEffectEvent.Failed,
+            )
+        }
+    }
+
+    private fun ca.cgagnier.wlednativeandroid.model.Device.displayNameForBoot(): String =
+        customName.ifBlank { originalName }.ifBlank { "WLED" }
+
+    /**
      * 调用一条本地收藏的自定义图文：先把 GIF 上传到目标设备，再切到 `Image` 播放。
      *
      * 上传文件名由 GIF 内容推导（与创作页投送一致），因此同一份收藏在任何设备上
@@ -668,7 +732,10 @@ class DeviceHomeViewModel(
             .take(QUICK_CARD_COUNT)
     }
 
-    private companion object {
-        const val QUICK_CARD_COUNT = 4
+    companion object {
+        private const val QUICK_CARD_COUNT = 4
+
+        /** App 专用开机预设槽位，避免和用户手存的预设冲突。 */
+        const val BOOT_PRESET_ID = 250
     }
 }

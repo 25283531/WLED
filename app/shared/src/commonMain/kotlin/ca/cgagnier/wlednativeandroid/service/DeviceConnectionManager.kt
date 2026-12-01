@@ -321,7 +321,8 @@ class DeviceConnectionManager(
         val currentDevice = current.device
 
         // 1. Targeted column writes if metadata changed
-        val name = stateInfo.info.name
+        // 固件默认名 "WLED" 没有信息量，改用型号（product，如 C01），否则多台灯无法区分。
+        val name = resolveDisplayName(stateInfo.info.name, stateInfo.info.product)
         val branch = inferBranch(currentDevice.branch, stateInfo.info.version)
         val repoStr = getRepositoryFromInfo(stateInfo.info)
         val repoId = resolveRepositoryIdSafe(repoStr, currentDevice.repositoryId)
@@ -341,6 +342,22 @@ class DeviceConnectionManager(
 
         // 4. Update in-memory state
         updateInMemoryState(mac, updatedDevice, stateInfo, updateTag)
+    }
+
+    /**
+     * 设备显示名：优先用户/固件自定义名称，默认的 "WLED" 改为型号。
+     *
+     * 与 [DeviceFirstContactService] 的首次添加逻辑保持一致，否则设备连上 WebSocket 后
+     * 会把已经修正成 C01 的名称又覆盖回 "WLED"。
+     */
+    private fun resolveDisplayName(name: String, product: String?): String {
+        val trimmedName = name.trim()
+        val trimmedProduct = product?.trim().orEmpty()
+        return when {
+            trimmedName.isEmpty() -> trimmedProduct
+            trimmedName.equals("WLED", ignoreCase = true) && trimmedProduct.isNotEmpty() -> trimmedProduct
+            else -> trimmedName
+        }
     }
 
     private suspend fun resolveRepositoryIdSafe(repoStr: String, fallback: Long): Long {

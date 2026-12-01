@@ -894,7 +894,7 @@ def build_effects() -> dict:
         "Gravimeter": lambda t: r_percent_bar(t, VIOLET),
         "Plasmoid": lambda t: r_plasma(t, 1.0, 0.62, 0.9),
         "Puddles": lambda t: r_ripple(t, CYAN, 1.0),
-        "Waterfall": lambda t: r_rain2d(t, (120, 200, 255)),
+        "Waterfall": lambda t: r_waterfall(t),
         "Freqpixels": lambda t: r_freq_pixels(t),
         "Noisefire": lambda t: r_fire(t, 49, 1.2),
         "Noisemove": lambda t: r_noise_flow(t, RAINBOW_STOPS, 0.16, 1.8, 44),
@@ -1113,6 +1113,30 @@ def r_rain2d(t, color=(120, 200, 255)):
             if 0 <= y < H:
                 grid[y][x] = dim(color, (1.0 - i / 5) ** 1.5)
     return grid
+
+
+def r_waterfall(t):
+    """复刻固件 `mode_waterfall`（水瀑流泉）。
+
+    这是 1D 效果：每个更新周期从灯带末端塞入一个新样本，已有样本整体向起点
+    移位一格。样本颜色由主频映射的调色板索引决定，亮度与次色混合；检测到节拍
+    时末端闪一帧亮白。末端的样本沿 S 形走线流动，而不是整片下雨。
+    """
+    n = W * H
+    head = int(t * 24)                       # 约 43fps 下每帧 0.55 格
+
+    def color_at(i, count):
+        # 第 i 颗灯珠显示的是 head + (n-1-i) 次移位前进入的样本
+        step = head + (n - 1 - i)
+        freq = 320 + 260 * (0.5 + 0.5 * math.sin(step * 0.045))
+        idx = max(0.0, min(1.0, (math.log10(freq) - 2.26) / 1.7 + 0.5))
+        color = gradient(OCEAN_STOPS, idx)
+        mag = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(step * 0.09 + 1.2))
+        if step % 53 == 0:
+            return (200, 235, 255)           # 节拍：末端闪一下
+        return mix((4, 12, 26), color, mag)  # 次色为深底，随幅度混合
+
+    return from_strip(color_at)
 
 
 def r_solution(t):

@@ -194,6 +194,21 @@ fun WifiSettingsPage(
 /** 固件 `WiFi.encryptionType == 0` 表示开放网络。 */
 private const val OPEN_NETWORK_ENC = 0
 
+/**
+ * 按 RSSI 选 WiFi 图标，和手机状态栏一样用弧线数量表示信号强弱。
+ *
+ * - 强：3 道弧（约 ≥ -60 dBm）
+ * - 中：2 道弧（-61 ~ -75 dBm）
+ * - 弱：1 道弧（< -75 dBm）
+ * 没有 RSSI 时退回完整 WiFi 图标，避免误报成弱信号。
+ */
+private fun wifiSignalGlyph(rssi: Int?): Glyph = when {
+    rssi == null -> Glyph.Wifi
+    rssi >= -60 -> Glyph.Wifi
+    rssi >= -75 -> Glyph.WifiMedium
+    else -> Glyph.WifiLow
+}
+
 @Composable
 private fun PageHeader(title: String, onBack: () -> Unit) {
     Row(
@@ -296,7 +311,7 @@ private fun NetworkRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             GlyphIcon(
-                glyph = Glyph.Wifi,
+                glyph = wifiSignalGlyph(network.rssi),
                 size = 18.dp,
                 tint = if (isCurrent) IsleColors.Cyan else IsleColors.TextSecondary,
             )

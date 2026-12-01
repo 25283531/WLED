@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,9 +33,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,8 +65,10 @@ import ca.cgagnier.wlednativeandroid.R
 import ca.cgagnier.wlednativeandroid.audio.AudioStreamService
 import ca.cgagnier.wlednativeandroid.audio.AudioTransportType
 import ca.cgagnier.wlednativeandroid.audio.BleAudioSyncSender
+import ca.cgagnier.wlednativeandroid.ui.device.BootEffectEvent
 import ca.cgagnier.wlednativeandroid.ui.device.DeviceHomeViewModel
 import ca.cgagnier.wlednativeandroid.ui.effects.EffectCatalog
+import ca.cgagnier.wlednativeandroid.ui.homeScreen.deviceEdit.DeviceEditViewModel
 import ca.cgagnier.wlednativeandroid.ui.isle.DeviceTube
 import ca.cgagnier.wlednativeandroid.ui.isle.GlassCard
 import ca.cgagnier.wlednativeandroid.ui.isle.Glyph
@@ -98,6 +104,13 @@ fun SettingsScreen(
     var showAudioSheet by remember { mutableStateOf(false) }
     var showFirmwareDialog by remember { mutableStateOf(false) }
     var showAppUpdateDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var showMatterDialog by remember { mutableStateOf(false) }
+    var showBootPicker by remember { mutableStateOf(false) }
+    // 设备改名走设备编辑页同一个 ViewModel，保证数据库与桌面小部件同步更新
+    val deviceEditViewModel: DeviceEditViewModel = koinViewModel()
+
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
 
     // 原生固件 OTA：从统一固件通道拉 manifest，用户确认后再写入设备
     val firmwareViewModel: FirmwareUpdateViewModel = koinViewModel()
@@ -118,6 +131,24 @@ fun SettingsScreen(
     val audioAddress = device?.device?.address
     LaunchedEffect(audioAddress) {
         audioAddress?.let { audioViewModel.load(it) }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.bootEffectEvents.collect { event ->
+            when (event) {
+                is BootEffectEvent.Saved -> {
+                    device?.device?.let { saveBootEffectName(context, it.macAddress, event.name) }
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.isle_boot_saved, event.name),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+
+                BootEffectEvent.Failed ->
+                    Toast.makeText(context, R.string.isle_boot_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     fun openWeb(path: String = "") {
@@ -168,6 +199,11 @@ fun SettingsScreen(
         val leds = device?.stateInfo?.info?.leds ?: return null
         val presetId = leds.bootPresetId ?: 0
         if (presetId > 0) {
+            // App 自己写入的开机预设：显示用户当时选中的灯效名，而不是冷冰冰的编号
+            if (presetId == DeviceHomeViewModel.BOOT_PRESET_ID) {
+                val stored = bootEffectName(context, device?.device?.macAddress.orEmpty())
+                if (!stored.isNullOrBlank()) return context.getString(R.string.isle_boot_state_effect, stored)
+            }
             return context.getString(R.string.isle_boot_state_preset, presetId)
         }
         val bootFx = leds.defaultEffectId
@@ -332,12 +368,16 @@ fun SettingsScreen(
             )
 
             DeviceSummaryCard(
-                name = device?.device?.let { it.customName.ifBlank { it.originalName } }
-                    ?.takeIf { it.isNotBlank() }
+                // 未改名时显示型号（C01），而不是固件默认的 "WLED"
+                name = device?.device?.customName?.takeIf { it.isNotBlank() }
+                    ?: device?.stateInfo?.info?.product?.takeIf { it.isNotBlank() }
+                    ?: device?.device?.originalName?.takeIf { it.isNotBlank() }
                     ?: stringResource(R.string.app_name),
+                model = device?.stateInfo?.info?.product?.takeIf { it.isNotBlank() }
+                    ?: device?.device?.originalName?.takeIf { it.isNotBlank() },
                 online = device?.isOnline == true,
                 version = device?.stateInfo?.info?.version,
-                onClick = { openWeb() },
+                onEditName = { showRenameDialog = true },
             )
 
             SettingsGroup(title = stringResource(R.string.isle_settings_ecosystem)) {
@@ -345,9 +385,7 @@ fun SettingsScreen(
                     glyph = Glyph.Sparkle,
                     iconTint = IsleColors.Violet,
                     label = stringResource(R.string.isle_matter),
-                    value = stringResource(R.string.isle_not_supported),
-                    valueTint = IsleColors.TextMuted,
-                    onClick = ::notYet,
+                    onClick = { showMatterDialog = true },
                 )
                 SettingsRow(
                     glyph = Glyph.Wifi,
@@ -403,7 +441,7 @@ fun SettingsScreen(
                     iconTint = IsleColors.Cyan,
                     label = stringResource(R.string.isle_boot_state),
                     value = bootStateLabel(),
-                    onClick = { openWeb("settings") },
+                    onClick = { showBootPicker = true },
                 )
                 SettingsRow(
                     glyph = Glyph.Chip,
@@ -429,6 +467,17 @@ fun SettingsScreen(
                         label = stringResource(R.string.isle_dev_mode_open_web),
                         value = stringResource(R.string.isle_dev_mode_on),
                         onClick = { openWeb() },
+                    )
+                    SettingsRow(
+                        glyph = Glyph.Settings,
+                        iconTint = IsleColors.Pink,
+                        label = stringResource(R.string.isle_advanced_disable),
+                        onClick = {
+                            isleSetDeveloperMode(context, false)
+                            developerMode = false
+                            Toast.makeText(context, R.string.isle_advanced_disabled, Toast.LENGTH_SHORT)
+                                .show()
+                        },
                     )
                 }
                 SettingsRow(
@@ -524,10 +573,50 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showRenameDialog && device != null) {
+        RenameDeviceDialog(
+            initialName = device.device.customName,
+            model = device.stateInfo?.info?.product?.takeIf { it.isNotBlank() }
+                ?: device.device.originalName,
+            onDismiss = { showRenameDialog = false },
+            onConfirm = { name ->
+                deviceEditViewModel.updateCustomName(device.device, name)
+                showRenameDialog = false
+            },
+        )
+    }
+
+    if (showMatterDialog) {
+        MatterInfoDialog(onDismiss = { showMatterDialog = false })
+    }
+
+    if (showBootPicker && device != null) {
+        BootEffectPickerSheet(
+            favorites = favorites,
+            onDismiss = { showBootPicker = false },
+            onPick = { effectId, favorite ->
+                viewModel.setBootEffect(device, effectId, favorite)
+                showBootPicker = false
+            },
+        )
+    }
 }
 
 private const val DEV_MODE_PREFS = "isle_developer"
 private const val DEV_MODE_KEY = "enabled"
+private const val BOOT_EFFECT_PREFS = "isle_boot_effect"
+
+private fun saveBootEffectName(context: Context, macAddress: String, name: String) {
+    context.getSharedPreferences(BOOT_EFFECT_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putString(macAddress, name)
+        .apply()
+}
+
+private fun bootEffectName(context: Context, macAddress: String): String? =
+    context.getSharedPreferences(BOOT_EFFECT_PREFS, Context.MODE_PRIVATE)
+        .getString(macAddress, null)
 
 private fun isleDeveloperModeEnabled(context: Context): Boolean =
     context.getSharedPreferences(DEV_MODE_PREFS, Context.MODE_PRIVATE)
@@ -541,7 +630,13 @@ private fun isleSetDeveloperMode(context: Context, enabled: Boolean) {
 }
 
 @Composable
-private fun DeviceSummaryCard(name: String, online: Boolean, version: String?, onClick: () -> Unit) {
+private fun DeviceSummaryCard(
+    name: String,
+    model: String?,
+    online: Boolean,
+    version: String?,
+    onEditName: () -> Unit,
+) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -549,8 +644,7 @@ private fun DeviceSummaryCard(name: String, online: Boolean, version: String?, o
                 Brush.linearGradient(listOf(Color(0xFF1A1D25), Color(0xFF12141A))),
                 RoundedCornerShape(24.dp),
             )
-            .border(1.dp, IsleColors.Stroke, RoundedCornerShape(24.dp))
-            .clickable(onClick = onClick),
+            .border(1.dp, IsleColors.Stroke, RoundedCornerShape(24.dp)),
     ) {
         // 卡片右侧留一角给灯管，作为"这是哪台灯"的视觉锚点
         DeviceTube(
@@ -563,15 +657,42 @@ private fun DeviceSummaryCard(name: String, online: Boolean, version: String?, o
                 .size(width = 96.dp, height = 96.dp),
         )
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = name,
-                color = IsleColors.TextPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(end = 80.dp),
-            )
+            ) {
+                Text(
+                    text = name,
+                    color = IsleColors.TextPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                // 笔形按钮：点击改自定义名称，避免多盏同型号灯无法区分
+                Box(
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .size(28.dp)
+                        .background(Color(0x14FFFFFF), CircleShape)
+                        .border(1.dp, IsleColors.Stroke, CircleShape)
+                        .clickable(onClick = onEditName),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlyphIcon(glyph = Glyph.Edit, size = 14.dp, tint = IsleColors.TextSecondary)
+                }
+            }
+            if (!model.isNullOrBlank() && !model.equals(name, ignoreCase = true)) {
+                Text(
+                    text = model,
+                    color = IsleColors.TextMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                 Box(
                     modifier = Modifier
@@ -596,6 +717,183 @@ private fun DeviceSummaryCard(name: String, online: Boolean, version: String?, o
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RenameDeviceDialog(
+    initialName: String,
+    model: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.isle_rename_device)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.custom_name)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = stringResource(R.string.isle_rename_hint, model),
+                    color = IsleColors.TextMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name.trim()) }) {
+                Text(stringResource(R.string.isle_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun MatterInfoDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.isle_matter_dialog_title)) },
+        text = {
+            Column {
+                Text(
+                    text = stringResource(R.string.isle_matter_dialog_body),
+                    color = IsleColors.TextSecondary,
+                    fontSize = 13.sp,
+                )
+                Text(
+                    text = stringResource(R.string.isle_matter_dialog_steps),
+                    color = IsleColors.TextMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.isle_matter_dialog_close)) }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BootEffectPickerSheet(
+    favorites: List<ca.cgagnier.wlednativeandroid.model.FavoriteEffect>,
+    onDismiss: () -> Unit,
+    onPick: (Int, ca.cgagnier.wlednativeandroid.model.FavoriteEffect?) -> Unit,
+) {
+    var showFavorites by remember { mutableStateOf(true) }
+    val entries = remember(favorites, showFavorites) {
+        if (showFavorites) {
+            favorites.mapNotNull { fav -> EffectCatalog.find(fav.effectId)?.let { it to fav } }
+        } else {
+            EffectCatalog.all.filter { !it.hidden }.map { it to null }
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF14161C),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.isle_boot_pick_title),
+                color = IsleColors.TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Row(modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)) {
+                BootPickTab(
+                    label = stringResource(R.string.isle_boot_pick_favorites),
+                    selected = showFavorites,
+                    onClick = { showFavorites = true },
+                )
+                Spacer(Modifier.width(8.dp))
+                BootPickTab(
+                    label = stringResource(R.string.isle_boot_pick_library),
+                    selected = !showFavorites,
+                    onClick = { showFavorites = false },
+                )
+            }
+            if (entries.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.isle_boot_pick_empty),
+                    color = IsleColors.TextMuted,
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    entries.forEach { (effect, favorite) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(effect.id, favorite) }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = effect.nameZh,
+                                    color = IsleColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (effect.hasChineseName) {
+                                    Text(
+                                        text = effect.name,
+                                        color = IsleColors.TextMuted,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BootPickTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .background(
+                if (selected) Color(0x335FE3E4) else Color(0x14FFFFFF),
+                RoundedCornerShape(999.dp),
+            )
+            .border(1.dp, if (selected) Color(0x805FE3E4) else IsleColors.Stroke, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    ) {
+        Text(
+            text = label,
+            color = if (selected) IsleColors.Cyan else IsleColors.TextSecondary,
+            fontSize = 12.sp,
+        )
     }
 }
 

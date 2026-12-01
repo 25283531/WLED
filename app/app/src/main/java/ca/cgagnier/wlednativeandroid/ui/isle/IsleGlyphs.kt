@@ -47,6 +47,9 @@ enum class Glyph {
     Plus,
     Check,
     Sparkle,
+    Edit,
+    WifiMedium,
+    WifiLow,
 }
 
 @Composable
@@ -221,8 +224,13 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, width: Float) {
             drawPath(crescent, color)
         }
 
-        Glyph.Wifi -> {
-            for (index in 0 until 3) {
+        Glyph.Wifi, Glyph.WifiMedium, Glyph.WifiLow -> {
+            val arcCount = when (glyph) {
+                Glyph.Wifi -> 3
+                Glyph.WifiMedium -> 2
+                else -> 1
+            }
+            for (index in 0 until arcCount) {
                 val radius = 3.4f + index * 3.4f
                 drawArc(
                     color = color,
@@ -235,6 +243,20 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, width: Float) {
                 )
             }
             drawCircle(color, radius = 1.1f, center = Offset(12f, 17f))
+        }
+
+        Glyph.Edit -> {
+            val body = Path().apply {
+                moveTo(5.2f, 18.8f)
+                lineTo(6.4f, 14.6f)
+                lineTo(15.4f, 5.6f)
+                lineTo(18.4f, 8.6f)
+                lineTo(9.4f, 17.6f)
+                close()
+            }
+            drawPath(body, color, style = stroke)
+            line(6.4f, 14.6f, 9.4f, 17.6f)
+            line(15.4f, 5.6f, 18.4f, 8.6f)
         }
 
         Glyph.Mic -> {
