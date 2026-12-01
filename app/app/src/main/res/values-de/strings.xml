@@ -35,7 +35,7 @@
     <string name="battery_percentage">Batterie:</string>
     <string name="refresh_page">Seite aktualisieren</string>
     <string name="edit_device">Gerät bearbeiten</string>
-    <string name="edit_device_with_name">Gerät bearbeiten - <xliff:g example="WLED" id="device_name">%1$s</xliff:g></string>
+    <string name="edit_device_with_name">Gerät bearbeiten - <xliff:g example="C01" id="device_name">%1$s</xliff:g></string>
     <string name="device_is_visible">Gerät ist sichtbar</string>
     <string name="device_is_hidden">Gerät ist verborgen</string>
     <string name="hidden_status">(Verborgen)</string>
@@ -54,7 +54,7 @@
     <string name="show_offline_devices_last">Zeige Geräte, die offline sind, als letztes an</string>
     <string name="description_menu_button">Menü öffnen</string>
     <string name="description_back_button">Zurück</string>
-    <string name="device_ap_mode_detected">WLED AP-Modus erkannt</string>
+    <string name="device_ap_mode_detected">LumiIsle-Hotspot-Modus erkannt</string>
     <string name="device_ap_mode_detected_click">Hier klicken, um das Gerät zu öffnen</string>
     <string name="install">Installieren</string>
     <string name="later">Später</string>
@@ -74,9 +74,9 @@
     <string name="done">Fertig</string>
     <string name="update_completed">Update abgeschlossen!</string>
     <string name="are_you_sure">Bist du sicher?</string>
-    <string name="device_update_disclaimer_part1">Du bist dabei, eine neue Version von WLED zu installieren. Wenn du zuvor eine angepasste Version installiert hattest, könnten einige Funktionen verloren gehen (z. B. wenn du Usermods aktiviert hattest, funktionieren diese möglicherweise nicht mehr).</string>
+    <string name="device_update_disclaimer_part1">Du bist dabei, eine neue Version von LumiIsle zu installieren. Wenn du zuvor eine angepasste Version installiert hattest, könnten einige Funktionen verloren gehen (z. B. wenn du Usermods aktiviert hattest, funktionieren diese möglicherweise nicht mehr).</string>
     <string name="device_update_disclaimer_part2">Wenn jemand dieses Gerät für dich installiert hat, solltest du diese Person fragen, ob ein Update des Geräts in Ordnung ist.</string>
-    <string name="device_update_disclaimer_part3">WLED ist nicht verantwortlich, wenn durch ein Update etwas schiefgeht.</string>
+    <string name="device_update_disclaimer_part3">LumiIsle ist nicht verantwortlich, wenn durch ein Update etwas schiefgeht.</string>
     <string name="install_update">Update installieren</string>
     <string name="no_compatible_version_found">Keine kompatible Version gefunden</string>
     <string name="no_compatible_version_found_details">Es wurde keine Version gefunden, die mit deinem Gerät kompatibel ist. Du musst dein Gerät manuell aktualisieren.</string>
@@ -115,7 +115,7 @@
     <string name="dismiss">Schließen</string>
     <string name="some_devices_hidden">Einige deiner Geräte sind verborgen</string>
     <string name="widget_single_device_name">Einzelgerät</string>
-    <string name="widget_description">Ein einzelnes WLED-Gerät steuern</string>
+    <string name="widget_description">Ein einzelnes Licht steuern</string>
     <string name="widget_please_configure">Bitte konfigurieren</string>
     <string name="widget_toggle_power">Ein-/Ausschalten</string>
     <string name="widget_refresh">Aktualisieren</string>
@@ -149,7 +149,7 @@
     <string name="language">Sprache</string>
     <string name="settings_device_list">Geräteliste</string>
     <string name="settings_about">Über</string>
-    <string name="wled_documentation">WLED-Dokumentation</string>
+    <string name="wled_documentation">Dokumentation</string>
     <string name="nav_devices">Geräte</string>
     <string name="nav_effects">Effekte</string>
     <string name="nav_control">Steuerung</string>
@@ -470,6 +470,27 @@
     <string name="isle_boot_pick_empty">Noch keine Favoriten. Markiere zuerst einen Effekt in der Bibliothek.</string>
     <string name="isle_boot_saved">Starteffekt gesetzt: %1$s</string>
     <string name="isle_boot_failed">Starteffekt konnte nicht gesetzt werden. Prüfe, ob das Gerät online ist.</string>
+    <string name="isle_ecosystem_alexa">Alexa-Sprachsteuerung</string>
+    <string name="isle_ecosystem_mqtt">MQTT</string>
+    <string name="isle_ecosystem_hue">Philips Hue-Synchronisierung</string>
+    <string name="isle_enable">Aktivieren</string>
+    <string name="isle_alexa_dialog_title">Steuerung über Alexa</string>
+    <string name="isle_alexa_dialog_body">Diese Lampe hat eine eingebaute Alexa-Geräteemulation und braucht kein zusätzliches Gateway. Telefon und Lampe müssen im selben WLAN sein.</string>
+    <string name="isle_alexa_dialog_steps">So hinzufügen:\n1. Alexa-App öffnen → Geräte → Gerät hinzufügen → Sonstiges;\n2. Warten, bis „Lumi Isle“ gefunden wird, und die Einrichtung abschließen;\n3. Z. B. sagen: „Alexa, schalte Lumi Isle ein“ oder „Alexa, stelle Lumi Isle auf 50 %“.</string>
+    <string name="isle_alexa_dialog_note">Der Sprachname lässt sich in der Firmware-Weboberfläche unter „Sprachassistenten“ ändern. Standardmäßig aktiviert.</string>
+    <string name="isle_mqtt_sheet_title">MQTT-Einstellungen</string>
+    <string name="isle_mqtt_broker">Broker-Adresse</string>
+    <string name="isle_mqtt_port">Port</string>
+    <string name="isle_mqtt_user">Benutzername</string>
+    <string name="isle_mqtt_password">Passwort</string>
+    <string name="isle_mqtt_password_hint">Leer lassen, um das gespeicherte Passwort beizubehalten</string>
+    <string name="isle_hue_sheet_title">Philips Hue-Einstellungen</string>
+    <string name="isle_hue_bridge_ip">Bridge-IP</string>
+    <string name="isle_hue_light_id">Licht-ID</string>
+    <string name="isle_hue_interval">Abfrageintervall (s)</string>
+    <string name="isle_hue_interval_hint">Wie oft die Lampe den Hue-Lichtstatus liest</string>
+    <string name="isle_saved">Gespeichert</string>
+    <string name="isle_save_failed">Speichern fehlgeschlagen. Verbindung und Eingaben prüfen.</string>
     <string name="isle_fw_dialog_title">Firmware-Update</string>
     <string name="isle_fw_checking">Suche nach Updates…</string>
     <string name="isle_fw_up_to_date">Die neueste Version ist installiert</string>

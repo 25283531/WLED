@@ -34,6 +34,8 @@ void handleHue()
 void reconnectHue()
 {
   if (!WLED_CONNECTED || !huePollingEnabled) return;
+  // 默认开启 Hue 轮询但用户还没填桥 IP 时不要发起 0.0.0.0 连接
+  if (hueIP[0] == 0 && hueIP[1] == 0 && hueIP[2] == 0 && hueIP[3] == 0) return;
   DEBUG_PRINTLN(F("Hue reconnect"));
   if (hueClient == nullptr) {
     hueClient = new AsyncClient();

@@ -72,7 +72,7 @@
 		'Instance List': '实例列表',
 		'Update WLED': '更新固件',
 		'Reboot WLED': '重启设备',
-		'WLED instances': 'WLED 实例',
+		'Devices': '设备',
 		'Override once': '覆盖一次',
 		'Override until reboot': '覆盖直到重启',
 		'For best performance, it is recommended to turn off the streaming source when not in use.':
@@ -874,6 +874,26 @@
 		return String(value).replace(/\s+/g, ' ').trim();
 	}
 
+	var BRAND_ZH = '光屿';
+	var BRAND_EN = 'LumiIsle';
+
+	/** 版权/许可证声明保留原始 WLED 归属，不改写。 */
+	function isLegalNotice(value) {
+		return /Christian Schwinne|Aircoookie|EUPL|wled-dev\/WLED|github\.com\/wled|wled\.me/i.test(value);
+	}
+
+	/**
+	 * 把界面里可见的 "WLED" 品牌字样替换为产品名。
+	 * 只处理文本节点和少量属性，不碰 JS 变量、URL、localStorage key 等代码标识。
+	 */
+	function rebrand(value) {
+		if (!value || value.indexOf('WLED') < 0) return null;
+		if (isLegalNotice(value)) return null;
+		var brand = lang === 'zh' ? BRAND_ZH : BRAND_EN;
+		var out = value.replace(/\bWLED\b/g, brand);
+		return out !== value ? out : null;
+	}
+
 	function systemLang() {
 		var nav = (navigator.language || navigator.userLanguage || 'en').toLowerCase();
 		return nav.indexOf('zh') === 0 ? 'zh' : 'en';
@@ -940,6 +960,8 @@
 		var tag = node.parentNode && node.parentNode.nodeName;
 		if (!tag || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA') return;
 		var out = translate(node.nodeValue);
+		if (out === null) out = rebrand(node.nodeValue);
+		else { var rb = rebrand(out); if (rb !== null) out = rb; }
 		if (out !== null) node.nodeValue = out;
 	}
 
@@ -962,6 +984,8 @@
 		var value = el.getAttribute(name);
 		if (!value) return;
 		var out = translate(value);
+		if (out === null) out = rebrand(value);
+		else { var rb = rebrand(out); if (rb !== null) out = rb; }
 		if (out !== null) el.setAttribute(name, out);
 	}
 
@@ -1000,14 +1024,15 @@
 	}
 
 	function applyAll() {
-		if (lang !== 'zh') return;
 		var body = document.body;
 		if (!body) return;
 		walkText(body);
 		walkAttrs(body);
 		var title = translate(document.title);
+		if (title === null) title = rebrand(document.title);
+		else { var rbt = rebrand(title); if (rbt !== null) title = rbt; }
 		if (title !== null) document.title = title;
-		document.documentElement.lang = 'zh-CN';
+		if (lang === 'zh') document.documentElement.lang = 'zh-CN';
 		syncSelect();
 	}
 
@@ -1024,9 +1049,8 @@
 		}
 	}
 
-	/** 只处理新增节点，避免每次刷新都重扫整页。 */
+	/** 只处理新增节点，避免每次刷新都重扫整页；英文模式仍需做品牌替换。 */
 	function onMutations(records) {
-		if (lang !== 'zh') return;
 		for (var i = 0; i < records.length; i++) {
 			var added = records[i].addedNodes;
 			for (var j = 0; j < added.length; j++) {

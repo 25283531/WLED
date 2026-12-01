@@ -36,6 +36,7 @@ import ca.cgagnier.wlednativeandroid.ui.MainViewModel
 import ca.cgagnier.wlednativeandroid.ui.settings.AppUpdateViewModel
 import ca.cgagnier.wlednativeandroid.ui.settings.AudioSettingsViewModel
 import ca.cgagnier.wlednativeandroid.ui.settings.AudioSourcePreferenceStore
+import ca.cgagnier.wlednativeandroid.ui.settings.EcosystemSettingsViewModel
 import ca.cgagnier.wlednativeandroid.ui.settings.FirmwareUpdateViewModel
 import ca.cgagnier.wlednativeandroid.ui.settings.WifiSettingsViewModel
 import ca.cgagnier.wlednativeandroid.ui.homeScreen.DeviceListDetailViewModel
@@ -196,6 +197,7 @@ val appModule: Module = module {
     viewModelOf(::LibraryViewModel)
     viewModelOf(::CreateViewModel)
     viewModelOf(::WifiSettingsViewModel)
+    viewModelOf(::EcosystemSettingsViewModel)
     viewModel {
         AudioSettingsViewModel(
             deviceApiFactory = get(),

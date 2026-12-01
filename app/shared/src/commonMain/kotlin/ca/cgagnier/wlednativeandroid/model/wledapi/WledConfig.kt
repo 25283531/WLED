@@ -14,6 +14,9 @@ data class WledConfig(
     val nw: NetworkConfig? = null,
     val def: BootConfig? = null,
     val um: UserModsConfig? = null,
+    /** `cfg.if`：Alexa / MQTT / Hue 等对外接口配置。 */
+    @SerialName("if")
+    val interfaces: InterfacesConfig? = null,
     /** 只写字段：true 表示保存后立刻重启，WiFi 变更需要它才会生效。 */
     val rb: Boolean? = null,
 )
@@ -83,3 +86,48 @@ data class AudioSyncConfig(
         const val RECEIVE_MODE_BIT = 0x02
     }
 }
+
+/** `cfg.if`：设备对外接口。字段名沿用固件的短键。 */
+@Serializable
+data class InterfacesConfig(
+    val mqtt: MqttConfig? = null,
+    val hue: HueConfig? = null,
+    @SerialName("va")
+    val voiceAssistant: AlexaConfig? = null,
+)
+
+@Serializable
+data class MqttConfig(
+    @SerialName("en")
+    val enabled: Boolean? = null,
+    val broker: String? = null,
+    val port: Int? = null,
+    val user: String? = null,
+    /** 固件读取时使用 `psk`，回读配置时只返回 `pskl`（密码长度），不会回传明文。 */
+    @SerialName("psk")
+    val password: String? = null,
+    @SerialName("cid")
+    val clientId: String? = null,
+    @SerialName("rtn")
+    val retain: Boolean? = null,
+)
+
+@Serializable
+data class HueConfig(
+    @SerialName("en")
+    val enabled: Boolean? = null,
+    /** 要同步的 Hue 灯 ID。 */
+    val id: Int? = null,
+    /** 轮询间隔，单位为 100ms；固件要求 >= 2。 */
+    val iv: Int? = null,
+    /** Bridge IPv4，固件以 4 字节数组保存。 */
+    val ip: List<Int>? = null,
+)
+
+@Serializable
+data class AlexaConfig(
+    @SerialName("alexa")
+    val enabled: Boolean? = null,
+    @SerialName("p")
+    val presetCount: Int? = null,
+)

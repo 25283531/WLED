@@ -35,7 +35,7 @@
     <string name="battery_percentage">Battery:</string>
     <string name="refresh_page">Refresh Page</string>
     <string name="edit_device">Edit Device</string>
-    <string name="edit_device_with_name">Edit Device - <xliff:g example="WLED" id="device_name">%1$s</xliff:g></string>
+    <string name="edit_device_with_name">Edit Device - <xliff:g example="C01" id="device_name">%1$s</xliff:g></string>
     <string name="device_is_visible">Device is visible</string>
     <string name="device_is_hidden">Device is Hidden</string>
     <string name="hidden_status">(Hidden)</string>
@@ -54,7 +54,7 @@
     <string name="show_offline_devices_last">Show Offline Devices Last</string>
     <string name="description_menu_button">Open Menu</string>
     <string name="description_back_button">Go Back</string>
-    <string name="device_ap_mode_detected">WLED AP Mode Detected</string>
+    <string name="device_ap_mode_detected">Device hotspot mode detected</string>
     <string name="device_ap_mode_detected_click">Click here to open Device</string>
     <string name="install">Install</string>
     <string name="later">Later</string>
@@ -74,9 +74,9 @@
     <string name="done">Done</string>
     <string name="update_completed">Update Completed!</string>
     <string name="are_you_sure">Are you sure?</string>
-    <string name="device_update_disclaimer_part1">You are about to install a new version of WLED on your device. If you had a custom version installed previously, you might lose some functionalities (for example, if you had some usermods enabled, they might not work anymore).</string>
+    <string name="device_update_disclaimer_part1">You are about to install a new version of LumiIsle on your device. If you had a custom version installed previously, you might lose some functionalities (for example, if you had some usermods enabled, they might not work anymore).</string>
     <string name="device_update_disclaimer_part2">If someone installed this device for you, you should maybe ask them if it is alright to update the device to a new version.</string>
-    <string name="device_update_disclaimer_part3">WLED is not responsible if something goes wrong due to an update.</string>
+    <string name="device_update_disclaimer_part3">LumiIsle is not responsible if something goes wrong due to an update.</string>
     <string name="install_update">Install Update</string>
     <string name="no_compatible_version_found">No Compatible Version Found</string>
     <string name="no_compatible_version_found_details">No version that is compatible with your device could be found. You will need to manually update your device.</string>
@@ -115,7 +115,7 @@
     <string name="dismiss">Dismiss</string>
     <string name="some_devices_hidden">Some of your devices are hidden</string>
     <string name="widget_single_device_name">Single Device</string>
-    <string name="widget_description">Control a single WLED device</string>
+    <string name="widget_description">Control a single light</string>
     <string name="widget_please_configure">Please configure</string>
     <string name="widget_toggle_power">Toggle Power</string>
     <string name="widget_refresh">Refresh</string>
@@ -149,7 +149,7 @@
     <string name="language">Language</string>
     <string name="settings_device_list">Device List</string>
     <string name="settings_about">About</string>
-    <string name="wled_documentation">WLED Documentation</string>
+    <string name="wled_documentation">Documentation</string>
     <string name="nav_devices">Devices</string>
     <string name="nav_effects">Effects</string>
     <string name="nav_control">Control</string>
@@ -470,6 +470,27 @@
     <string name="isle_boot_pick_empty">No favorites yet. Star an effect in the library first.</string>
     <string name="isle_boot_saved">Boot effect set: %1$s</string>
     <string name="isle_boot_failed">Could not set the boot effect. Make sure the device is online.</string>
+    <string name="isle_ecosystem_alexa">Alexa voice control</string>
+    <string name="isle_ecosystem_mqtt">MQTT</string>
+    <string name="isle_ecosystem_hue">Philips Hue sync</string>
+    <string name="isle_enable">Enable</string>
+    <string name="isle_alexa_dialog_title">Control with Alexa</string>
+    <string name="isle_alexa_dialog_body">This lamp has built-in Alexa device emulation and needs no extra hub. Keep your phone and the lamp on the same Wi-Fi.</string>
+    <string name="isle_alexa_dialog_steps">How to add:\n1. Open the Alexa app → Devices → Add Device → Other;\n2. Wait for \"Lumi Isle\" to be discovered and finish the setup;\n3. Try saying: \"Alexa, turn on Lumi Isle\" or \"Alexa, set Lumi Isle to 50%\".</string>
+    <string name="isle_alexa_dialog_note">You can change the voice name in the firmware web UI under Voice Assistants. It is enabled by default.</string>
+    <string name="isle_mqtt_sheet_title">MQTT settings</string>
+    <string name="isle_mqtt_broker">Broker address</string>
+    <string name="isle_mqtt_port">Port</string>
+    <string name="isle_mqtt_user">Username</string>
+    <string name="isle_mqtt_password">Password</string>
+    <string name="isle_mqtt_password_hint">Leave blank to keep the saved password</string>
+    <string name="isle_hue_sheet_title">Philips Hue settings</string>
+    <string name="isle_hue_bridge_ip">Bridge IP</string>
+    <string name="isle_hue_light_id">Light ID</string>
+    <string name="isle_hue_interval">Poll interval (s)</string>
+    <string name="isle_hue_interval_hint">How often the lamp reads the Hue light state</string>
+    <string name="isle_saved">Saved</string>
+    <string name="isle_save_failed">Save failed. Check the device connection and inputs.</string>
     <string name="isle_fw_dialog_title">Firmware update</string>
     <string name="isle_fw_checking">Checking for updates…</string>
     <string name="isle_fw_up_to_date">You are on the latest version</string>

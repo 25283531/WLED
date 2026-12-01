@@ -420,8 +420,8 @@ WLED_GLOBAL byte irEnabled      _INIT(IRTYPE); // Infrared receiver
 WLED_GLOBAL bool irApplyToAllSelected _INIT(true); //apply IR or ESP-NOW to all selected segments
 
 #ifndef WLED_DISABLE_ALEXA
-WLED_GLOBAL bool alexaEnabled _INIT(false);                       // enable device discovery by Amazon Echo
-WLED_GLOBAL char alexaInvocationName[33] _INIT("Light");          // speech control name of device. Choose something voice-to-text can understand
+WLED_GLOBAL bool alexaEnabled _INIT(true);                        // enable device discovery by Amazon Echo (default on for C01)
+WLED_GLOBAL char alexaInvocationName[33] _INIT("Lumi Isle");      // speech control name of device. Choose something voice-to-text can understand
 WLED_GLOBAL byte alexaNumPresets _INIT(0);                        // number of presets to expose to Alexa, starting from preset 1, up to 9
 #endif
 
@@ -479,7 +479,7 @@ WLED_GLOBAL unsigned long lastMqttReconnectAttempt _INIT(0);  // used for other 
     #define MQTT_MAX_SERVER_LEN 32
   #endif
 WLED_GLOBAL AsyncMqttClient *mqtt _INIT(NULL);
-WLED_GLOBAL bool mqttEnabled _INIT(false);
+WLED_GLOBAL bool mqttEnabled _INIT(false);                 // 默认关闭，需在 Web 或 APP 中配置 Broker 后手动启用
 WLED_GLOBAL char mqttStatusTopic[MQTT_MAX_TOPIC_LEN + 8] _INIT("");         // this must be global because of async handlers
 WLED_GLOBAL char mqttDeviceTopic[MQTT_MAX_TOPIC_LEN + 1] _INIT("");         // main MQTT topic (individual per device, default is wled/mac)
 WLED_GLOBAL char mqttGroupTopic[MQTT_MAX_TOPIC_LEN + 1]  _INIT("wled/all"); // second MQTT topic (for example to group devices)
@@ -495,7 +495,7 @@ WLED_GLOBAL bool retainMqttMsg _INIT(false);               // retain brightness 
 #endif
 
 #ifndef WLED_DISABLE_HUESYNC
-WLED_GLOBAL bool huePollingEnabled _INIT(false);           // poll hue bridge for light state
+WLED_GLOBAL bool huePollingEnabled _INIT(false);           // 默认关闭，需在 Web 或 APP 中填写桥 IP 后手动启用
 WLED_GLOBAL uint16_t huePollIntervalMs _INIT(2500);        // low values (< 1sec) may cause lag but offer quicker response
 WLED_GLOBAL char hueApiKey[47] _INIT("api");               // key token will be obtained from bridge
 WLED_GLOBAL byte huePollLightId _INIT(1);                  // ID of hue lamp to sync to. Find the ID in the hue app ("about" section)

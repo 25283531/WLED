@@ -32,7 +32,7 @@
     <string name="battery_percentage">电量：</string>
     <string name="refresh_page">刷新页面</string>
     <string name="edit_device">编辑设备</string>
-    <string name="edit_device_with_name">编辑设备 - <xliff:g example="WLED" id="device_name">%1$s</xliff:g></string>
+    <string name="edit_device_with_name">编辑设备 - <xliff:g example="C01" id="device_name">%1$s</xliff:g></string>
     <string name="device_is_visible">设备可见</string>
     <string name="device_is_hidden">设备隐藏</string>
     <string name="hidden_status">（隐藏）</string>
@@ -51,7 +51,7 @@
     <string name="show_offline_devices_last">离线设备显示在底部</string>
     <string name="description_menu_button">打开菜单</string>
     <string name="description_back_button">返回</string>
-    <string name="device_ap_mode_detected">检测到 WLED AP 模式</string>
+    <string name="device_ap_mode_detected">检测到设备热点模式</string>
     <string name="device_ap_mode_detected_click">点击此处打开设备</string>
     <string name="install">安装</string>
     <string name="later">稍后</string>
@@ -71,9 +71,9 @@
     <string name="done">完成</string>
     <string name="update_completed">更新完成！</string>
     <string name="are_you_sure">你确定吗？</string>
-    <string name="device_update_disclaimer_part1">您即将在设备上安装新版本的 WLED。如果您之前安装的是自定义版本，可能会丢失部分功能（例如，已启用的某些用户模块可能无法继续工作）。</string>
+    <string name="device_update_disclaimer_part1">您即将在设备上安装新版本的光屿固件。如果您之前安装的是自定义版本，可能会丢失部分功能（例如，已启用的某些用户模块可能无法继续工作）。</string>
     <string name="device_update_disclaimer_part2">如果此设备由他人为您安装，您或许应询问他们是否可以将设备更新到新版本。</string>
-    <string name="device_update_disclaimer_part3">因更新导致的任何问题，WLED 概不负责。</string>
+    <string name="device_update_disclaimer_part3">因更新导致的任何问题，光屿概不负责。</string>
     <string name="install_update">安装更新</string>
     <string name="no_compatible_version_found">未找到兼容版本</string>
     <string name="no_compatible_version_found_details">未找到与您的设备兼容的版本，您需要手动更新设备。</string>
@@ -113,7 +113,7 @@
     <string name="some_devices_hidden">你有已隐藏的设备</string>
 
     <string name="widget_single_device_name">单个设备</string>
-    <string name="widget_description">控制单个 WLED 设备</string>
+    <string name="widget_description">控制单个灯</string>
     <string name="widget_please_configure">请配置</string>
     <string name="widget_toggle_power">切换电源</string>
     <string name="widget_refresh">刷新</string>
@@ -147,7 +147,7 @@
     <string name="language">语言</string>
     <string name="settings_device_list">设备列表</string>
     <string name="settings_about">关于</string>
-    <string name="wled_documentation">WLED 使用文档</string>
+    <string name="wled_documentation">使用文档</string>
     <string name="nav_devices">设备</string>
     <string name="nav_effects">灯效</string>
     <string name="nav_control">控制</string>
@@ -468,6 +468,27 @@
     <string name="isle_boot_pick_empty">还没有收藏灯效，可先到灯效库点星星收藏</string>
     <string name="isle_boot_saved">已设为开机默认灯效：%1$s</string>
     <string name="isle_boot_failed">设置开机默认灯效失败，请确认设备在线</string>
+    <string name="isle_ecosystem_alexa">Alexa 语音控制</string>
+    <string name="isle_ecosystem_mqtt">MQTT</string>
+    <string name="isle_ecosystem_hue">Philips Hue 同步</string>
+    <string name="isle_enable">启用</string>
+    <string name="isle_alexa_dialog_title">通过 Alexa 控制</string>
+    <string name="isle_alexa_dialog_body">灯已内置 Alexa 设备模拟，无需额外网关；手机与灯需要连接同一 Wi-Fi。</string>
+    <string name="isle_alexa_dialog_steps">添加方式：\n1. 打开 Alexa App → 设备 → 添加设备 → 其他；\n2. 等待发现「Lumi Isle」并按提示完成；\n3. 可尝试说：「Alexa, turn on Lumi Isle」或「Alexa, set Lumi Isle to 50%」。</string>
+    <string name="isle_alexa_dialog_note">语音名称可在固件网页「语音助手」中修改，默认已开启。</string>
+    <string name="isle_mqtt_sheet_title">MQTT 设置</string>
+    <string name="isle_mqtt_broker">Broker 地址</string>
+    <string name="isle_mqtt_port">端口</string>
+    <string name="isle_mqtt_user">用户名</string>
+    <string name="isle_mqtt_password">密码</string>
+    <string name="isle_mqtt_password_hint">留空表示保持已保存的密码</string>
+    <string name="isle_hue_sheet_title">Philips Hue 设置</string>
+    <string name="isle_hue_bridge_ip">桥 IP</string>
+    <string name="isle_hue_light_id">灯光 ID</string>
+    <string name="isle_hue_interval">轮询间隔（秒）</string>
+    <string name="isle_hue_interval_hint">灯读取 Hue 灯光状态的频率</string>
+    <string name="isle_saved">已保存</string>
+    <string name="isle_save_failed">保存失败，请检查设备连接和输入</string>
     <string name="isle_fw_dialog_title">固件更新</string>
     <string name="isle_fw_checking">正在检查更新…</string>
     <string name="isle_fw_up_to_date">已是最新版本</string>

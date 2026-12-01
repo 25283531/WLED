@@ -36,7 +36,7 @@
     <string name="battery_percentage">État de la batterie:</string>
     <string name="refresh_page">Rafraîchir</string>
     <string name="edit_device">Modifier l\'appareil</string>
-    <string name="edit_device_with_name">Modifier l\'appareil - <xliff:g example="WLED" id="device_name">%1$s</xliff:g></string>
+    <string name="edit_device_with_name">Modifier l\'appareil - <xliff:g example="C01" id="device_name">%1$s</xliff:g></string>
     <string name="device_is_visible">L\'appareil est visible</string>
     <string name="device_is_hidden">L\'appareil est caché</string>
     <string name="hidden_status">(Caché)</string>
@@ -55,7 +55,7 @@
     <string name="show_offline_devices_last">Afficher les appareils hors-ligne en dernier</string>
     <string name="description_menu_button">Ouvrir le menu</string>
     <string name="description_back_button">Revenir en arrière</string>
-    <string name="device_ap_mode_detected">WLED mode PA détecté</string>
+    <string name="device_ap_mode_detected">Mode point d’accès LumiIsle détecté</string>
     <string name="device_ap_mode_detected_click">Appuyez ici pour ouvrir</string>
     <string name="install">Installer</string>
     <string name="later">Plus tard</string>
@@ -73,9 +73,9 @@
     <string name="done">Terminer</string>
     <string name="update_completed">Mise à jour complétée!</string>
     <string name="are_you_sure">Êtes-vous sûr?</string>
-    <string name="device_update_disclaimer_part1">Vous êtes sur le point d\'installer une nouvelle version de WLED sur votre appareil. Si vous aviez une version personnalisée auparavant, vous pouriez perdre des fonctionalités (par exemple, si vous aviez des « usermods », ils pourraient ne plus fonctionner).</string>
+    <string name="device_update_disclaimer_part1">Vous êtes sur le point d\'installer une nouvelle version de LumiIsle sur votre appareil. Si vous aviez une version personnalisée auparavant, vous pouriez perdre des fonctionalités (par exemple, si vous aviez des « usermods », ils pourraient ne plus fonctionner).</string>
     <string name="device_update_disclaimer_part2">Si quelqu\'un a installé cet appareil pour vous, vous devriez confirmer avec eux qu\'il n\'y a pas de risque à installer cette nouvelle version.</string>
-    <string name="device_update_disclaimer_part3">WLED n\'est pas responsable si quelque chose ne fonctionne plus dû à une mise à jour.</string>
+    <string name="device_update_disclaimer_part3">LumiIsle n\'est pas responsable si quelque chose ne fonctionne plus dû à une mise à jour.</string>
     <string name="install_update">Installer la mise à jour</string>
     <string name="no_compatible_version_found">Aucune version compatible</string>
     <string name="no_compatible_version_found_details">Aucune version compatible avec votre appareil n\'a pu être trouvé. Vous devrez faire une installation manuelle.</string>
@@ -115,7 +115,7 @@
     <string name="some_devices_hidden">Vous avez des appareils cachés</string>
 
     <string name="widget_single_device_name">Appareil unique</string>
-    <string name="widget_description">Permet de voir et contrôler un seul appareil WLED</string>
+    <string name="widget_description">Permet de voir et contrôler une seule lampe</string>
     <string name="widget_please_configure">Veuillez configurer</string>
     <string name="widget_toggle_power">Basculer l\'alimentation</string>
     <string name="widget_refresh">Rafraîchir</string>
@@ -149,7 +149,7 @@
     <string name="language">Langue</string>
     <string name="settings_device_list">Liste des appareils</string>
     <string name="settings_about">À propos</string>
-    <string name="wled_documentation">Documentation WLED</string>
+    <string name="wled_documentation">Documentation</string>
     <string name="nav_devices">Appareils</string>
     <string name="nav_effects">Effets</string>
     <string name="nav_control">Contrôle</string>
@@ -470,6 +470,27 @@
     <string name="isle_boot_pick_empty">Aucun favori pour l’instant. Ajoutez d’abord un effet en favori dans la bibliothèque.</string>
     <string name="isle_boot_saved">Effet de démarrage défini : %1$s</string>
     <string name="isle_boot_failed">Impossible de définir l’effet de démarrage. Vérifiez que l’appareil est en ligne.</string>
+    <string name="isle_ecosystem_alexa">Contrôle vocal Alexa</string>
+    <string name="isle_ecosystem_mqtt">MQTT</string>
+    <string name="isle_ecosystem_hue">Synchro Philips Hue</string>
+    <string name="isle_enable">Activer</string>
+    <string name="isle_alexa_dialog_title">Contrôler avec Alexa</string>
+    <string name="isle_alexa_dialog_body">Cette lampe intègre l’émulation d’appareil Alexa et ne nécessite aucun hub supplémentaire. Le téléphone et la lampe doivent être sur le même Wi-Fi.</string>
+    <string name="isle_alexa_dialog_steps">Ajout :\n1. Ouvrez l’app Alexa → Appareils → Ajouter un appareil → Autre ;\n2. Attendez la découverte de « Lumi Isle » et terminez l’installation ;\n3. Essayez : « Alexa, allume Lumi Isle » ou « Alexa, mets Lumi Isle à 50 % ».</string>
+    <string name="isle_alexa_dialog_note">Le nom vocal se modifie dans l’interface web du firmware, rubrique « Assistants vocaux ». Activé par défaut.</string>
+    <string name="isle_mqtt_sheet_title">Réglages MQTT</string>
+    <string name="isle_mqtt_broker">Adresse du broker</string>
+    <string name="isle_mqtt_port">Port</string>
+    <string name="isle_mqtt_user">Nom d’utilisateur</string>
+    <string name="isle_mqtt_password">Mot de passe</string>
+    <string name="isle_mqtt_password_hint">Laisser vide pour conserver le mot de passe enregistré</string>
+    <string name="isle_hue_sheet_title">Réglages Philips Hue</string>
+    <string name="isle_hue_bridge_ip">IP du pont</string>
+    <string name="isle_hue_light_id">ID de la lampe</string>
+    <string name="isle_hue_interval">Intervalle d’interrogation (s)</string>
+    <string name="isle_hue_interval_hint">Fréquence à laquelle la lampe lit l’état de la lumière Hue</string>
+    <string name="isle_saved">Enregistré</string>
+    <string name="isle_save_failed">Échec de l’enregistrement. Vérifiez la connexion et les valeurs.</string>
     <string name="isle_fw_dialog_title">Mise à jour du firmware</string>
     <string name="isle_fw_checking">Recherche de mises à jour…</string>
     <string name="isle_fw_up_to_date">Vous avez la dernière version</string>

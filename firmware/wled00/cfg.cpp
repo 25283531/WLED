@@ -55,8 +55,17 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   JsonObject id = doc["id"];
   getStringFromJson(cmDNS, id[F("mdns")], 33);
   getStringFromJson(serverDescription, id[F("name")], 33);
+  // 旧固件默认名是 "WLED"，升级后迁移到产品型号，避免 Web/HA/mDNS 继续暴露开源项目名
+  if (serverDescription[0] == '\0' || strcmp(serverDescription, "WLED") == 0) {
+    strlcpy(serverDescription, WLED_PRODUCT_NAME, sizeof(serverDescription));
+    needsSave = true;
+  }
 #ifndef WLED_DISABLE_ALEXA
   getStringFromJson(alexaInvocationName, id[F("inv")], 33);
+  if (alexaInvocationName[0] == '\0' || strcmp(alexaInvocationName, "WLED") == 0 || strcmp(alexaInvocationName, "Light") == 0) {
+    strlcpy(alexaInvocationName, "Lumi Isle", sizeof(alexaInvocationName));
+    needsSave = true;
+  }
 #endif
   CJSON(simplifiedUI, id[F("sui")]);
 

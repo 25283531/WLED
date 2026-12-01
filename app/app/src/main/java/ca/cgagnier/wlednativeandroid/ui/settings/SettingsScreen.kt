@@ -32,11 +32,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -56,6 +59,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,6 +96,7 @@ import org.koin.androidx.compose.koinViewModel
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     viewModel: DeviceHomeViewModel = koinViewModel(),
+    ecosystemViewModel: EcosystemSettingsViewModel = koinViewModel(),
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -106,9 +113,17 @@ fun SettingsScreen(
     var showAppUpdateDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showMatterDialog by remember { mutableStateOf(false) }
+    var showAlexaDialog by remember { mutableStateOf(false) }
+    var showMqttSheet by remember { mutableStateOf(false) }
+    var showHueSheet by remember { mutableStateOf(false) }
     var showBootPicker by remember { mutableStateOf(false) }
     // 设备改名走设备编辑页同一个 ViewModel，保证数据库与桌面小部件同步更新
     val deviceEditViewModel: DeviceEditViewModel = koinViewModel()
+
+    val ecosystemState by ecosystemViewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(device?.device?.address) {
+        device?.device?.address?.let { ecosystemViewModel.load(it) }
+    }
 
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
 
@@ -388,6 +403,36 @@ fun SettingsScreen(
                     onClick = { showMatterDialog = true },
                 )
                 SettingsRow(
+                    glyph = Glyph.Mic,
+                    iconTint = IsleColors.Pink,
+                    label = stringResource(R.string.isle_ecosystem_alexa),
+                    onClick = { showAlexaDialog = true },
+                )
+                SettingsRow(
+                    glyph = Glyph.Sync,
+                    iconTint = IsleColors.Cyan,
+                    label = stringResource(R.string.isle_ecosystem_mqtt),
+                    value = stringResource(
+                        if (ecosystemState.mqttEnabled) R.string.control_power_on else R.string.control_power_off,
+                    ),
+                    onClick = {
+                        device?.device?.address?.let { ecosystemViewModel.load(it, force = true) }
+                        showMqttSheet = true
+                    },
+                )
+                SettingsRow(
+                    glyph = Glyph.Sparkle,
+                    iconTint = IsleColors.Violet,
+                    label = stringResource(R.string.isle_ecosystem_hue),
+                    value = stringResource(
+                        if (ecosystemState.hueEnabled) R.string.control_power_on else R.string.control_power_off,
+                    ),
+                    onClick = {
+                        device?.device?.address?.let { ecosystemViewModel.load(it, force = true) }
+                        showHueSheet = true
+                    },
+                )
+                SettingsRow(
                     glyph = Glyph.Wifi,
                     iconTint = IsleColors.Cyan,
                     label = stringResource(R.string.isle_wifi),
@@ -591,6 +636,35 @@ fun SettingsScreen(
         MatterInfoDialog(onDismiss = { showMatterDialog = false })
     }
 
+    if (showAlexaDialog) {
+        AlexaInfoDialog(onDismiss = { showAlexaDialog = false })
+    }
+
+    if (showMqttSheet) {
+        MqttSettingsSheet(
+            state = ecosystemState,
+            onDismiss = { showMqttSheet = false },
+            onToggle = ecosystemViewModel::updateMqttEnabled,
+            onBrokerChange = ecosystemViewModel::updateMqttBroker,
+            onPortChange = ecosystemViewModel::updateMqttPort,
+            onUserChange = ecosystemViewModel::updateMqttUser,
+            onPasswordChange = ecosystemViewModel::updateMqttPassword,
+            onSave = ecosystemViewModel::saveMqtt,
+        )
+    }
+
+    if (showHueSheet) {
+        HueSettingsSheet(
+            state = ecosystemState,
+            onDismiss = { showHueSheet = false },
+            onToggle = ecosystemViewModel::updateHueEnabled,
+            onBridgeIpChange = ecosystemViewModel::updateHueBridgeIp,
+            onLightIdChange = ecosystemViewModel::updateHueLightId,
+            onIntervalChange = ecosystemViewModel::updateHueInterval,
+            onSave = ecosystemViewModel::saveHue,
+        )
+    }
+
     if (showBootPicker && device != null) {
         BootEffectPickerSheet(
             favorites = favorites,
@@ -782,6 +856,254 @@ private fun MatterInfoDialog(onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.isle_matter_dialog_close)) }
         },
+    )
+}
+
+@Composable
+private fun AlexaInfoDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.isle_alexa_dialog_title)) },
+        text = {
+            Column {
+                Text(
+                    text = stringResource(R.string.isle_alexa_dialog_body),
+                    color = IsleColors.TextSecondary,
+                    fontSize = 13.sp,
+                )
+                Text(
+                    text = stringResource(R.string.isle_alexa_dialog_steps),
+                    color = IsleColors.TextMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+                Text(
+                    text = stringResource(R.string.isle_alexa_dialog_note),
+                    color = IsleColors.TextMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.isle_matter_dialog_close)) }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MqttSettingsSheet(
+    state: EcosystemSettingsViewModel.UiState,
+    onDismiss: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onBrokerChange: (String) -> Unit,
+    onPortChange: (String) -> Unit,
+    onUserChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onSave: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF14161C),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.isle_mqtt_sheet_title),
+                color = IsleColors.TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.isle_enable),
+                    color = IsleColors.TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(checked = state.mqttEnabled, onCheckedChange = onToggle)
+            }
+            EcosystemField(
+                label = stringResource(R.string.isle_mqtt_broker),
+                value = state.mqttBroker,
+                onValueChange = onBrokerChange,
+                placeholder = "192.168.1.10",
+            )
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                EcosystemField(
+                    label = stringResource(R.string.isle_mqtt_port),
+                    value = state.mqttPort,
+                    onValueChange = onPortChange,
+                    keyboardType = KeyboardType.Number,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                EcosystemField(
+                    label = stringResource(R.string.isle_mqtt_user),
+                    value = state.mqttUser,
+                    onValueChange = onUserChange,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            EcosystemField(
+                label = stringResource(R.string.isle_mqtt_password),
+                value = state.mqttPassword,
+                onValueChange = onPasswordChange,
+                isPassword = true,
+            )
+            Text(
+                text = stringResource(R.string.isle_mqtt_password_hint),
+                color = IsleColors.TextMuted,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Button(
+                onClick = onSave,
+                enabled = !state.mqttSaving && !state.loading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+            ) {
+                Text(stringResource(R.string.isle_save))
+            }
+            SaveResultText(state.mqttSaveResult)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HueSettingsSheet(
+    state: EcosystemSettingsViewModel.UiState,
+    onDismiss: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onBridgeIpChange: (String) -> Unit,
+    onLightIdChange: (String) -> Unit,
+    onIntervalChange: (String) -> Unit,
+    onSave: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF14161C),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.isle_hue_sheet_title),
+                color = IsleColors.TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.isle_enable),
+                    color = IsleColors.TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(checked = state.hueEnabled, onCheckedChange = onToggle)
+            }
+            EcosystemField(
+                label = stringResource(R.string.isle_hue_bridge_ip),
+                value = state.hueBridgeIp,
+                onValueChange = onBridgeIpChange,
+                placeholder = "192.168.1.20",
+                keyboardType = KeyboardType.Number,
+            )
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                EcosystemField(
+                    label = stringResource(R.string.isle_hue_light_id),
+                    value = state.hueLightId,
+                    onValueChange = onLightIdChange,
+                    keyboardType = KeyboardType.Number,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                EcosystemField(
+                    label = stringResource(R.string.isle_hue_interval),
+                    value = state.hueIntervalSec,
+                    onValueChange = onIntervalChange,
+                    keyboardType = KeyboardType.Decimal,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                text = stringResource(R.string.isle_hue_interval_hint),
+                color = IsleColors.TextMuted,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Button(
+                onClick = onSave,
+                enabled = !state.hueSaving && !state.loading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+            ) {
+                Text(stringResource(R.string.isle_save))
+            }
+            SaveResultText(state.hueSaveResult)
+        }
+    }
+}
+
+@Composable
+private fun EcosystemField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    isPassword: Boolean = false,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        placeholder = { if (placeholder != null) Text(placeholder) },
+        singleLine = true,
+        visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp),
+    )
+}
+
+@Composable
+private fun SaveResultText(result: Boolean?) {
+    if (result == null) return
+    Text(
+        text = stringResource(if (result) R.string.isle_saved else R.string.isle_save_failed),
+        color = if (result) IsleColors.Online else Color(0xFFFF6B6B),
+        fontSize = 12.sp,
+        modifier = Modifier.padding(top = 10.dp),
     )
 }
 
