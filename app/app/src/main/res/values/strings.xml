@@ -473,6 +473,13 @@
     <string name="isle_ecosystem_alexa">Alexa voice control</string>
     <string name="isle_ecosystem_mqtt">MQTT</string>
     <string name="isle_ecosystem_hue">Philips Hue sync</string>
+    <string name="isle_preset_sync">Sync favorites as presets</string>
+    <string name="isle_preset_sync_hint">Up to 9</string>
+    <string name="isle_preset_sync_running">Syncing…</string>
+    <string name="isle_preset_sync_count">%1$d synced</string>
+    <string name="isle_preset_sync_success">Synced %1$d favorites to presets 1–%1$d. Restart the device to enable Alexa voice switching.</string>
+    <string name="isle_preset_sync_failed">Sync failed. Check the device connection.</string>
+    <string name="isle_preset_sync_empty">No favorite effects yet. Star effects in the library first.</string>
     <string name="isle_enable">Enable</string>
     <string name="isle_alexa_dialog_title">Control with Alexa</string>
     <string name="isle_alexa_dialog_body">This lamp has built-in Alexa device emulation and needs no extra hub. Keep your phone and the lamp on the same Wi-Fi.</string>

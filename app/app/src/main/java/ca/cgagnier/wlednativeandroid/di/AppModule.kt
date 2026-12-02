@@ -37,6 +37,7 @@ import ca.cgagnier.wlednativeandroid.ui.settings.AppUpdateViewModel
 import ca.cgagnier.wlednativeandroid.ui.settings.AudioSettingsViewModel
 import ca.cgagnier.wlednativeandroid.ui.settings.AudioSourcePreferenceStore
 import ca.cgagnier.wlednativeandroid.ui.settings.EcosystemSettingsViewModel
+import ca.cgagnier.wlednativeandroid.ui.settings.FavoritePresetSyncStore
 import ca.cgagnier.wlednativeandroid.ui.settings.FirmwareUpdateViewModel
 import ca.cgagnier.wlednativeandroid.ui.settings.WifiSettingsViewModel
 import ca.cgagnier.wlednativeandroid.ui.homeScreen.DeviceListDetailViewModel
@@ -129,6 +130,7 @@ val appModule: Module = module {
     singleOf(::DeepLinkHandler)
     singleOf(::ChangelogProvider)
     single { AudioSourcePreferenceStore(androidContext()) }
+    single { FavoritePresetSyncStore(androidContext()) }
     single {
         WledWidgetManager(get(), get())
     }

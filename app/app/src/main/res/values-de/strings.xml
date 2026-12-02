@@ -473,6 +473,13 @@
     <string name="isle_ecosystem_alexa">Alexa-Sprachsteuerung</string>
     <string name="isle_ecosystem_mqtt">MQTT</string>
     <string name="isle_ecosystem_hue">Philips Hue-Synchronisierung</string>
+    <string name="isle_preset_sync">Favoriten als Presets synchronisieren</string>
+    <string name="isle_preset_sync_hint">Maximal 9</string>
+    <string name="isle_preset_sync_running">Wird synchronisiert…</string>
+    <string name="isle_preset_sync_count">%1$d synchronisiert</string>
+    <string name="isle_preset_sync_success">%1$d Favoriten als Presets 1–%1$d gespeichert. Nach einem Neustart kann Alexa sie per Sprache wählen.</string>
+    <string name="isle_preset_sync_failed">Synchronisierung fehlgeschlagen. Geräteverbindung prüfen.</string>
+    <string name="isle_preset_sync_empty">Noch keine Favoriten. Markiere Effekte in der Bibliothek mit dem Stern.</string>
     <string name="isle_enable">Aktivieren</string>
     <string name="isle_alexa_dialog_title">Steuerung über Alexa</string>
     <string name="isle_alexa_dialog_body">Diese Lampe hat eine eingebaute Alexa-Geräteemulation und braucht kein zusätzliches Gateway. Telefon und Lampe müssen im selben WLAN sein.</string>

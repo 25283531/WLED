@@ -471,6 +471,13 @@
     <string name="isle_ecosystem_alexa">Alexa 语音控制</string>
     <string name="isle_ecosystem_mqtt">MQTT</string>
     <string name="isle_ecosystem_hue">Philips Hue 同步</string>
+    <string name="isle_preset_sync">同步收藏为预设</string>
+    <string name="isle_preset_sync_hint">最多 9 个</string>
+    <string name="isle_preset_sync_running">同步中…</string>
+    <string name="isle_preset_sync_count">已同步 %1$d 个</string>
+    <string name="isle_preset_sync_success">已同步 %1$d 个收藏到 1–%1$d 号预设，重启设备后 Alexa 可语音切换</string>
+    <string name="isle_preset_sync_failed">同步失败，请检查设备连接</string>
+    <string name="isle_preset_sync_empty">还没有收藏灯效，先在灯效库点星星收藏</string>
     <string name="isle_enable">启用</string>
     <string name="isle_alexa_dialog_title">通过 Alexa 控制</string>
     <string name="isle_alexa_dialog_body">灯已内置 Alexa 设备模拟，无需额外网关；手机与灯需要连接同一 Wi-Fi。</string>

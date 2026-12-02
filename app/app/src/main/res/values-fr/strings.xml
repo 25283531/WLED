@@ -473,6 +473,13 @@
     <string name="isle_ecosystem_alexa">Contrôle vocal Alexa</string>
     <string name="isle_ecosystem_mqtt">MQTT</string>
     <string name="isle_ecosystem_hue">Synchro Philips Hue</string>
+    <string name="isle_preset_sync">Synchroniser les favoris comme préréglages</string>
+    <string name="isle_preset_sync_hint">Jusqu\'à 9</string>
+    <string name="isle_preset_sync_running">Synchronisation…</string>
+    <string name="isle_preset_sync_count">%1$d synchronisé(s)</string>
+    <string name="isle_preset_sync_success">%1$d favoris enregistrés comme préréglages 1–%1$d. Redémarrez l\'appareil pour activer le choix vocal via Alexa.</string>
+    <string name="isle_preset_sync_failed">Échec de la synchronisation. Vérifiez la connexion de l\'appareil.</string>
+    <string name="isle_preset_sync_empty">Aucun effet favori. Ajoutez d\'abord des effets avec l\'étoile dans la bibliothèque.</string>
     <string name="isle_enable">Activer</string>
     <string name="isle_alexa_dialog_title">Contrôler avec Alexa</string>
     <string name="isle_alexa_dialog_body">Cette lampe intègre l’émulation d’appareil Alexa et ne nécessite aucun hub supplémentaire. Le téléphone et la lampe doivent être sur le même Wi-Fi.</string>

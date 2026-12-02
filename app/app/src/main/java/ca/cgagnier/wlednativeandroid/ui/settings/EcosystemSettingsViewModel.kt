@@ -2,8 +2,11 @@ package ca.cgagnier.wlednativeandroid.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import ca.cgagnier.wlednativeandroid.model.FavoriteEffect
+import ca.cgagnier.wlednativeandroid.model.wledapi.AlexaConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.HueConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.InterfacesConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.JsonPost
 import ca.cgagnier.wlednativeandroid.model.wledapi.MqttConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.WledConfig
 import ca.cgagnier.wlednativeandroid.service.api.DeviceApiFactory
@@ -23,6 +26,7 @@ import kotlinx.coroutines.launch
  */
 class EcosystemSettingsViewModel(
     private val deviceApiFactory: DeviceApiFactory,
+    private val favoritePresetSyncStore: FavoritePresetSyncStore,
 ) : ViewModel() {
 
     data class UiState(
@@ -43,6 +47,10 @@ class EcosystemSettingsViewModel(
         val hueIntervalSec: String = "2.5",
         val hueSaving: Boolean = false,
         val hueSaveResult: Boolean? = null,
+        /** 收藏同步为设备预设：同步中 / 本次同步数量 / 是否失败。 */
+        val presetSyncing: Boolean = false,
+        val presetSyncCount: Int? = null,
+        val presetSyncFailed: Boolean = false,
     )
 
     private val _uiState = MutableStateFlow(UiState())
@@ -186,6 +194,88 @@ class EcosystemSettingsViewModel(
         }
     }
 
+    /**
+     * 把 APP 收藏同步成设备的 1–9 号预设。
+     *
+     * 预设内容用固件的 URL 指令写法（`win`）保存，写入时不会改变灯当前状态；
+     * HA 的 WLED 集成可以直接在预设下拉里调用，Alexa 也能在设备重启后把
+     * 1–9 号预设识别为语音设备。
+     */
+    fun syncFavoritePresets(address: String, favorites: List<FavoriteEffect>) {
+        if (_uiState.value.presetSyncing) return
+        val items = favorites
+            .sortedByDescending { it.createdAt }
+            .take(MAX_FAVORITE_PRESETS)
+        _uiState.update {
+            it.copy(presetSyncing = true, presetSyncCount = null, presetSyncFailed = false)
+        }
+        viewModelScope.launch {
+            val api = deviceApiFactory.create(address)
+            val previousCount = favoritePresetSyncStore.lastCount(address)
+            var ok = true
+
+            // 收藏减少时，删除上一次同步多出来的编号；只碰自己写过的范围
+            for (id in (items.size + 1)..previousCount) {
+                val code = runCatching {
+                    api.postJson(JsonPost(deletePresetId = id, verbose = false))
+                }.getOrNull()?.code
+                if (code != null && code !in 200..299) ok = false
+            }
+
+            items.forEachIndexed { index, favorite ->
+                val response = runCatching {
+                    api.postJson(
+                        JsonPost(
+                            savePresetId = index + 1,
+                            presetName = favorite.effectName.take(32),
+                            saveAsCommand = true,
+                            command = buildPresetCommand(favorite),
+                            verbose = false,
+                        ),
+                    )
+                }.getOrNull()
+                if (response == null || response.code !in 200..299) ok = false
+            }
+
+            if (ok) {
+                favoritePresetSyncStore.setLastCount(address, items.size)
+                // Alexa 预设数量在启动时读取，重启一次后即可语音切换这些收藏
+                runCatching {
+                    api.postConfig(
+                        WledConfig(
+                            interfaces = InterfacesConfig(
+                                voiceAssistant = AlexaConfig(presetCount = items.size),
+                            ),
+                        ),
+                    )
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    presetSyncing = false,
+                    presetSyncCount = items.size,
+                    presetSyncFailed = !ok,
+                )
+            }
+        }
+    }
+
+    /** 生成 WLED URL 指令，含义：选中 0 号段、开灯（仅当关闭时）、灯效与收藏参数。 */
+    private fun buildPresetCommand(favorite: FavoriteEffect): String {
+        val params = mutableListOf("SS=0", "T=1", "FX=${favorite.effectId}")
+        favorite.speed?.let { params += "SX=$it" }
+        favorite.intensity?.let { params += "IX=$it" }
+        favorite.palette?.let { params += "FP=$it" }
+        favorite.color1?.let { params += "CL=h${it.toHexColor()}" }
+        favorite.color2?.let { params += "C2=h${it.toHexColor()}" }
+        favorite.color3?.let { params += "C3=h${it.toHexColor()}" }
+        return params.joinToString("&")
+    }
+
+    private fun Int.toHexColor(): String =
+        (this and 0xFFFFFF).toString(16).uppercase().padStart(6, '0')
+
     private fun formatSeconds(interval100ms: Int): String {
         val seconds = interval100ms / 10.0
         return if (seconds % 1.0 == 0.0) seconds.toInt().toString() else seconds.toString()
@@ -206,4 +296,9 @@ class EcosystemSettingsViewModel(
 
     private fun List<Int>.toIpText(): String? =
         if (size == 4 && all { it in 0..255 }) joinToString(".") else null
+
+    private companion object {
+        /** 1–9 号预设会同时暴露给 Alexa 语音，超出部分暂不同步。 */
+        const val MAX_FAVORITE_PRESETS = 9
+    }
 }

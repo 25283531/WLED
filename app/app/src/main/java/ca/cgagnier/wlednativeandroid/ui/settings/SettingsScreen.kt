@@ -124,6 +124,15 @@ fun SettingsScreen(
     LaunchedEffect(device?.device?.address) {
         device?.device?.address?.let { ecosystemViewModel.load(it) }
     }
+    LaunchedEffect(ecosystemState.presetSyncCount, ecosystemState.presetSyncFailed) {
+        val count = ecosystemState.presetSyncCount ?: return@LaunchedEffect
+        val message = if (ecosystemState.presetSyncFailed) {
+            context.getString(R.string.isle_preset_sync_failed)
+        } else {
+            context.getString(R.string.isle_preset_sync_success, count)
+        }
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    }
 
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
 
@@ -430,6 +439,39 @@ fun SettingsScreen(
                     onClick = {
                         device?.device?.address?.let { ecosystemViewModel.load(it, force = true) }
                         showHueSheet = true
+                    },
+                )
+                SettingsRow(
+                    glyph = Glyph.Sparkle,
+                    iconTint = IsleColors.Pink,
+                    label = stringResource(R.string.isle_preset_sync),
+                    value = when {
+                        ecosystemState.presetSyncing ->
+                            stringResource(R.string.isle_preset_sync_running)
+                        ecosystemState.presetSyncFailed ->
+                            stringResource(R.string.isle_preset_sync_failed)
+                        ecosystemState.presetSyncCount != null ->
+                            stringResource(
+                                R.string.isle_preset_sync_count,
+                                ecosystemState.presetSyncCount ?: 0,
+                            )
+                        else -> stringResource(R.string.isle_preset_sync_hint)
+                    },
+                    onClick = {
+                        val address = device?.device?.address
+                        when {
+                            address == null -> Toast.makeText(
+                                context,
+                                R.string.isle_preset_sync_failed,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            favorites.isEmpty() -> Toast.makeText(
+                                context,
+                                R.string.isle_preset_sync_empty,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            else -> ecosystemViewModel.syncFavoritePresets(address, favorites)
+                        }
                     },
                 )
                 SettingsRow(
