@@ -33,6 +33,9 @@ jobs:
           - env: color_lamp_c3
             artifact: firmware-color_lamp_c3
             ota: ColorLamp-C3-ota.bin
+          - env: color_lamp_g01
+            artifact: firmware-color_lamp_g01
+            ota: ColorLamp-C3-G01-ota.bin
     steps:
       - uses: actions/checkout@v4
 
