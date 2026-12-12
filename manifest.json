@@ -1,0 +1,1 @@
+{"builds":[{"chipFamily":"ESP32-C3","parts":[{"offset":0,"path":"firmware/color_lamp_g01-bootloader.bin"},{"offset":32768,"path":"firmware/color_lamp_g01-partitions.bin"},{"offset":57344,"path":"firmware/color_lamp_g01-boot_app0.bin"},{"offset":65536,"path":"firmware/ColorLamp-C3-G01-ota.bin"}]}],"name":"光屿 G01","new_install_prompt_erase":true,"version":"17.0.0-devV12"}
