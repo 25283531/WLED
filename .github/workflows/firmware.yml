@@ -76,7 +76,8 @@ jobs:
           cp "$BUILD_DIR/firmware.bin" "$GITHUB_WORKSPACE/out/${{ matrix.ota }}"
           cp "$BUILD_DIR/bootloader.bin" "$GITHUB_WORKSPACE/out/${{ matrix.env }}-bootloader.bin" 2>/dev/null || true
           cp "$BUILD_DIR/partitions.bin" "$GITHUB_WORKSPACE/out/${{ matrix.env }}-partitions.bin" 2>/dev/null || true
-          cp "$BUILD_DIR/boot_app0.bin" "$GITHUB_WORKSPACE/out/${{ matrix.env }}-boot_app0.bin" 2>/dev/null || true
+          BOOT_APP0=$(find "$HOME/.platformio/packages" -name boot_app0.bin 2>/dev/null | head -n1)
+          if [ -n "$BOOT_APP0" ]; then cp "$BOOT_APP0" "$GITHUB_WORKSPACE/out/${{ matrix.env }}-boot_app0.bin"; else echo "::warning::boot_app0.bin not found in PlatformIO packages"; fi
           cp "$BUILD_DIR/spiffs.bin" "$GITHUB_WORKSPACE/out/${{ matrix.env }}-spiffs.bin" 2>/dev/null || true
           cp "$BUILD_DIR/firmware.elf" "$GITHUB_WORKSPACE/out/${{ matrix.env }}-firmware.elf" 2>/dev/null || true
           cp build_output/release/*.bin "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
