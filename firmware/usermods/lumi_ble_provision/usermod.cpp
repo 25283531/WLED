@@ -447,6 +447,7 @@ class LumiBleProvisionUsermod : public Usermod {
 
 };
 
-REGISTER_USERMOD(LumiBleProvisionUsermod);
+LumiBleProvisionUsermod lumiBleProvision;
+REGISTER_USERMOD(lumiBleProvision);
 
 #endif
