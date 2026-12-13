@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "LumiIsle Improv BLE Wi-Fi provisioning for every product model",
   "build": {
+    "libArchive": false,
     "flags": [
       "-DCONFIG_BT_NIMBLE_ROLE_CENTRAL_DISABLED=1",
       "-DCONFIG_BT_NIMBLE_ROLE_OBSERVER_DISABLED=1"

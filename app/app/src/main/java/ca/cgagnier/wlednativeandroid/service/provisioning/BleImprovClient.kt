@@ -268,7 +268,7 @@ class BleImprovClient(context: Context) {
         }
     }
 
-    private val pollRunnable = Runnable {
+    private val pollRunnable: Runnable = Runnable {
         if (!sessionActive) return@Runnable
         if (System.currentTimeMillis() - provisioningStartedAt > PROVISION_TIMEOUT_MS) {
             listener?.onError("The lamp could not join this Wi-Fi")
@@ -280,7 +280,7 @@ class BleImprovClient(context: Context) {
         mainHandler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
     }
 
-    private val networkRetryRunnable = Runnable {
+    private val networkRetryRunnable: Runnable = Runnable {
         if (!sessionActive) return@Runnable
         if (networkRetries < MAX_NETWORK_RETRIES) {
             networkRetries++
@@ -347,15 +347,6 @@ class BleImprovClient(context: Context) {
         override fun onCharacteristicWrite(
             activeGatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
-            status: Int,
-        ) {
-            completeCommandWrite(status)
-        }
-
-        override fun onCharacteristicWrite(
-            activeGatt: BluetoothGatt,
-            characteristic: BluetoothGattCharacteristic,
-            value: ByteArray,
             status: Int,
         ) {
             completeCommandWrite(status)
