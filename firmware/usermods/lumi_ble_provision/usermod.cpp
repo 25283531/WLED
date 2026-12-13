@@ -99,7 +99,8 @@ void sendPacket(uint8_t packetType, const std::vector<uint8_t>& payload) {
   if (resultCharacteristic == nullptr) return;
 
   std::array<uint8_t, 260> packet{};
-  const size_t payloadLength = std::min<size_t>(payload.size(), 247);
+  // Keep the complete notification within a 247-byte ATT MTU (244-byte value).
+  const size_t payloadLength = std::min<size_t>(payload.size(), 230);
   size_t offset = 0;
   memcpy(packet.data() + offset, "IMPROV", 6);
   offset += 6;
@@ -121,8 +122,8 @@ void sendRpcResult(uint8_t command, const std::vector<uint8_t>& result = {}) {
   std::vector<uint8_t> payload;
   payload.reserve(result.size() + 2);
   payload.push_back(command);
-  payload.push_back(static_cast<uint8_t>(std::min<size_t>(result.size(), 245)));
-  payload.insert(payload.end(), result.begin(), result.begin() + std::min<size_t>(result.size(), 245));
+  payload.push_back(static_cast<uint8_t>(std::min<size_t>(result.size(), 228)));
+  payload.insert(payload.end(), result.begin(), result.begin() + std::min<size_t>(result.size(), 228));
   sendPacket(PACKET_RPC_RESULT, payload);
 }
 
@@ -168,7 +169,7 @@ void handleWifiScan() {
     if (emitted.size() >= MAX_WIFI_RESULTS) break;
 
     const size_t entryLength = 1 + candidate.ssid.size() + 2;
-    if (payload.size() + entryLength > 247) break;
+    if (payload.size() + entryLength > 228) break;
     payload.push_back(static_cast<uint8_t>(candidate.ssid.size()));
     payload.insert(payload.end(), candidate.ssid.begin(), candidate.ssid.end());
     payload.push_back(static_cast<uint8_t>(static_cast<int8_t>(candidate.rssi)));
