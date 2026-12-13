@@ -98,7 +98,13 @@ class BleImprovClient(context: Context) {
         }
         _scanResults.value = emptyList()
         val started = runCatching {
-            scanner.startScan(listOf(SCAN_FILTER), SCAN_SETTINGS, scanCallback)
+            val filter = ScanFilter.Builder()
+                .setServiceUuid(ParcelUuid(IMPROV_SERVICE_UUID))
+                .build()
+            val settings = ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .build()
+            scanner.startScan(listOf(filter), settings, scanCallback)
         }.isSuccess
         if (!started) {
             listener?.onError("Bluetooth scan could not start")
@@ -548,13 +554,6 @@ class BleImprovClient(context: Context) {
         private val IMPROV_RPC_COMMAND_UUID: UUID = UUID.fromString("00467768-6228-2272-4663-277478268003")
         private val IMPROV_RPC_RESULT_UUID: UUID = UUID.fromString("00467768-6228-2272-4663-277478268004")
         private val CLIENT_CONFIG_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
-
-        private val SCAN_FILTER = ScanFilter.Builder()
-            .setServiceUuid(ParcelUuid(IMPROV_SERVICE_UUID))
-            .build()
-        private val SCAN_SETTINGS = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .build()
 
         fun isSupported(context: Context): Boolean =
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE) &&

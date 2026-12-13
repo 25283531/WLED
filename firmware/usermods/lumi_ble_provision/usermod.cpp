@@ -263,7 +263,9 @@ void handleCommand(const uint8_t* packet, size_t length) {
       String firmwareName = "LumiIsle ";
       firmwareName += WLED_PRODUCT_NAME;
       appendString(info, firmwareName.c_str());
-      appendString(info, VERSION);
+      char versionBuffer[16];
+      snprintf(versionBuffer, sizeof(versionBuffer), "%u", static_cast<unsigned>(VERSION));
+      appendString(info, versionBuffer);
       appendString(info, ESP.getChipModel());
       appendString(info, SERVERNAME);
       sendRpcResult(CMD_GET_DEVICE_INFO, info);
@@ -443,11 +445,6 @@ class LumiBleProvisionUsermod : public Usermod {
     }
   }
 
-  void appendConfig(JsonObject& root) override {
-    JsonObject config = root.createNestedObject(F("bleProvisioning"));
-    config[F("advertiseTimeoutSec")] = ADVERTISE_TIMEOUT_MS / 1000UL;
-    config[F("protocol")] = F("improv-wifi");
-  }
 };
 
 REGISTER_USERMOD(LumiBleProvisionUsermod);
