@@ -23,6 +23,7 @@ import ca.cgagnier.wlednativeandroid.service.NetworkConnectivityManager
 import ca.cgagnier.wlednativeandroid.service.WidgetStateSync
 import ca.cgagnier.wlednativeandroid.service.api.DeviceApiFactory
 import ca.cgagnier.wlednativeandroid.service.api.createHttpClient
+import ca.cgagnier.wlednativeandroid.service.provisioning.BleImprovClient
 import ca.cgagnier.wlednativeandroid.service.update.FirmwareReleaseRepository
 import ca.cgagnier.wlednativeandroid.ui.ChangelogViewModel
 import ca.cgagnier.wlednativeandroid.ui.control.ControlViewModel
@@ -121,6 +122,10 @@ val appModule: Module = module {
 
     single<DeviceDiscovery> {
         AndroidDeviceDiscovery(androidContext())
+    }
+
+    single {
+        BleImprovClient(androidContext())
     }
 
     single<Lifecycle> {

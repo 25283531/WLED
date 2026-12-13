@@ -1,0 +1,455 @@
+#include "wled.h"
+
+#if defined(LUMI_BLE_PROVISIONING) && defined(ARDUINO_ARCH_ESP32)
+
+#include <NimBLEDevice.h>
+#include <algorithm>
+#include <array>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr const char* IMPROV_SERVICE_UUID     = "00467768-6228-2272-4663-277478268000";
+constexpr const char* IMPROV_STATE_UUID       = "00467768-6228-2272-4663-277478268001";
+constexpr const char* IMPROV_ERROR_UUID       = "00467768-6228-2272-4663-277478268002";
+constexpr const char* IMPROV_RPC_COMMAND_UUID = "00467768-6228-2272-4663-277478268003";
+constexpr const char* IMPROV_RPC_RESULT_UUID  = "00467768-6228-2272-4663-277478268004";
+
+constexpr uint8_t PACKET_CURRENT_STATE = 0x01;
+constexpr uint8_t PACKET_ERROR_STATE   = 0x02;
+constexpr uint8_t PACKET_RPC_COMMAND   = 0x03;
+constexpr uint8_t PACKET_RPC_RESULT    = 0x04;
+
+constexpr uint8_t CMD_WIFI_SETTINGS       = 0x01;
+constexpr uint8_t CMD_GET_CURRENT_STATE   = 0x03;
+constexpr uint8_t CMD_GET_DEVICE_INFO     = 0x04;
+constexpr uint8_t CMD_GET_WIFI_NETWORKS   = 0x05;
+constexpr uint8_t CMD_GET_IP              = 0x50;
+
+constexpr uint8_t STATE_AUTHORIZED        = 0x02;
+constexpr uint8_t STATE_PROVISIONING      = 0x03;
+constexpr uint8_t STATE_PROVISIONED       = 0x04;
+
+constexpr uint8_t ERROR_NONE              = 0x00;
+constexpr uint8_t ERROR_BAD_CHECKSUM      = 0x01;
+constexpr uint8_t ERROR_BAD_COMMAND       = 0x02;
+constexpr uint8_t ERROR_UNABLE_TO_CONNECT = 0x03;
+constexpr uint8_t ERROR_UNKNOWN_COMMAND   = 0x04;
+
+constexpr uint32_t PROVISION_TIMEOUT_MS = 45000;
+constexpr uint32_t ADVERTISE_TIMEOUT_MS = 10UL * 60UL * 1000UL;
+constexpr uint32_t SHUTDOWN_GRACE_MS    = 20000;
+constexpr size_t MAX_WIFI_RESULTS       = 10;
+
+struct WifiCandidate {
+  std::string ssid;
+  int32_t rssi;
+  uint8_t auth;
+};
+
+portMUX_TYPE commandMux = portMUX_INITIALIZER_UNLOCKED;
+std::array<uint8_t, 260> pendingCommand{};
+size_t pendingCommandLength = 0;
+bool commandPending = false;
+
+NimBLEServer* bleServer = nullptr;
+NimBLECharacteristic* stateCharacteristic = nullptr;
+NimBLECharacteristic* errorCharacteristic = nullptr;
+NimBLECharacteristic* resultCharacteristic = nullptr;
+
+bool bleStarted = false;
+bool provisionPending = false;
+bool shutdownStarted = false;
+uint8_t currentState = STATE_AUTHORIZED;
+uint8_t currentError = ERROR_NONE;
+uint32_t bleStartedAt = 0;
+uint32_t provisioningStartedAt = 0;
+uint32_t shutdownStartedAt = 0;
+
+bool hasStoredWifi() {
+  return !multiWiFi.empty() &&
+         strlen(multiWiFi[0].clientSSID) > 0 &&
+         strcmp(multiWiFi[0].clientSSID, DEFAULT_CLIENT_SSID) != 0;
+}
+
+void setState(uint8_t value) {
+  currentState = value;
+  if (stateCharacteristic != nullptr) {
+    stateCharacteristic->setValue(&value, 1);
+    stateCharacteristic->notify();
+  }
+}
+
+void setError(uint8_t value) {
+  currentError = value;
+  if (errorCharacteristic != nullptr) {
+    errorCharacteristic->setValue(&value, 1);
+    errorCharacteristic->notify();
+  }
+}
+
+void appendString(std::vector<uint8_t>& data, const char* value) {
+  const size_t length = std::min<size_t>(strlen(value), 255);
+  data.push_back(static_cast<uint8_t>(length));
+  data.insert(data.end(), value, value + length);
+}
+
+void sendPacket(uint8_t packetType, const std::vector<uint8_t>& payload) {
+  if (resultCharacteristic == nullptr) return;
+
+  std::array<uint8_t, 260> packet{};
+  const size_t payloadLength = std::min<size_t>(payload.size(), 247);
+  size_t offset = 0;
+  memcpy(packet.data() + offset, "IMPROV", 6);
+  offset += 6;
+  packet[offset++] = 0x01;
+  packet[offset++] = packetType;
+  packet[offset++] = static_cast<uint8_t>(payloadLength);
+  if (payloadLength > 0) {
+    memcpy(packet.data() + offset, payload.data(), payloadLength);
+    offset += payloadLength;
+  }
+  uint8_t checksum = 0;
+  for (size_t i = 6; i < offset; ++i) checksum += packet[i];
+  packet[offset++] = checksum;
+  resultCharacteristic->setValue(packet.data(), offset);
+  resultCharacteristic->notify();
+}
+
+void sendRpcResult(uint8_t command, const std::vector<uint8_t>& result = {}) {
+  std::vector<uint8_t> payload;
+  payload.reserve(result.size() + 2);
+  payload.push_back(command);
+  payload.push_back(static_cast<uint8_t>(std::min<size_t>(result.size(), 245)));
+  payload.insert(payload.end(), result.begin(), result.begin() + std::min<size_t>(result.size(), 245));
+  sendPacket(PACKET_RPC_RESULT, payload);
+}
+
+uint8_t improvAuthType(int encryptionType) {
+  if (encryptionType == WIFI_AUTH_OPEN) return 0x01;
+  if (encryptionType == WIFI_AUTH_WEP) return 0x02;
+  return 0x04;  // WPA2 is the safest generic value for WPA/WPA2/WPA3 routers.
+}
+
+void handleWifiScan() {
+  const int16_t count = WiFi.scanComplete();
+  if (count == WIFI_SCAN_RUNNING) {
+    sendRpcResult(CMD_GET_WIFI_NETWORKS);
+    return;
+  }
+  if (count == WIFI_SCAN_FAILED) {
+    WiFi.scanNetworks(true);
+    sendRpcResult(CMD_GET_WIFI_NETWORKS);
+    return;
+  }
+
+  std::vector<WifiCandidate> candidates;
+  candidates.reserve(static_cast<size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    const String ssid = WiFi.SSID(i);
+    if (ssid.length() == 0 || ssid.length() > 32) continue;
+    candidates.push_back({
+      std::string(ssid.c_str(), ssid.length()),
+      WiFi.RSSI(i),
+      improvAuthType(WiFi.encryptionType(i)),
+    });
+  }
+  WiFi.scanDelete();
+
+  std::sort(candidates.begin(), candidates.end(), [](const WifiCandidate& a, const WifiCandidate& b) {
+    return a.rssi > b.rssi;
+  });
+
+  std::vector<uint8_t> payload;
+  std::vector<std::string> emitted;
+  for (const auto& candidate : candidates) {
+    if (std::find(emitted.begin(), emitted.end(), candidate.ssid) != emitted.end()) continue;
+    if (emitted.size() >= MAX_WIFI_RESULTS) break;
+
+    const size_t entryLength = 1 + candidate.ssid.size() + 2;
+    if (payload.size() + entryLength > 247) break;
+    payload.push_back(static_cast<uint8_t>(candidate.ssid.size()));
+    payload.insert(payload.end(), candidate.ssid.begin(), candidate.ssid.end());
+    payload.push_back(static_cast<uint8_t>(static_cast<int8_t>(candidate.rssi)));
+    payload.push_back(candidate.auth);
+    emitted.push_back(candidate.ssid);
+  }
+  sendRpcResult(CMD_GET_WIFI_NETWORKS, payload);
+}
+
+bool applyWifiCredentials(const std::vector<uint8_t>& payload) {
+  if (payload.empty()) return false;
+
+  size_t offset = 0;
+  const uint8_t ssidLength = payload[offset++];
+  if (ssidLength == 0 || ssidLength > 32 || offset + ssidLength > payload.size()) return false;
+  const std::string ssid(
+    reinterpret_cast<const char*>(payload.data() + offset),
+    ssidLength
+  );
+  offset += ssidLength;
+  if (offset >= payload.size()) return false;
+
+  const uint8_t passwordLength = payload[offset++];
+  if (passwordLength > 64 || offset + passwordLength > payload.size()) return false;
+  const std::string password(
+    reinterpret_cast<const char*>(payload.data() + offset),
+    passwordLength
+  );
+
+  if (multiWiFi.empty()) multiWiFi.emplace_back();
+  multiWiFi.resize(1);
+  strlcpy(multiWiFi[0].clientSSID, ssid.c_str(), sizeof(multiWiFi[0].clientSSID));
+  strlcpy(multiWiFi[0].clientPass, password.c_str(), sizeof(multiWiFi[0].clientPass));
+  memset(multiWiFi[0].bssid, 0, sizeof(multiWiFi[0].bssid));
+  multiWiFi[0].staticIP = (uint32_t)0U;
+  multiWiFi[0].staticGW = (uint32_t)0U;
+  multiWiFi[0].staticSN = (uint32_t)0x00FFFFFF;
+
+  configNeedsWrite = true;
+  forceReconnect = true;
+  provisionPending = true;
+  provisioningStartedAt = millis();
+  setError(ERROR_NONE);
+  setState(STATE_PROVISIONING);
+  sendRpcResult(CMD_WIFI_SETTINGS);
+  return true;
+}
+
+void handleCommand(const uint8_t* packet, size_t length) {
+  if (length < 11 || memcmp(packet, "IMPROV", 6) != 0 || packet[6] != 0x01) {
+    setError(ERROR_BAD_COMMAND);
+    return;
+  }
+  if (packet[7] != PACKET_RPC_COMMAND) {
+    setError(ERROR_BAD_COMMAND);
+    return;
+  }
+
+  const uint8_t packetPayloadLength = packet[8];
+  if (length < static_cast<size_t>(9 + packetPayloadLength)) {
+    setError(ERROR_BAD_COMMAND);
+    return;
+  }
+  uint8_t checksum = 0;
+  for (size_t i = 6; i < static_cast<size_t>(8 + packetPayloadLength); ++i) checksum += packet[i];
+  if (checksum != packet[8 + packetPayloadLength]) {
+    setError(ERROR_BAD_CHECKSUM);
+    return;
+  }
+  if (packetPayloadLength < 2 || length < static_cast<size_t>(10 + packetPayloadLength)) {
+    setError(ERROR_BAD_COMMAND);
+    return;
+  }
+
+  const uint8_t command = packet[9];
+  const uint8_t commandDataLength = packet[10];
+  if (commandDataLength > packetPayloadLength - 2) {
+    setError(ERROR_BAD_COMMAND);
+    return;
+  }
+  const std::vector<uint8_t> commandData(packet + 11, packet + 11 + commandDataLength);
+
+  switch (command) {
+    case CMD_WIFI_SETTINGS:
+      if (!applyWifiCredentials(commandData)) setError(ERROR_BAD_COMMAND);
+      break;
+    case CMD_GET_CURRENT_STATE:
+      sendRpcResult(CMD_GET_CURRENT_STATE, {currentState});
+      break;
+    case CMD_GET_DEVICE_INFO: {
+      std::vector<uint8_t> info;
+      String firmwareName = "LumiIsle ";
+      firmwareName += WLED_PRODUCT_NAME;
+      appendString(info, firmwareName.c_str());
+      appendString(info, VERSION);
+      appendString(info, ESP.getChipModel());
+      appendString(info, SERVERNAME);
+      sendRpcResult(CMD_GET_DEVICE_INFO, info);
+      break;
+    }
+    case CMD_GET_WIFI_NETWORKS:
+      handleWifiScan();
+      break;
+    case CMD_GET_IP:
+      if (WLED_CONNECTED) {
+        const IPAddress ip = WiFi.localIP();
+        std::vector<uint8_t> result = {ip[0], ip[1], ip[2], ip[3]};
+        appendString(result, cmDNS);
+        sendRpcResult(CMD_GET_IP, result);
+      } else {
+        sendRpcResult(CMD_GET_IP, {0, 0, 0, 0, 0});
+      }
+      break;
+    default:
+      setError(ERROR_UNKNOWN_COMMAND);
+      break;
+  }
+}
+
+class ProvisionCharacteristicCallbacks : public NimBLECharacteristicCallbacks {
+ public:
+  void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) override {
+    const NimBLEAttValue value = characteristic->getValue();
+    const size_t length = std::min<size_t>(value.size(), pendingCommand.size());
+    portENTER_CRITICAL(&commandMux);
+    if (length > 0) memcpy(pendingCommand.data(), value.data(), length);
+    pendingCommandLength = length;
+    commandPending = length > 0;
+    portEXIT_CRITICAL(&commandMux);
+  }
+
+  void onSubscribe(NimBLECharacteristic* characteristic, NimBLEConnInfo&, uint16_t) override {
+    characteristic->notify();
+  }
+};
+
+class ProvisionServerCallbacks : public NimBLEServerCallbacks {
+ public:
+  void onConnect(NimBLEServer* server, NimBLEConnInfo& connInfo) override {
+    server->updateConnParams(connInfo.getConnHandle(), 24, 48, 0, 180);
+    setState(provisionPending ? STATE_PROVISIONING : currentState);
+  }
+
+  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
+    if (currentState == STATE_PROVISIONED && !shutdownStarted) {
+      shutdownStarted = true;
+      shutdownStartedAt = millis();
+    }
+  }
+};
+
+ProvisionCharacteristicCallbacks characteristicCallbacks;
+ProvisionServerCallbacks serverCallbacks;
+
+void startBleProvisioning() {
+  if (bleStarted || hasStoredWifi()) return;
+
+  String deviceName = WLED_PRODUCT_NAME;
+  deviceName += "-";
+  deviceName += escapedMac.substring(8);
+  deviceName.toUpperCase();
+  if (deviceName.length() > 20) deviceName = deviceName.substring(0, 20);
+
+  if (!NimBLEDevice::init(deviceName.c_str())) return;
+  NimBLEDevice::setMTU(247);
+  bleServer = NimBLEDevice::createServer();
+  bleServer->setCallbacks(&serverCallbacks);
+
+  NimBLEService* service = bleServer->createService(IMPROV_SERVICE_UUID);
+  stateCharacteristic = service->createCharacteristic(
+    IMPROV_STATE_UUID,
+    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
+  );
+  errorCharacteristic = service->createCharacteristic(
+    IMPROV_ERROR_UUID,
+    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
+  );
+  NimBLECharacteristic* commandCharacteristic = service->createCharacteristic(
+    IMPROV_RPC_COMMAND_UUID,
+    NIMBLE_PROPERTY::WRITE
+  );
+  resultCharacteristic = service->createCharacteristic(
+    IMPROV_RPC_RESULT_UUID,
+    NIMBLE_PROPERTY::NOTIFY
+  );
+
+  stateCharacteristic->setCallbacks(&characteristicCallbacks);
+  errorCharacteristic->setCallbacks(&characteristicCallbacks);
+  resultCharacteristic->setCallbacks(&characteristicCallbacks);
+  commandCharacteristic->setCallbacks(&characteristicCallbacks);
+  currentState = STATE_AUTHORIZED;
+  currentError = ERROR_NONE;
+  stateCharacteristic->setValue(&currentState, 1);
+  errorCharacteristic->setValue(&currentError, 1);
+  service->start();
+
+  NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
+  advertising->setName(deviceName.c_str());
+  advertising->addServiceUUID(IMPROV_SERVICE_UUID);
+  advertising->enableScanResponse(true);
+  advertising->setMinInterval(0x20);
+  advertising->setMaxInterval(0x40);
+  advertising->start();
+
+  bleStarted = true;
+  bleStartedAt = millis();
+  DEBUG_PRINTF_P(PSTR("LumiIsle BLE provisioning started as %s\n"), deviceName.c_str());
+}
+
+void stopBleProvisioning() {
+  if (!bleStarted) return;
+  NimBLEDevice::stopAdvertising();
+  NimBLEDevice::deinit(true);
+  bleStarted = false;
+  bleServer = nullptr;
+  stateCharacteristic = nullptr;
+  errorCharacteristic = nullptr;
+  resultCharacteristic = nullptr;
+}
+
+}  // namespace
+
+class LumiBleProvisionUsermod : public Usermod {
+ public:
+  void setup() override {
+    startBleProvisioning();
+  }
+
+  void loop() override {
+    if (!bleStarted) return;
+
+    bool hasCommand = false;
+    std::array<uint8_t, 260> command{};
+    size_t commandLength = 0;
+    portENTER_CRITICAL(&commandMux);
+    if (commandPending) {
+      command = pendingCommand;
+      commandLength = pendingCommandLength;
+      commandPending = false;
+      hasCommand = true;
+    }
+    portEXIT_CRITICAL(&commandMux);
+    if (hasCommand) handleCommand(command.data(), commandLength);
+
+    const uint32_t now = millis();
+    if (provisionPending) {
+      if (WLED_CONNECTED) {
+        provisionPending = false;
+        setError(ERROR_NONE);
+        setState(STATE_PROVISIONED);
+        NimBLEDevice::stopAdvertising();
+        shutdownStarted = true;
+        shutdownStartedAt = now;
+      } else if (now - provisioningStartedAt > PROVISION_TIMEOUT_MS) {
+        provisionPending = false;
+        setError(ERROR_UNABLE_TO_CONNECT);
+        setState(STATE_AUTHORIZED);
+      }
+    }
+
+    if (shutdownStarted && now - shutdownStartedAt > SHUTDOWN_GRACE_MS) {
+      stopBleProvisioning();
+      return;
+    }
+
+    if (!shutdownStarted &&
+        bleServer != nullptr &&
+        bleServer->getConnectedCount() == 0 &&
+        now - bleStartedAt > ADVERTISE_TIMEOUT_MS) {
+      DEBUG_PRINTLN(F("LumiIsle BLE provisioning window expired"));
+      stopBleProvisioning();
+    }
+  }
+
+  void appendConfig(JsonObject& root) override {
+    JsonObject config = root.createNestedObject(F("bleProvisioning"));
+    config[F("advertiseTimeoutSec")] = ADVERTISE_TIMEOUT_MS / 1000UL;
+    config[F("protocol")] = F("improv-wifi");
+  }
+};
+
+REGISTER_USERMOD(LumiBleProvisionUsermod);
+
+#endif

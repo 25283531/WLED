@@ -1,18 +1,21 @@
 package ca.cgagnier.wlednativeandroid.ui.homeScreen.deviceAdd
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,19 +33,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import ca.cgagnier.wlednativeandroid.R
+import ca.cgagnier.wlednativeandroid.service.provisioning.BleImprovClient
+import ca.cgagnier.wlednativeandroid.service.provisioning.BleProvisioningDevice
+import ca.cgagnier.wlednativeandroid.service.provisioning.ProvisioningWifiNetwork
 import ca.cgagnier.wlednativeandroid.ui.components.deviceName
 import org.koin.androidx.compose.koinViewModel
 
@@ -53,46 +57,92 @@ fun DeviceAdd(
     viewModel: DeviceAddViewModel = koinViewModel(),
 ) {
     val state = viewModel.state
+    val context = LocalContext.current
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        if (BleImprovClient.hasPermissions(context)) {
+            viewModel.startBluetoothScan()
+        } else {
+            viewModel.onBluetoothPermissionDenied()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        when {
+            !BleImprovClient.isSupported(context) -> viewModel.onBluetoothUnavailable()
+            BleImprovClient.requiredPermissions(context).isEmpty() -> viewModel.startBluetoothScan()
+            else -> permissionLauncher.launch(BleImprovClient.requiredPermissions(context))
+        }
+    }
 
     val dismissRequest = {
         onDismissRequest()
         viewModel.clear()
     }
 
-    Dialog(
-        onDismissRequest = dismissRequest,
-    ) {
+    Dialog(onDismissRequest = dismissRequest) {
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(22.dp),
         ) {
             Column(
                 modifier = modifier
-                    .padding(16.dp)
+                    .padding(18.dp)
                     .imePadding()
-                    .verticalScroll(rememberScrollState())
-                    .fillMaxSize()
-                    .height(IntrinsicSize.Max),
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
                     text = stringResource(R.string.add_a_device),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(bottom = 16.dp),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    text = stringResource(R.string.ble_add_device_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 5.dp, bottom = 16.dp),
                 )
 
-                when (state.step) {
-                    is DeviceAddStep.Form -> step1AddressForm(
+                state.errorRes?.let { error ->
+                    Text(
+                        text = stringResource(error),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
+                    )
+                }
+
+                when (val step = state.step) {
+                    DeviceAddStep.BluetoothScan -> BluetoothScanStep(
                         state = state,
-                        step = state.step,
                         viewModel = viewModel,
                         onDismissRequest = dismissRequest,
                     )
-
-                    is DeviceAddStep.Adding -> step2Loading(state)
-
-                    is DeviceAddStep.Success -> step3Complete(
-                        step = state.step,
+                    is DeviceAddStep.WifiSetup -> WifiSetupStep(
+                        state = state,
+                        viewModel = viewModel,
+                        lampName = step.lampName,
+                        onDismissRequest = dismissRequest,
+                    )
+                    is DeviceAddStep.Provisioning -> ProvisioningStep(
+                        phase = step.phase,
+                        onDismissRequest = dismissRequest,
+                    )
+                    is DeviceAddStep.ManualForm -> ManualAddressStep(
+                        state = state,
+                        step = step,
+                        viewModel = viewModel,
+                        onDismissRequest = dismissRequest,
+                    )
+                    DeviceAddStep.Adding -> LoadingStep(
+                        text = stringResource(R.string.add_adding_device, state.address),
+                    )
+                    is DeviceAddStep.Success -> SuccessStep(
+                        step = step,
                         onDismissRequest = dismissRequest,
                     )
                 }
@@ -102,63 +152,254 @@ fun DeviceAdd(
 }
 
 @Composable
-private fun step1AddressForm(
+private fun BluetoothScanStep(
     state: DeviceAddState,
-    step: DeviceAddStep.Form,
     viewModel: DeviceAddViewModel,
     onDismissRequest: () -> Unit,
 ) {
-    val focusRequester = remember {
-        FocusRequester()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (state.bleScanning) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.size(10.dp))
+        }
+        Text(
+            text = stringResource(
+                if (state.bleScanning) R.string.ble_scanning else R.string.ble_scan_finished,
+            ),
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = viewModel::startBluetoothScan) {
+            Text(stringResource(R.string.ble_rescan))
+        }
     }
-    val focusManager = LocalFocusManager.current
 
-    LaunchedEffect("initialFocus") {
-        focusRequester.requestFocus()
+    if (state.lamps.isEmpty()) {
+        Text(
+            text = stringResource(R.string.ble_no_devices),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(vertical = 14.dp),
+        )
+    } else {
+        state.lamps.forEach { lamp ->
+            LampRow(lamp = lamp, onClick = { viewModel.connectToLamp(lamp) })
+        }
     }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        TextButton(onClick = onDismissRequest) {
+            Text(stringResource(R.string.cancel))
+        }
+        TextButton(onClick = viewModel::showManualForm) {
+            Text(stringResource(R.string.ble_enter_ip))
+        }
+    }
+}
+
+@Composable
+private fun LampRow(lamp: BleProvisioningDevice, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "◉",
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(end = 12.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(lamp.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = "${lamp.rssi} dBm · ${lamp.address}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(stringResource(R.string.ble_select), color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun WifiSetupStep(
+    state: DeviceAddState,
+    viewModel: DeviceAddViewModel,
+    lampName: String,
+    onDismissRequest: () -> Unit,
+) {
+    Text(
+        text = stringResource(R.string.ble_selected_lamp, lampName),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+    )
+    Text(
+        text = stringResource(R.string.ble_wifi_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 5.dp, bottom = 10.dp),
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.ble_nearby_wifi),
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.weight(1f),
+        )
+        if (state.wifiScanning) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+        } else {
+            TextButton(onClick = viewModel::rescanWifiNetworks) {
+                Text(stringResource(R.string.ble_rescan))
+            }
+        }
+    }
+
+    state.networks.take(6).forEach { network ->
+        WifiNetworkRow(
+            network = network,
+            selected = state.ssid == network.ssid,
+            onClick = { viewModel.chooseNetwork(network) },
+        )
+    }
+
+    OutlinedTextField(
+        value = state.ssid,
+        onValueChange = viewModel::setSsid,
+        label = { Text(stringResource(R.string.ble_wifi_name)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp),
+    )
+    OutlinedTextField(
+        value = state.password,
+        onValueChange = viewModel::setPassword,
+        label = { Text(stringResource(R.string.ble_wifi_password)) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            imeAction = ImeAction.Done,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        TextButton(onClick = viewModel::backToBluetoothScan) {
+            Text(stringResource(R.string.ble_back))
+        }
+        Button(onClick = viewModel::provision) {
+            Text(stringResource(R.string.ble_connect_wifi))
+        }
+    }
+}
+
+@Composable
+private fun WifiNetworkRow(
+    network: ProvisioningWifiNetwork,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "▂▄▆",
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 10.dp),
+        )
+        Text(
+            text = network.ssid,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        )
+        if (network.secure) {
+            Text(
+                text = "•",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProvisioningStep(
+    phase: ProvisioningPhase,
+    onDismissRequest: () -> Unit,
+) {
+    val text = stringResource(
+        when (phase) {
+            ProvisioningPhase.ConnectingLamp -> R.string.ble_connecting_lamp
+            ProvisioningPhase.WaitingForWifi -> R.string.ble_waiting_for_wifi
+            ProvisioningPhase.FindingAddress -> R.string.ble_finding_address
+            ProvisioningPhase.AddingDevice -> R.string.ble_adding_device
+        },
+    )
+    LoadingStep(text = text)
+    TextButton(onClick = onDismissRequest) {
+        Text(stringResource(R.string.cancel))
+    }
+}
+
+@Composable
+private fun ManualAddressStep(
+    state: DeviceAddState,
+    step: DeviceAddStep.ManualForm,
+    viewModel: DeviceAddViewModel,
+    onDismissRequest: () -> Unit,
+) {
     OutlinedTextField(
         value = state.address,
-        onValueChange = {
-            viewModel.setAddress(it)
-        },
+        onValueChange = viewModel::setAddress,
         label = { Text(stringResource(R.string.ip_address_or_url)) },
         isError = step.addressError != null,
         supportingText = {
-            if (step.addressError != null) {
-                Text(stringResource(step.addressError))
-            }
+            step.addressError?.let { Text(stringResource(it)) }
         },
         singleLine = true,
         keyboardOptions = KeyboardOptions(
-            imeAction = ImeAction.Next,
+            imeAction = ImeAction.Done,
             keyboardType = KeyboardType.Uri,
         ),
-        keyboardActions = KeyboardActions(
-            onNext = {
-                focusManager.moveFocus(FocusDirection.Down)
-            },
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .focusRequester(focusRequester),
+        modifier = Modifier.fillMaxWidth(),
     )
-
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
     ) {
-        TextButton(
-            onClick = {
-                onDismissRequest()
-            },
-        ) {
+        TextButton(onClick = onDismissRequest) {
             Text(stringResource(R.string.cancel))
         }
-        Button(
-            onClick = {
-                viewModel.submitCreateDevice()
-            },
-        ) {
+        TextButton(onClick = viewModel::backToBluetoothScan) {
+            Text(stringResource(R.string.ble_bluetooth))
+        }
+        Button(onClick = viewModel::submitManualAddress) {
             Icon(
                 imageVector = Icons.Filled.Add,
                 contentDescription = stringResource(R.string.add_a_device),
@@ -169,31 +410,22 @@ private fun step1AddressForm(
 }
 
 @Composable
-private fun step2Loading(state: DeviceAddState) {
-    // TODO: Replace this by a `LoadingIndicator` once it is available/out of experimental
-    CircularProgressIndicator(
-        modifier = Modifier
-            .height(48.dp)
-            .width(48.dp),
-    )
+private fun LoadingStep(text: String) {
+    CircularProgressIndicator(modifier = Modifier.size(48.dp))
     Text(
-        stringResource(R.string.add_adding_device, state.address),
+        text = text,
         style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.padding(12.dp),
-        maxLines = 1,
-        overflow = TextOverflow.MiddleEllipsis,
     )
 }
 
 @Composable
-private fun step3Complete(step: DeviceAddStep.Success, onDismissRequest: () -> Unit) {
+private fun SuccessStep(step: DeviceAddStep.Success, onDismissRequest: () -> Unit) {
     Icon(
-        modifier = Modifier
-            .height(48.dp)
-            .width(48.dp),
+        modifier = Modifier.size(48.dp),
         painter = painterResource(id = R.drawable.baseline_add_task_24),
         contentDescription = stringResource(R.string.success),
-        tint = Color(0xFF00b300), // Green
+        tint = Color(0xFF00b300),
     )
     Text(
         stringResource(R.string.success),
@@ -205,16 +437,11 @@ private fun step3Complete(step: DeviceAddStep.Success, onDismissRequest: () -> U
         maxLines = 1,
         overflow = TextOverflow.MiddleEllipsis,
     )
-
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
     ) {
-        TextButton(
-            onClick = {
-                onDismissRequest()
-            },
-        ) {
+        TextButton(onClick = onDismissRequest) {
             Text(stringResource(R.string.done))
         }
     }

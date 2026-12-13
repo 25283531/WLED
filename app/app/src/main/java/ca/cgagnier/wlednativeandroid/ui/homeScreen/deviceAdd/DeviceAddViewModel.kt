@@ -11,28 +11,142 @@ import ca.cgagnier.wlednativeandroid.domain.AddressValidationError
 import ca.cgagnier.wlednativeandroid.domain.AddressValidationResult
 import ca.cgagnier.wlednativeandroid.domain.AddressValidator
 import ca.cgagnier.wlednativeandroid.service.DeviceFirstContactService
+import ca.cgagnier.wlednativeandroid.service.provisioning.BleImprovClient
+import ca.cgagnier.wlednativeandroid.service.provisioning.BleProvisioningDevice
+import ca.cgagnier.wlednativeandroid.service.provisioning.ProvisioningWifiNetwork
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val TAG = "DeviceAddViewModel"
+private const val BLE_SCAN_UI_TIMEOUT_MS = 12_000L
 
 class DeviceAddViewModel(
     private val addressValidator: AddressValidator,
     private val deviceFirstContactService: DeviceFirstContactService,
-) : ViewModel() {
+    private val bleClient: BleImprovClient,
+) : ViewModel(), BleImprovClient.Listener {
 
     var state by mutableStateOf(DeviceAddState())
-    private var findDeviceJob: Job? = null
+        private set
 
-    fun setAddress(address: String) {
-        if (state.step is DeviceAddStep.Form) state = state.copy(address = address)
+    private var findDeviceJob: Job? = null
+    private var scanUiJob: Job? = null
+    private var activeLampAddress: String? = null
+    private var usingManualAddress = false
+
+    init {
+        viewModelScope.launch {
+            bleClient.scanResults.collect { lamps ->
+                state = state.copy(lamps = lamps)
+            }
+        }
     }
 
-    fun submitCreateDevice() {
+    fun startBluetoothScan() {
+        if (state.step is DeviceAddStep.Success) return
+        activeLampAddress = null
+        bleClient.stopScan()
+        bleClient.disconnect()
+        state = state.copy(
+            step = DeviceAddStep.BluetoothScan,
+            bleScanning = true,
+            wifiScanning = true,
+            errorRes = null,
+        )
+        bleClient.startScan()
+        scanUiJob?.cancel()
+        scanUiJob = viewModelScope.launch {
+            delay(BLE_SCAN_UI_TIMEOUT_MS)
+            if (state.step is DeviceAddStep.BluetoothScan) {
+                state = state.copy(bleScanning = false)
+            }
+        }
+    }
+
+    fun onBluetoothPermissionDenied() {
+        state = state.copy(
+            step = DeviceAddStep.BluetoothScan,
+            bleScanning = false,
+            errorRes = R.string.ble_permission_denied,
+        )
+    }
+
+    fun onBluetoothUnavailable() {
+        state = state.copy(
+            step = DeviceAddStep.BluetoothScan,
+            bleScanning = false,
+            errorRes = R.string.ble_unavailable,
+        )
+    }
+
+    fun connectToLamp(lamp: BleProvisioningDevice) {
+        activeLampAddress = lamp.address
+        state = state.copy(
+            step = DeviceAddStep.WifiSetup(lamp.name),
+            ssid = "",
+            password = "",
+            networks = emptyList(),
+            wifiScanning = true,
+            errorRes = null,
+        )
+        bleClient.connect(lamp.address, this)
+    }
+
+    fun setSsid(ssid: String) {
+        if (state.step is DeviceAddStep.WifiSetup) state = state.copy(ssid = ssid.take(32))
+    }
+
+    fun setPassword(password: String) {
+        if (state.step is DeviceAddStep.WifiSetup) state = state.copy(password = password.take(64))
+    }
+
+    fun chooseNetwork(network: ProvisioningWifiNetwork) {
+        if (state.step is DeviceAddStep.WifiSetup) {
+            state = state.copy(ssid = network.ssid, password = if (network.secure) "" else state.password)
+        }
+    }
+
+    fun rescanWifiNetworks() {
+        if (state.step !is DeviceAddStep.WifiSetup) return
+        state = state.copy(wifiScanning = true, errorRes = null)
+        bleClient.requestNetworks()
+    }
+
+    fun provision() {
+        if (state.step !is DeviceAddStep.WifiSetup) return
+        if (state.ssid.isBlank()) {
+            state = state.copy(errorRes = R.string.ble_wifi_name_required)
+            return
+        }
+        state = state.copy(
+            step = DeviceAddStep.Provisioning(ProvisioningPhase.WaitingForWifi),
+            errorRes = null,
+        )
+        bleClient.sendCredentials(state.ssid.trim(), state.password)
+    }
+
+    fun showManualForm() {
+        usingManualAddress = true
+        bleClient.stopScan()
+        bleClient.disconnect()
+        state = state.copy(step = DeviceAddStep.ManualForm(), bleScanning = false, errorRes = null)
+    }
+
+    fun backToBluetoothScan() {
+        startBluetoothScan()
+    }
+
+    fun setAddress(address: String) {
+        if (state.step is DeviceAddStep.ManualForm) state = state.copy(address = address)
+    }
+
+    fun submitManualAddress() {
+        usingManualAddress = true
         findDeviceJob = viewModelScope.launch(Dispatchers.IO) {
             when (val validationResult = addressValidator.validate(state.address)) {
                 is AddressValidationResult.Invalid -> {
@@ -40,57 +154,113 @@ class DeviceAddViewModel(
                         AddressValidationError.EMPTY -> R.string.please_enter_value
                         AddressValidationError.INVALID -> R.string.please_enter_valid_value
                     }
-                    state = state.copy(
-                        step = DeviceAddStep.Form(addressError = errorResId),
-                    )
+                    state = state.copy(step = DeviceAddStep.ManualForm(addressError = errorResId))
                 }
-
-                is AddressValidationResult.Valid -> {
-                    findDevice(validationResult.sanitizedAddress)
-                }
+                is AddressValidationResult.Valid -> findDevice(validationResult.sanitizedAddress)
             }
         }
     }
 
-    /**
-     * Starts searching for the device and adds it, if one is found
-     */
+    override fun onLampConnected(deviceName: String) {
+        val step = state.step
+        if (step is DeviceAddStep.WifiSetup && deviceName.isNotBlank()) {
+            state = state.copy(step = step.copy(lampName = deviceName))
+        }
+    }
+
+    override fun onNetworks(networks: List<ProvisioningWifiNetwork>, scanComplete: Boolean) {
+        state = state.copy(
+            networks = networks,
+            wifiScanning = !scanComplete,
+            errorRes = if (scanComplete && networks.isEmpty()) R.string.ble_wifi_not_found else null,
+        )
+    }
+
+    override fun onProvisioningState(state: Int) {
+        when (state) {
+            0x03 -> this.state = this.state.copy(
+                step = DeviceAddStep.Provisioning(ProvisioningPhase.WaitingForWifi),
+                errorRes = null,
+            )
+            0x04 -> this.state = this.state.copy(
+                step = DeviceAddStep.Provisioning(ProvisioningPhase.FindingAddress),
+            )
+        }
+    }
+
+    override fun onLampAddress(ipAddress: String) {
+        if (findDeviceJob?.isActive == true) return
+        usingManualAddress = false
+        bleClient.disconnect()
+        state = state.copy(step = DeviceAddStep.Provisioning(ProvisioningPhase.AddingDevice))
+        findDeviceJob = viewModelScope.launch(Dispatchers.IO) {
+            findDevice(ipAddress)
+        }
+    }
+
+    override fun onError(message: String) {
+        Log.w(TAG, "BLE provisioning error: $message")
+        val address = activeLampAddress
+        state = state.copy(
+            step = if (address != null) {
+                DeviceAddStep.WifiSetup(state.step.lampNameOr("LumiIsle"))
+            } else {
+                DeviceAddStep.BluetoothScan
+            },
+            bleScanning = address == null && state.lamps.isEmpty(),
+            wifiScanning = false,
+            errorRes = R.string.ble_provisioning_failed,
+        )
+    }
+
     private suspend fun findDevice(sanitizedAddress: String) {
-        state = state.copy(step = DeviceAddStep.Adding)
+        if (state.step !is DeviceAddStep.Success) {
+            state = state.copy(
+                step = if (state.step is DeviceAddStep.ManualForm) {
+                    DeviceAddStep.Adding
+                } else {
+                    DeviceAddStep.Provisioning(ProvisioningPhase.AddingDevice)
+                },
+            )
+        }
         try {
             val newDevice = deviceFirstContactService.fetchAndUpsertDevice(sanitizedAddress)
-            // If the dialog was closed before we got here, don't update the state
-            if (!currentCoroutineContext().isActive) {
-                return
-            }
-            state = state.copy(
-                step = DeviceAddStep.Success(
-                    device = newDevice,
-                ),
-            )
+            if (!currentCoroutineContext().isActive) return
+            state = state.copy(step = DeviceAddStep.Success(newDevice), errorRes = null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Error during first contact", e)
-            // If the dialog was closed before we got here, don't update the state
-            if (!currentCoroutineContext().isActive) {
-                return
-            }
+            if (!currentCoroutineContext().isActive) return
             state = state.copy(
-                step = DeviceAddStep.Form(
-                    addressError = R.string.add_device_error,
-                ),
+                step = if (usingManualAddress) {
+                    DeviceAddStep.ManualForm(addressError = R.string.add_device_error)
+                } else {
+                    DeviceAddStep.WifiSetup(state.step.lampNameOr("LumiIsle"))
+                },
+                errorRes = R.string.add_device_error,
             )
         }
     }
 
-    /**
-     * Clears the current state and cancels the find device job
-     */
     fun clear() {
-        // This needs to be canceled to avoid showing a "success" screen if the user
-        // reopens the "add device" screen quickly after dismissing it in the "Adding" step.
         findDeviceJob?.cancel()
+        scanUiJob?.cancel()
+        bleClient.stopScan()
+        bleClient.disconnect()
+        bleClient.clearListener()
+        activeLampAddress = null
+        usingManualAddress = false
         state = DeviceAddState()
+    }
+
+    override fun onCleared() {
+        clear()
+        super.onCleared()
+    }
+
+    private fun DeviceAddStep.lampNameOr(fallback: String): String = when (this) {
+        is DeviceAddStep.WifiSetup -> lampName
+        else -> fallback
     }
 }

@@ -6,6 +6,9 @@
 #include "html_ui.h"
 #include "html_settings.h"
 #include "html_other.h"
+#ifdef LUMI_AP_SETUP_PAGE
+#include "../usermods/lumi_ble_provision/html_lumi_setup.h"
+#endif
 #include "js_iro.h"
 #ifdef WLED_ENABLE_GIF
   #include "js_omggif.h"
@@ -385,8 +388,20 @@ void initServer()
 
   //settings page
   server.on(F("/settings"), HTTP_GET, [](AsyncWebServerRequest *request){
+#ifdef LUMI_AP_SETUP_PAGE
+    if (apActive) {
+      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), PAGE_lumi_setup, strlen_P(PAGE_lumi_setup));
+      return;
+    }
+#endif
     serveSettings(request);
   });
+
+#ifdef LUMI_AP_SETUP_PAGE
+  server.on(F("/setup"), HTTP_GET, [](AsyncWebServerRequest *request){
+    handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), PAGE_lumi_setup, strlen_P(PAGE_lumi_setup));
+  });
+#endif
 
   // "/settings/settings.js&p=x" request also handled by serveSettings()
   static const char _style_css[] PROGMEM = "/style.css";
@@ -407,6 +422,12 @@ void initServer()
   });
 
   server.on(F("/welcome"), HTTP_GET, [](AsyncWebServerRequest *request){
+#ifdef LUMI_AP_SETUP_PAGE
+    if (apActive) {
+      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), PAGE_lumi_setup, strlen_P(PAGE_lumi_setup));
+      return;
+    }
+#endif
     serveSettings(request);
   });
 
@@ -628,6 +649,12 @@ void initServer()
 
   server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
     if (captivePortal(request)) return;
+#ifdef LUMI_AP_SETUP_PAGE
+    if (apActive) {
+      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), PAGE_lumi_setup, strlen_P(PAGE_lumi_setup));
+      return;
+    }
+#endif
     if (!showWelcomePage || request->hasArg(F("sliders"))) {
       handleStaticContent(request, F("/index.htm"), 200, FPSTR(CONTENT_TYPE_HTML), PAGE_index, PAGE_index_length);
     } else {

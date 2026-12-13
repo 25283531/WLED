@@ -19,10 +19,8 @@
 #endif
 
 #if defined(UM_AUDIOREACTIVE_BLE_SYNC) && defined(ARDUINO_ARCH_ESP32)
-#define AR_BLE_SYNC_SUPPORTED   // BLE sound sync is only built for the C01 (ESP32-S3) environment
-#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
+#define AR_BLE_SYNC_SUPPORTED
+#include <NimBLEDevice.h>
 #endif
 
 /*
@@ -843,21 +841,23 @@ static volatile bool     bleAudioPacketReady = false;
 static volatile bool     bleAudioClientConnected = false;
 static volatile uint32_t bleAudioLastPacketMs = 0;
 
-class BleAudioServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer* server) override {
+class BleAudioServerCallbacks : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer* server, NimBLEConnInfo& connInfo) override {
     bleAudioClientConnected = true;
+    server->updateConnParams(connInfo.getConnHandle(), 12, 24, 0, 180);
   }
-  void onDisconnect(BLEServer* server) override {
+  void onDisconnect(NimBLEServer* server, NimBLEConnInfo& connInfo, int reason) override {
     bleAudioClientConnected = false;
-    BLEDevice::startAdvertising();   // stay discoverable so the phone can reconnect
+    NimBLEDevice::startAdvertising();   // stay discoverable so the phone can reconnect
   }
 };
 
-class BleAudioRxCallbacks : public BLECharacteristicCallbacks {
-  void onWrite(BLECharacteristic* characteristic) override {
-    const size_t len = characteristic->getLength();
+class BleAudioRxCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo& connInfo) override {
+    const NimBLEAttValue value = characteristic->getValue();
+    const size_t len = value.size();
     if (len != BLE_AUDIO_PACKET_SIZE) return;   // drop anything that is not a complete v2 packet
-    uint8_t* data = characteristic->getData();
+    const uint8_t* data = value.data();
     if (data == nullptr) return;
     portENTER_CRITICAL(&bleAudioMux);
     memcpy(bleAudioPacket, data, BLE_AUDIO_PACKET_SIZE);
@@ -1473,19 +1473,23 @@ class AudioReactive : public Usermod {
       char deviceName[16];
       snprintf_P(deviceName, sizeof(deviceName), PSTR("C01-%02X%02X"), mac[4], mac[5]);
 
-      BLEDevice::init(deviceName);
-      BLEServer* server = BLEDevice::createServer();
+      if (!NimBLEDevice::isInitialized()) {
+        NimBLEDevice::init(deviceName);
+      } else {
+        NimBLEDevice::setDeviceName(deviceName);
+      }
+      NimBLEServer* server = NimBLEDevice::createServer();
       server->setCallbacks(new BleAudioServerCallbacks());
-      BLEService* service = server->createService(BLE_AUDIO_SERVICE_UUID);
-      BLECharacteristic* rxChar = service->createCharacteristic(
-          BLE_AUDIO_RX_UUID, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+      NimBLEService* service = server->createService(BLE_AUDIO_SERVICE_UUID);
+      NimBLECharacteristic* rxChar = service->createCharacteristic(
+          BLE_AUDIO_RX_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
       rxChar->setCallbacks(new BleAudioRxCallbacks());
       service->start();
 
-      BLEAdvertising* advertising = BLEDevice::getAdvertising();
+      NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
       advertising->addServiceUUID(BLE_AUDIO_SERVICE_UUID);
-      advertising->setScanResponse(true);   // device name travels in the scan response
-      advertising->start();
+      advertising->enableScanResponse(true);   // device name travels in the scan response
+      if (!advertising->isAdvertising()) advertising->start();
       DEBUGSR_PRINT(F("AR: BLE sound sync ready as "));
       DEBUGSR_PRINTLN(deviceName);
     }
