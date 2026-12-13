@@ -390,7 +390,7 @@ void initServer()
   server.on(F("/settings"), HTTP_GET, [](AsyncWebServerRequest *request){
 #ifdef LUMI_AP_SETUP_PAGE
     if (apActive) {
-      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), PAGE_lumi_setup, strlen_P(PAGE_lumi_setup));
+      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup));
       return;
     }
 #endif
@@ -399,7 +399,7 @@ void initServer()
 
 #ifdef LUMI_AP_SETUP_PAGE
   server.on(F("/setup"), HTTP_GET, [](AsyncWebServerRequest *request){
-    handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), PAGE_lumi_setup, strlen_P(PAGE_lumi_setup));
+    handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup));
   });
 #endif
 
@@ -424,7 +424,7 @@ void initServer()
   server.on(F("/welcome"), HTTP_GET, [](AsyncWebServerRequest *request){
 #ifdef LUMI_AP_SETUP_PAGE
     if (apActive) {
-      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), PAGE_lumi_setup, strlen_P(PAGE_lumi_setup));
+      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup));
       return;
     }
 #endif
@@ -651,7 +651,7 @@ void initServer()
     if (captivePortal(request)) return;
 #ifdef LUMI_AP_SETUP_PAGE
     if (apActive) {
-      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), PAGE_lumi_setup, strlen_P(PAGE_lumi_setup));
+      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup));
       return;
     }
 #endif
