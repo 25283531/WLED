@@ -407,6 +407,20 @@ void startBleProvisioning() {
   deviceName.toUpperCase();
   if (deviceName.length() > 20) deviceName = deviceName.substring(0, 20);
 
+  // LOLIN_WIFI_FIX defaults txPower to 8.5 dBm for boards with poor
+  // antenna matching; this product has an external antenna and the
+  // low power starves both the fallback AP web page (transfers stall
+  // after the title) and STA scan/connect. Restore full power for
+  // provisioning and keep it in the txPower variable so later
+  // initConnection()/initAP() calls do not drop it again.
+  txPower = WIFI_POWER_19_5dBm;
+  WiFi.setTxPower(WIFI_POWER_19_5dBm);
+  Serial.printf("[LumiBLE] WiFi TX power set to 19.5 dBm for provisioning\n");
+  // The fallback AP page and STA scan/connect share one radio with
+  // BLE advertising; prefer Wi-Fi for the whole provisioning window
+  // so web transfers do not collapse while BLE is advertising.
+  setCoexPreference(true);
+
   if (!NimBLEDevice::init(deviceName.c_str())) return;
   NimBLEDevice::setMTU(247);
   bleServer = NimBLEDevice::createServer();
@@ -444,8 +458,8 @@ void startBleProvisioning() {
   advertising->setName(deviceName.c_str());
   advertising->addServiceUUID(IMPROV_SERVICE_UUID);
   advertising->enableScanResponse(true);
-  advertising->setMinInterval(0x20);
-  advertising->setMaxInterval(0x40);
+  advertising->setMinInterval(0x100);  // 160 ms
+  advertising->setMaxInterval(0x140);  // 200 ms
   advertising->start();
 
   bleStarted = true;
@@ -456,6 +470,7 @@ void startBleProvisioning() {
 void stopBleProvisioning() {
   if (!bleStarted) return;
   Serial.printf("[LumiBLE] stopping BLE provisioning (advertising off)\n");
+  setCoexPreference(false);
   NimBLEDevice::stopAdvertising();
   // Do NOT call NimBLEDevice::deinit(true) here: on ESP32-C3 with
   // NimBLE-Arduino 2.6.0 it deletes the server and crashes with a
