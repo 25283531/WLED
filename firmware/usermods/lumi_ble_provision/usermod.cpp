@@ -5,6 +5,7 @@
 #include <NimBLEDevice.h>
 #if defined(ARDUINO_ARCH_ESP32)
 #include "esp_coexist.h"
+#include "esp_wifi.h"
 #endif
 #include <algorithm>
 #include <array>
@@ -213,7 +214,23 @@ void startWifiScan(const char* reason) {
 void pollWifiScan() {
   if (!scanInProgress) return;
   const int16_t count = WiFi.scanComplete();
-  if (count == WIFI_SCAN_RUNNING) return;
+  if (count == WIFI_SCAN_RUNNING) {
+    // Never let a hung scan hold the radio (and with it the AP web
+    // server) hostage: past the scan timeout, force-stop the scan
+    // at the driver level and clear Arduino scan state so the next
+    // attempt starts clean. This poll itself never blocks.
+    if (millis() - scanStartedAt > SCAN_TIMEOUT_MS + 2000) {
+      Serial.printf("[LumiBLE] scan stuck RUNNING for %u ms, forcing scan stop/delete\n",
+                    static_cast<unsigned>(millis() - scanStartedAt));
+#if defined(ARDUINO_ARCH_ESP32)
+      esp_wifi_scan_stop();
+#endif
+      WiFi.scanDelete();
+      scanInProgress = false;
+      lastScanAttemptAt = millis();
+    }
+    return;
+  }
   scanInProgress = false;
   const uint32_t elapsed = millis() - scanStartedAt;
   if (count == WIFI_SCAN_FAILED) {
@@ -592,7 +609,7 @@ class LumiBleProvisionUsermod : public Usermod {
     const bool cacheStale = !scanCacheValid || now - scanCacheAt > SCAN_CACHE_MAX_AGE_MS;
     if (!provisionPending && !scanInProgress && cacheStale &&
         (!scanCacheValid || scanRefreshRequested) &&
-        now - lastScanAttemptAt > 5000) {
+        now - lastScanAttemptAt > 15000) {
       lastScanAttemptAt = now;
       scanRefreshRequested = false;
       startWifiScan(scanCacheValid ? "client connected" : "provisioning start");
