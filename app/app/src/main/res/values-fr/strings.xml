@@ -440,6 +440,7 @@
     <string name="isle_audio_stop">Tout arrêter</string>
     <string name="isle_audio_restart">Redémarrer</string>
     <string name="isle_audio_switch_pending">Source enregistrée, la lampe redémarre</string>
+    <string name="isle_audio_power_cycle_hint">Type de microphone modifié. Éteignez puis rallumez la lampe pour l’activer.</string>
     <string name="isle_audio_switch_failed">Impossible de changer la source audio</string>
     <string name="isle_audio_switch_failed_hint">Vérifiez que la lampe est en ligne puis réessayez</string>
     <string name="isle_audio_ble_unsupported">Bluetooth à basse consommation non pris en charge</string>

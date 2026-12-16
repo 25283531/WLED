@@ -440,6 +440,7 @@
     <string name="isle_audio_stop">Stop</string>
     <string name="isle_audio_restart">Start again</string>
     <string name="isle_audio_switch_pending">Switching audio source…</string>
+    <string name="isle_audio_power_cycle_hint">Microphone type changed. Power the lamp off and on again to enable it.</string>
     <string name="isle_audio_switch_failed">Could not switch the audio source</string>
     <string name="isle_audio_switch_failed_hint">Make sure the device is online and try again</string>
     <string name="isle_audio_ble_unsupported">Bluetooth Low Energy is not supported</string>

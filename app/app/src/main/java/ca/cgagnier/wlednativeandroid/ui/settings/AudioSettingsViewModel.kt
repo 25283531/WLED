@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ca.cgagnier.wlednativeandroid.audio.BleAudioSyncSender
+import ca.cgagnier.wlednativeandroid.model.wledapi.AnalogMicConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.AudioReactiveConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.AudioSyncConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.DigitalMicConfig
@@ -29,12 +30,13 @@ enum class DeviceAudioSource {
  * 设备页「音频来源」。
  *
  * 设备端配置：
- * - 设备麦克风：`sync.mode = 0` + `digitalmic.type = 4`（ES7210）
+ * - 设备麦克风：`sync.mode = 1`（本机麦克风并向同步组广播）+
+ *   C01 `digitalmic.type = 4`（ES7210）；G01 模拟麦 `type = 0` + `analogmic.pin = 4`
  * - 蓝牙 / 直通：`sync.mode = 2`（只收网络音频，手机当音源）
  *
  * 后两者在固件里完全相同，具体走 BLE 还是 UDP 由界面选择并持久化在本地。
- * 音频 usermod 在收到配置后会立即重新读取 `sync.mode`，因此切换来源**不需要重启设备**；
- * 写配置时显式 `rb=false`，避免旧行为把整台灯重启导致手机侧发送中断。
+ * 只切 `sync.mode` 不需要重启；但麦克风类型变化（尤其切到/离开模拟麦）
+ * 固件要求断电重启才重新初始化音频源，界面会提示。
  */
 class AudioSettingsViewModel(
     private val deviceApiFactory: DeviceApiFactory,
@@ -66,6 +68,8 @@ class AudioSettingsViewModel(
 
     /** 设备当前是否处于「接收网络音频」模式；null 表示还没读到配置。 */
     private var receivesNetworkAudio: Boolean? = null
+    private var product: String? = null
+    private var currentDmType: Int? = null
 
     /** 打开页面或下拉刷新时重新读设备状态。 */
     fun load(address: String) {
@@ -88,6 +92,8 @@ class AudioSettingsViewModel(
             val sync = config?.um?.audioReactive?.sync
             val receives = sync?.isReceiveMode
             receivesNetworkAudio = receives
+            product = info?.product
+            currentDmType = config?.um?.audioReactive?.digitalmic?.type
             val stored = sourcePreferences.sourceFor(address)
             _uiState.update {
                 it.copy(
@@ -123,15 +129,17 @@ class AudioSettingsViewModel(
                 val response = api.postConfig(configFor(source))
                 response.code in 200..299
             }.getOrDefault(false)
+            val micTypeChanged = source == DeviceAudioSource.DEVICE && currentDmType != deviceDmType()
             if (accepted) {
                 sourcePreferences.save(address, source)
                 receivesNetworkAudio = source != DeviceAudioSource.DEVICE
+                if (source == DeviceAudioSource.DEVICE) currentDmType = deviceDmType()
             }
             _uiState.update {
                 it.copy(
                     switching = false,
                     switchFailed = !accepted,
-                    rebootPending = false,
+                    rebootPending = accepted && micTypeChanged,
                     source = if (accepted) source else it.source,
                 )
             }
@@ -139,16 +147,19 @@ class AudioSettingsViewModel(
     }
 
     private fun needsConfigWrite(source: DeviceAudioSource): Boolean = when (source) {
-        DeviceAudioSource.DEVICE -> receivesNetworkAudio != false
+        DeviceAudioSource.DEVICE -> receivesNetworkAudio != false || currentDmType != deviceDmType()
         DeviceAudioSource.BLE, DeviceAudioSource.PLAYBACK -> receivesNetworkAudio != true
     }
+
+    private fun deviceDmType(): Int = if (product == PRODUCT_G01) DM_TYPE_ANALOG else DM_TYPE_ES7210
 
     private fun configFor(source: DeviceAudioSource): WledConfig {
         val audio = if (source == DeviceAudioSource.DEVICE) {
             AudioReactiveConfig(
                 enabled = true,
-                digitalmic = DigitalMicConfig(type = DM_TYPE_ES7210),
-                sync = AudioSyncConfig(port = AUDIO_SYNC_PORT, mode = SYNC_MODE_LOCAL),
+                digitalmic = DigitalMicConfig(type = deviceDmType()),
+                analogmic = if (product == PRODUCT_G01) AnalogMicConfig(pin = G01_MIC_PIN) else null,
+                sync = AudioSyncConfig(port = AUDIO_SYNC_PORT, mode = SYNC_MODE_SEND),
             )
         } else {
             AudioReactiveConfig(
@@ -162,7 +173,10 @@ class AudioSettingsViewModel(
     private companion object {
         const val AUDIO_SYNC_PORT = 11_988
         const val SYNC_MODE_RECEIVE = 2
-        const val SYNC_MODE_LOCAL = 0
+        const val SYNC_MODE_SEND = 1
+        const val DM_TYPE_ANALOG = 0
         const val DM_TYPE_ES7210 = 4
+        const val PRODUCT_G01 = "G01"
+        const val G01_MIC_PIN = 4
     }
 }

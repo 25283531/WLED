@@ -107,7 +107,13 @@ fun AudioSettingsSheet(
 
             if (uiState.switching || uiState.rebootPending) {
                 Text(
-                    text = stringResource(R.string.isle_audio_switch_pending),
+                    text = stringResource(
+                        if (uiState.rebootPending) {
+                            R.string.isle_audio_power_cycle_hint
+                        } else {
+                            R.string.isle_audio_switch_pending
+                        },
+                    ),
                     color = IsleColors.Cyan,
                     fontSize = 12.sp,
                 )

@@ -1327,6 +1327,9 @@ class AudioReactive : public Usermod {
     void transmitAudioData()
     {
       if (!udpSyncConnected) return;
+      // Never broadcast empty packets: a sender without a working mic would
+      // overwrite real audio on receivers in sync (S3 went silent this way).
+      if (!audioSource || !audioSource->isInitialized() || disableSoundProcessing) return;
       //DEBUGSR_PRINTLN("Transmitting UDP Mic Packet");
 
       audioSyncPacket transmitData;
@@ -1908,6 +1911,17 @@ class AudioReactive : public Usermod {
 
 #ifdef ARDUINO_ARCH_ESP32
       //UDP Microphone Sync  - transmit mode
+    #ifdef LUMI_G01
+      {
+        static unsigned long lastAudioLog = 0;
+        if (millis() - lastAudioLog > 5000) {
+          lastAudioLog = millis();
+          Serial.printf("[LumiAudio] source=%s dmType=%u pin=%d syncMode=%u peak5s=%.1f vol=%.1f\n",
+            (audioSyncEnabled & 0x02) ? "network" : "mic", dmType, audioPin,
+            audioSyncEnabled, (double)maxSample5sec, (double)volumeSmth);
+        }
+      }
+    #endif
       if ((audioSyncEnabled & 0x01) && (millis() - lastTime > 20)) {
         // Only run the transmit code IF we're in Transmit mode
         transmitAudioData();
@@ -2350,6 +2364,15 @@ class AudioReactive : public Usermod {
     #endif
 
       configComplete &= getJsonValue(top[FPSTR(_digitalmic)]["type"],   dmType);
+    #ifdef LUMI_G01
+      // G01 has an analog MEMS mic on GPIO4 only; older app versions wrote
+      // digitalmic.type=4 (ES7210, C01) which left the mic dead. Self-heal.
+      if (dmType != 0) {
+        Serial.printf("[LumiAudio] G01 analog mic: ignoring digitalmic.type=%u, forcing type=0 pin=4\n", dmType);
+        dmType = 0;
+      }
+      audioPin = 4;
+    #endif
     #if !defined(AR_ANALOG_MIC_SUPPORTED)  // no analog mic support on this MCU / IDF version
       if (dmType == 0) dmType = SR_DMTYPE;   // MCU does not support analog
     #endif

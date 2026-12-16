@@ -107,12 +107,13 @@ data class UserModsConfig(
  *
  * 来源由两项共同决定：
  * - `sync.mode` 的 bit1 置位 => 只收网络音频（手机 APP 当音源）
- * - `digitalmic.type = 4` => 板载 ES7210 麦克风
+ * - `digitalmic.type = 4` => C01 板载 ES7210 麦克风；G01 为模拟麦 `type = 0` + `analogmic.pin = 4`
  */
 @Serializable
 data class AudioReactiveConfig(
     val enabled: Boolean? = null,
     val digitalmic: DigitalMicConfig? = null,
+    val analogmic: AnalogMicConfig? = null,
     val sync: AudioSyncConfig? = null,
     val config: AudioGainConfig? = null,
 )
@@ -122,6 +123,12 @@ data class AudioReactiveConfig(
 data class AudioGainConfig(
     val gain: Int? = null,
     val squelch: Int? = null,
+)
+
+@Serializable
+@Serializable
+data class AnalogMicConfig(
+    val pin: Int? = null,
 )
 
 @Serializable
