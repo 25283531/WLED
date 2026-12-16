@@ -278,15 +278,15 @@ void handleCommand(const uint8_t* packet, size_t length) {
   }
 
   const uint8_t packetPayloadLength = packet[8];
-  if (length < static_cast<size_t>(9 + packetPayloadLength)) {
+  if (length < static_cast<size_t>(10 + packetPayloadLength)) {
     Serial.printf("[LumiBLE] command rejected: truncated packet (len=%u, payload=%u)\n",
                   static_cast<unsigned>(length), packetPayloadLength);
     setError(ERROR_BAD_COMMAND);
     return;
   }
   uint8_t checksum = 0;
-  for (size_t i = 6; i < static_cast<size_t>(8 + packetPayloadLength); ++i) checksum += packet[i];
-  if (checksum != packet[8 + packetPayloadLength]) {
+  for (size_t i = 6; i < static_cast<size_t>(9 + packetPayloadLength); ++i) checksum += packet[i];
+  if (checksum != packet[9 + packetPayloadLength]) {
     Serial.printf("[LumiBLE] command rejected: bad checksum\n");
     setError(ERROR_BAD_CHECKSUM);
     return;
