@@ -3,6 +3,9 @@
 #if defined(LUMI_BLE_PROVISIONING) && defined(ARDUINO_ARCH_ESP32)
 
 #include <NimBLEDevice.h>
+#if defined(ARDUINO_ARCH_ESP32)
+#include "esp_coexist.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <string>
@@ -66,11 +69,37 @@ uint8_t currentError = ERROR_NONE;
 uint32_t bleStartedAt = 0;
 uint32_t provisioningStartedAt = 0;
 uint32_t shutdownStartedAt = 0;
+int lastProvisionWifiStatus = -1;
 
 bool hasStoredWifi() {
   return !multiWiFi.empty() &&
          strlen(multiWiFi[0].clientSSID) > 0 &&
          strcmp(multiWiFi[0].clientSSID, DEFAULT_CLIENT_SSID) != 0;
+}
+
+void setCoexPreference(bool wifiFirst) {
+#if defined(ARDUINO_ARCH_ESP32)
+  // BLE provisioning shares one radio with Wi-Fi; scanning/connecting
+  // must win airtime over BLE notifications or scans return empty and
+  // association stalls while the phone is connected over BLE.
+  esp_coex_preference_set(wifiFirst ? ESP_COEX_PREFER_WIFI : ESP_COEX_PREFER_BALANCE);
+#else
+  (void)wifiFirst;
+#endif
+}
+
+void ensureStaInterfaceForScan() {
+  // WiFi.scanNetworks() needs the STA interface. In pure AP mode
+  // (first boot, no stored credentials) scans fail immediately on
+  // ESP32, so enable AP+STA before starting a scan.
+  const wifi_mode_t mode = WiFi.getMode();
+  if (mode == WIFI_AP) {
+    Serial.printf("[LumiBLE] scan: switching WIFI_AP -> WIFI_AP_STA\n");
+    WiFi.mode(WIFI_AP_STA);
+  } else if (mode == WIFI_MODE_NULL) {
+    Serial.printf("[LumiBLE] scan: switching WIFI_MODE_NULL -> WIFI_STA\n");
+    WiFi.mode(WIFI_STA);
+  }
 }
 
 void setState(uint8_t value) {
@@ -140,10 +169,15 @@ void handleWifiScan() {
     return;
   }
   if (count == WIFI_SCAN_FAILED) {
-    WiFi.scanNetworks(true);
+    setCoexPreference(true);
+    ensureStaInterfaceForScan();
+    const int16_t started = WiFi.scanNetworks(true);
+    Serial.printf("[LumiBLE] scan started (mode=%d, result=%d)\n",
+                  static_cast<int>(WiFi.getMode()), static_cast<int>(started));
     sendRpcResult(CMD_GET_WIFI_NETWORKS);
     return;
   }
+  Serial.printf("[LumiBLE] scan complete: %d network(s) found\n", static_cast<int>(count));
 
   std::vector<WifiCandidate> candidates;
   candidates.reserve(static_cast<size_t>(count));
@@ -208,6 +242,9 @@ bool applyWifiCredentials(const std::vector<uint8_t>& payload) {
   multiWiFi[0].staticGW = (uint32_t)0U;
   multiWiFi[0].staticSN = (uint32_t)0x00FFFFFF;
 
+  Serial.printf("[LumiBLE] provisioning credentials received for SSID \"%s\"\n", ssid.c_str());
+  setCoexPreference(true);
+  lastProvisionWifiStatus = -1;
   configNeedsWrite = true;
   forceReconnect = true;
   provisionPending = true;
@@ -418,7 +455,15 @@ class LumiBleProvisionUsermod : public Usermod {
 
     const uint32_t now = millis();
     if (provisionPending) {
+      const int wifiStatus = static_cast<int>(WiFi.status());
+      if (wifiStatus != lastProvisionWifiStatus) {
+        lastProvisionWifiStatus = wifiStatus;
+        Serial.printf("[LumiBLE] provisioning: WiFi.status()=%d\n", wifiStatus);
+      }
       if (WLED_CONNECTED) {
+        Serial.printf("[LumiBLE] provisioning succeeded, IP %s\n",
+                      WiFi.localIP().toString().c_str());
+        setCoexPreference(false);
         provisionPending = false;
         setError(ERROR_NONE);
         setState(STATE_PROVISIONED);
@@ -426,6 +471,9 @@ class LumiBleProvisionUsermod : public Usermod {
         shutdownStarted = true;
         shutdownStartedAt = now;
       } else if (now - provisioningStartedAt > PROVISION_TIMEOUT_MS) {
+        Serial.printf("[LumiBLE] provisioning timed out, WiFi.status()=%d\n",
+                      static_cast<int>(WiFi.status()));
+        setCoexPreference(false);
         provisionPending = false;
         setError(ERROR_UNABLE_TO_CONNECT);
         setState(STATE_AUTHORIZED);
