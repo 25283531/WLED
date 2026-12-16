@@ -54,7 +54,7 @@ class BleImprovClient(context: Context) {
 
     interface Listener {
         fun onLampConnected(deviceName: String)
-        fun onNetworks(networks: List<ProvisioningWifiNetwork>, scanComplete: Boolean)
+        fun onNetworks(networks: List<ProvisioningWifiNetwork>, scanComplete: Boolean, timedOut: Boolean)
         fun onProvisioningState(state: Int)
         fun onLampAddress(ipAddress: String)
         fun onError(message: String)
@@ -299,7 +299,7 @@ class BleImprovClient(context: Context) {
             networkRetries++
             enqueueCommand(commandFrame(CMD_GET_WIFI_NETWORKS))
         } else {
-            listener?.onNetworks(emptyList(), true)
+            listener?.onNetworks(emptyList(), scanComplete = true, timedOut = true)
         }
     }
 
@@ -457,7 +457,7 @@ class BleImprovClient(context: Context) {
         when (command) {
             CMD_GET_WIFI_NETWORKS -> {
                 val networks = parseNetworks(data)
-                listener?.onNetworks(networks, networks.isNotEmpty())
+                listener?.onNetworks(networks, networks.isNotEmpty(), timedOut = false)
                 if (networks.isEmpty()) {
                     mainHandler.removeCallbacks(networkRetryRunnable)
                     mainHandler.postDelayed(networkRetryRunnable, NETWORK_RETRY_MS)
@@ -547,7 +547,10 @@ class BleImprovClient(context: Context) {
         private const val STATE_PROVISIONING = 0x03
         private const val STATE_PROVISIONED = 0x04
         private const val AUTH_OPEN = 0x01
-        private const val MAX_NETWORK_RETRIES = 8
+        // Lamp-side Wi-Fi scans under AP+BLE coexistence can take
+        // tens of seconds; 40 retries at 1.5 s give a 60 s window
+        // before the UI reports a timeout instead of spinning.
+        private const val MAX_NETWORK_RETRIES = 40
 
         private const val SCAN_TIMEOUT_MS = 12_000L
         private const val CONNECTION_TIMEOUT_MS = 15_000L

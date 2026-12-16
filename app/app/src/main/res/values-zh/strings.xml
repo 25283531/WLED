@@ -557,6 +557,7 @@
     <string name="ble_finding_address">Wi-Fi 已连接，正在查找灯具地址…</string>
     <string name="ble_adding_device">正在把灯具添加到 App…</string>
     <string name="ble_wifi_not_found">没有搜索到 Wi-Fi，请把灯具靠近路由器后重新扫描。</string>
+    <string name="ble_wifi_scan_timeout">Wi-Fi 扫描超时，可以在下方手动输入网络名称。</string>
     <string name="ble_wifi_name_required">请输入 Wi-Fi 名称。</string>
     <string name="ble_permission_denied">添加灯具需要蓝牙权限。</string>
     <string name="ble_unavailable">这台手机不支持低功耗蓝牙。</string>

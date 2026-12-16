@@ -175,11 +175,15 @@ class DeviceAddViewModel(
         }
     }
 
-    override fun onNetworks(networks: List<ProvisioningWifiNetwork>, scanComplete: Boolean) {
+    override fun onNetworks(networks: List<ProvisioningWifiNetwork>, scanComplete: Boolean, timedOut: Boolean) {
         state = state.copy(
             networks = networks,
             wifiScanning = !scanComplete,
-            errorRes = if (scanComplete && networks.isEmpty()) R.string.ble_wifi_not_found else null,
+            errorRes = when {
+                timedOut -> R.string.ble_wifi_scan_timeout
+                scanComplete && networks.isEmpty() -> R.string.ble_wifi_not_found
+                else -> null
+            },
         )
     }
 
