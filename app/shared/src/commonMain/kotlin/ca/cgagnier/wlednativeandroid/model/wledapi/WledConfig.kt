@@ -126,7 +126,6 @@ data class AudioGainConfig(
 )
 
 @Serializable
-@Serializable
 data class AnalogMicConfig(
     val pin: Int? = null,
 )
