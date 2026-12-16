@@ -82,7 +82,6 @@ import ca.cgagnier.wlednativeandroid.ui.isle.IsleBackdrop
 import ca.cgagnier.wlednativeandroid.ui.isle.IsleColors
 import ca.cgagnier.wlednativeandroid.model.wledapi.TimerEntry
 import ca.cgagnier.wlednativeandroid.util.AppLanguage
-import ca.cgagnier.wlednativeandroid.model.wledapi.TimerEntry
 import ca.cgagnier.wlednativeandroid.util.AppLanguageManager
 import org.koin.androidx.compose.koinViewModel
 
@@ -830,16 +829,6 @@ private fun bootEffectName(context: Context, macAddress: String): String? =
     context.getSharedPreferences(BOOT_EFFECT_PREFS, Context.MODE_PRIVATE)
         .getString(macAddress, null)
 
-private fun isleDeveloperModeEnabled(context: Context): Boolean =
-    context.getSharedPreferences(DEV_MODE_PREFS, Context.MODE_PRIVATE)
-        .getBoolean(DEV_MODE_KEY, false)
-
-private fun isleSetDeveloperMode(context: Context, enabled: Boolean) {
-    context.getSharedPreferences(DEV_MODE_PREFS, Context.MODE_PRIVATE)
-        .edit()
-        .putBoolean(DEV_MODE_KEY, enabled)
-        .apply()
-}
 
 @Composable
 private fun DeviceSummaryCard(

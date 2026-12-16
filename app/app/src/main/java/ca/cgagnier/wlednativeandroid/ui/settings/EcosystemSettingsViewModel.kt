@@ -433,8 +433,9 @@ class EcosystemSettingsViewModel(
             val api = deviceApiFactory.create(address)
             val cfg = runCatching { api.downloadFile("cfg.json") }.getOrNull()
             val presets = runCatching { api.downloadFile("presets.json") }.getOrNull()
-            val bundle = if (cfg?.body != null) {
-                val cfgText = cfg.body.decodeToString()
+            val cfgBody = cfg?.body
+            val bundle = if (cfgBody != null) {
+                val cfgText = cfgBody.decodeToString()
                 val presetsText = presets?.body?.decodeToString() ?: "{}"
                 "{\"app\":\"LumiIsle\",\"cfg\":$cfgText,\"presets\":$presetsText}"
                     .encodeToByteArray()
