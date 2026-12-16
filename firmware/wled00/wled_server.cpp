@@ -3,12 +3,15 @@
 #ifndef WLED_DISABLE_OTA
   #include "ota_update.h"  
 #endif
+#ifndef LUMI_DISABLE_WEB_UI
 #include "html_ui.h"
 #include "html_settings.h"
+#endif
 #include "html_other.h"
 #ifdef LUMI_AP_SETUP_PAGE
 #include "../usermods/lumi_ble_provision/html_lumi_setup.h"
 #endif
+#ifndef LUMI_DISABLE_WEB_UI
 #include "js_iro.h"
 #ifdef WLED_ENABLE_GIF
   #include "js_omggif.h"
@@ -24,9 +27,33 @@
 #endif
 #include "html_cpal.h"
 #include "html_edit.h"
+#endif // LUMI_DISABLE_WEB_UI
 
 // forward declarations
+#ifndef LUMI_DISABLE_WEB_UI
 static void createEditHandler();
+#else
+// App-managed build: no web UI pages, root/settings/update GET return this
+// minimal status page. JSON API, WebSocket, OTA POST and /setup stay intact.
+static void serveMinimalStatus(AsyncWebServerRequest *request) {
+  String ip = apActive ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+  String page = F("<!DOCTYPE html><html><head><meta charset='utf-8'>"
+                  "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                  "<title>LumiIsle</title></head>"
+                  "<body style='font-family:sans-serif;text-align:center;padding:2em'>"
+                  "<h2>LumiIsle ");
+#ifdef WLED_PRODUCT_NAME
+  page += F(WLED_PRODUCT_NAME);
+#endif
+  page += F("</h2><p>Firmware ");
+  page += String(VERSION);
+  page += F("</p><p>IP: ");
+  page += ip;
+  page += F("</p><p>Please use the LumiIsle app to control this lamp.</p>"
+            "</body></html>");
+  request->send(200, FPSTR(CONTENT_TYPE_HTML), page);
+}
+#endif
 
 // Runtime state private to this file - previously WLED_GLOBAL, a leftover from
 // when all state lived in one big extern block regardless of who used it.
@@ -239,6 +266,7 @@ static void handleUpload(AsyncWebServerRequest *request, const String& filename,
   }
 }
 
+#ifndef LUMI_DISABLE_WEB_UI
 static const char _edit_htm[] PROGMEM = "/edit.htm";
 
 static void createEditHandler() {
@@ -334,6 +362,8 @@ static void createEditHandler() {
   });
 }
 
+#endif // LUMI_DISABLE_WEB_UI
+
 static bool captivePortal(AsyncWebServerRequest *request)
 {
   if (!apActive) return false; //only serve captive in AP mode
@@ -357,6 +387,7 @@ void initServer()
   DefaultHeaders::Instance().addHeader(F("Access-Control-Allow-Methods"), "*");
   DefaultHeaders::Instance().addHeader(F("Access-Control-Allow-Headers"), "*");
 
+#ifndef LUMI_DISABLE_WEB_UI
 #ifdef WLED_ENABLE_WEBSOCKETS
   #ifndef WLED_DISABLE_2D 
   server.on(F("/liveview2D"), HTTP_GET, [](AsyncWebServerRequest *request) {
@@ -385,6 +416,7 @@ void initServer()
     handleStaticContent(request, FPSTR(_omggif_js), 200, FPSTR(CONTENT_TYPE_JAVASCRIPT), JS_omggif, JS_omggif_length);
   });
 #endif
+#endif // LUMI_DISABLE_WEB_UI
 
   //settings page
   server.on(F("/settings"), HTTP_GET, [](AsyncWebServerRequest *request){
@@ -404,10 +436,12 @@ void initServer()
 #endif
 
   // "/settings/settings.js&p=x" request also handled by serveSettings()
+#ifndef LUMI_DISABLE_WEB_UI
   static const char _style_css[] PROGMEM = "/style.css";
   server.on(_style_css, HTTP_GET, [](AsyncWebServerRequest *request) {
     handleStaticContent(request, FPSTR(_style_css), 200, FPSTR(CONTENT_TYPE_CSS), PAGE_settingsCss, PAGE_settingsCss_length);
   });
+#endif
 
   static const char _favicon_ico[] PROGMEM = "/favicon.ico";
   server.on(_favicon_ico, HTTP_GET, [](AsyncWebServerRequest *request) {
@@ -436,9 +470,11 @@ void initServer()
     doReboot = true;
   });
 
+#ifndef LUMI_DISABLE_WEB_UI
   server.on(F("/settings"), HTTP_POST, [](AsyncWebServerRequest *request){
     serveSettings(request, true);
   });
+#endif
 
   const static char _json[] PROGMEM = "/json";
   server.on(FPSTR(_json), HTTP_GET, [](AsyncWebServerRequest *request){
@@ -529,7 +565,9 @@ void initServer()
                       size_t len, bool isFinal) {handleUpload(request, filename, index, data, len, isFinal);}
   );
 
+#ifndef LUMI_DISABLE_WEB_UI
   createEditHandler(); // initialize "/edit" handler, access is protected by "correctPIN"
+#endif
 
   static const char _update[] PROGMEM = "/update";
 #ifndef WLED_DISABLE_OTA
@@ -655,13 +693,18 @@ void initServer()
       return;
     }
 #endif
+#ifdef LUMI_DISABLE_WEB_UI
+    serveMinimalStatus(request);
+#else
     if (!showWelcomePage || request->hasArg(F("sliders"))) {
       handleStaticContent(request, F("/index.htm"), 200, FPSTR(CONTENT_TYPE_HTML), PAGE_index, PAGE_index_length);
     } else {
       serveSettings(request);
     }
+#endif
   });
 
+#ifndef LUMI_DISABLE_WEB_UI
 #ifndef WLED_DISABLE_2D
   #ifdef WLED_ENABLE_PIXART
   static const char _pixart_htm[] PROGMEM = "/pixart.htm";
@@ -697,6 +740,7 @@ void initServer()
   server.on(_cpal_htm, HTTP_GET, [](AsyncWebServerRequest *request) {
     handleStaticContent(request, FPSTR(_cpal_htm), 200, FPSTR(CONTENT_TYPE_HTML), PAGE_cpal, PAGE_cpal_length);
   });
+#endif // LUMI_DISABLE_WEB_UI
 
 #ifdef WLED_ENABLE_WEBSOCKETS
   server.addHandler(&ws);
@@ -748,6 +792,10 @@ void serveJsonError(AsyncWebServerRequest* request, uint16_t code, uint16_t erro
 }
 
 
+#ifdef LUMI_DISABLE_WEB_UI
+void serveSettingsJS(AsyncWebServerRequest* request) { serveMinimalStatus(request); }
+void serveSettings(AsyncWebServerRequest* request, bool post) { (void)post; serveMinimalStatus(request); }
+#else
 void serveSettingsJS(AsyncWebServerRequest* request)
 {
   if (request->url().indexOf(FPSTR(_common_js)) > 0) {
@@ -903,3 +951,4 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
   }
   handleStaticContent(request, "", code, contentType, content, len);
 }
+#endif // LUMI_DISABLE_WEB_UI
