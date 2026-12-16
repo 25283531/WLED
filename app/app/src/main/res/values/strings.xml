@@ -593,4 +593,7 @@
     <string name="isle_factory_reset_confirm">Erase everything</string>
     <string name="isle_maintenance_done">Done. The lamp may restart.</string>
     <string name="isle_maintenance_failed">Operation failed. Check the lamp connection and try again.</string>
+    <string name="isle_delete_device_hint">Long-press a device to delete it</string>
+    <string name="isle_delete_device_title">Delete device</string>
+    <string name="isle_delete_device_message">Remove %1$s from this app? The lamp itself is not reset.</string>
 </resources>

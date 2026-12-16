@@ -593,4 +593,7 @@
     <string name="isle_factory_reset_confirm">Alles löschen</string>
     <string name="isle_maintenance_done">Fertig. Die Lampe startet möglicherweise neu.</string>
     <string name="isle_maintenance_failed">Vorgang fehlgeschlagen. Verbindung prüfen und erneut versuchen.</string>
+    <string name="isle_delete_device_hint">Gerät lange drücken, um es zu löschen</string>
+    <string name="isle_delete_device_title">Gerät löschen</string>
+    <string name="isle_delete_device_message">%1$s aus der App entfernen? Die Lampe selbst wird nicht zurückgesetzt.</string>
 </resources>

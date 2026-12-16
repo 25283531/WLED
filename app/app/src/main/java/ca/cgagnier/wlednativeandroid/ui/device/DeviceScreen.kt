@@ -5,7 +5,9 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +28,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -173,6 +177,7 @@ fun DeviceScreen(
     var showTimerSheet by remember { mutableStateOf(false) }
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<DeviceWithState?>(null) }
     var tuningExpanded by remember { mutableStateOf(false) }
     var frequencyColorBand by remember { mutableStateOf<Int?>(null) }
     var stageColorBand by remember { mutableStateOf<Int?>(null) }
@@ -528,6 +533,12 @@ fun DeviceScreen(
     if (showDeviceSheet) {
         BottomSheet(onDismiss = { showDeviceSheet = false }) {
             SheetTitle(stringResource(R.string.isle_devices))
+            Text(
+                text = stringResource(R.string.isle_delete_device_hint),
+                color = IsleColors.TextMuted,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
             devices.forEach { item ->
                 val name = item.device.customName.takeIf { it.isNotBlank() }
                     ?: item.stateInfo?.info?.product?.takeIf { it.isNotBlank() }
@@ -541,6 +552,7 @@ fun DeviceScreen(
                         viewModel.selectDevice(item.device.macAddress)
                         showDeviceSheet = false
                     },
+                    onLongClick = { pendingDelete = item },
                 )
             }
             SheetRow(
@@ -552,6 +564,31 @@ fun DeviceScreen(
                 tint = IsleColors.Cyan,
             )
         }
+    }
+
+    pendingDelete?.let { target ->
+        val targetName = target.device.customName.takeIf { it.isNotBlank() }
+            ?: target.stateInfo?.info?.product?.takeIf { it.isNotBlank() }
+            ?: target.device.originalName.takeIf { it.isNotBlank() }
+            ?: target.device.address
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.isle_delete_device_title)) },
+            text = { Text(stringResource(R.string.isle_delete_device_message, targetName)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteDevice(target.device)
+                    pendingDelete = null
+                }) {
+                    Text(stringResource(R.string.delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
     }
 
     if (showAddDialog) {
@@ -2118,6 +2155,7 @@ private fun SheetTitle(text: String) {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SheetRow(
     label: String,
@@ -2125,12 +2163,13 @@ private fun SheetRow(
     subtitle: String? = null,
     selected: Boolean = false,
     tint: Color = IsleColors.TextPrimary,
+    onLongClick: (() -> Unit)? = null,
 ) {
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         cornerRadius = 16.dp,
         padding = 14.dp,
     ) {

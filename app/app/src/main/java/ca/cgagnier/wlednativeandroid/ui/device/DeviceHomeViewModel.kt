@@ -2,6 +2,7 @@ package ca.cgagnier.wlednativeandroid.ui.device
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import ca.cgagnier.wlednativeandroid.model.Device
 import ca.cgagnier.wlednativeandroid.model.FavoriteEffect
 import ca.cgagnier.wlednativeandroid.model.wledapi.BootConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.JsonPost
@@ -194,6 +195,13 @@ class DeviceHomeViewModel(
     val bootEffectEvents: SharedFlow<BootEffectEvent> = _bootEffectEvents.asSharedFlow()
 
     fun selectDevice(macAddress: String?) = selectedDeviceStore.select(macAddress)
+
+    fun deleteDevice(device: Device) {
+        if (selectedDeviceStore.macAddress.value == device.macAddress) {
+            selectedDeviceStore.select(null)
+        }
+        viewModelScope.launch { deviceConnectionManager.deleteDevice(device) }
+    }
 
     fun selectMood(mood: EffectMood) {
         _sleepLightSelected.value = false
