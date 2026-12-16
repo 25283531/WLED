@@ -89,12 +89,11 @@ fun DeviceAdd(
         }
     }
 
-    val requestEnableBluetooth = {
-        runCatching {
+    val requestEnableBluetooth: () -> Unit = {
+        val launched = runCatching {
             enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-        }.onFailure {
-            viewModel.onBluetoothOff()
-        }
+        }.isSuccess
+        if (!launched) viewModel.onBluetoothOff()
     }
 
     LaunchedEffect(Unit) {
