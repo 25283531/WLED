@@ -8,6 +8,7 @@
 
 ### Other Improvements & Fixes
 
+- Firmware updates now show each stage with real progress: downloading (percent and bytes), writing to the lamp (percent, bytes, attempt count and elapsed time), and waiting for the lamp to restart and come back online on the new version. If the lamp does not return within two minutes you get a clear result and next step instead of an endless spinner, and a lost reply during restart no longer triggers a repeat write.
 - G01 lamps now cap effect crossfades at 150 ms from every source, including sync packets from faster lamps, so synced effect switches stay aligned instead of visibly lagging.
 
 - The device list on the home screen now supports deleting a lamp: long-press it and confirm; the record is removed from the app and the lamp itself is not reset.

@@ -119,7 +119,12 @@ class AppUpdateViewModel(
             }
             val dir = File(appContext.cacheDir, APK_DIR_NAME)
             try {
-                val file = repository.downloadApk(release, dir) { percent ->
+                val file = repository.downloadApk(release, dir) { downloaded, total ->
+                    val percent = if (total > 0) {
+                        ((downloaded * 100) / total).toInt().coerceIn(0, 100)
+                    } else {
+                        0
+                    }
                     _state.update { it.copy(progress = percent) }
                 }
                 pendingApk = file

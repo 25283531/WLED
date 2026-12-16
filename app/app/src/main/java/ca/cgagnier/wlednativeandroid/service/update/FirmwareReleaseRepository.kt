@@ -147,7 +147,7 @@ class FirmwareReleaseRepository(
     suspend fun downloadFirmware(
         release: FirmwareRelease,
         destDir: File,
-        onProgress: (Int) -> Unit = {},
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): File = withContext(ioDispatcher) {
         downloadArtifact(
             remoteFile = release.file,
@@ -163,7 +163,7 @@ class FirmwareReleaseRepository(
     suspend fun downloadApk(
         release: AppRelease,
         destDir: File,
-        onProgress: (Int) -> Unit = {},
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): File = withContext(ioDispatcher) {
         downloadArtifact(
             remoteFile = release.file,
@@ -181,7 +181,7 @@ class FirmwareReleaseRepository(
         expectedSize: Long,
         expectedSha256: String?,
         label: String,
-        onProgress: (Int) -> Unit,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): File {
         val remotePath = "/firmware/${remoteFile.trimStart('/')}"
         val rawUrl = resolveRawUrl(remotePath)
@@ -205,9 +205,7 @@ class FirmwareReleaseRepository(
                         digest.update(buffer, 0, read)
                         written += read
                         val total = expectedSize.takeIf { it > 0 } ?: response.body.contentLength()
-                        if (total > 0) {
-                            onProgress(((written * 100) / total).toInt().coerceIn(0, 100))
-                        }
+                        onProgress(written, total.coerceAtLeast(0L))
                     }
                 }
             }
@@ -222,7 +220,7 @@ class FirmwareReleaseRepository(
                     throw FirmwareChecksumException("$label checksum mismatch")
                 }
             }
-            onProgress(100)
+            onProgress(written, written)
             return dest
         } catch (e: CancellationException) {
             dest.delete()

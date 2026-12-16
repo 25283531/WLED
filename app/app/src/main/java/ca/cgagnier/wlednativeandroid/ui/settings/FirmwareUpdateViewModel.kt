@@ -24,6 +24,12 @@ private const val UPLOAD_TIMEOUT_SECONDS = 180L
 private const val UPLOAD_ATTEMPTS = 3
 private const val UPLOAD_RETRY_DELAY_MS = 3000L
 
+/** 写入成功后等设备重启上线并上报新版本的上限；超时给明确结果，不无限转圈。 */
+private const val RESTART_WAIT_TIMEOUT_MS = 120_000L
+private const val RESTART_POLL_INTERVAL_MS = 3_000L
+private const val INFO_POLL_TIMEOUT_SECONDS = 5L
+private const val ELAPSED_TICK_MS = 1_000L
+
 enum class FirmwareUpdatePhase {
     Idle,
     Checking,
@@ -31,6 +37,7 @@ enum class FirmwareUpdatePhase {
     Available,
     Downloading,
     Installing,
+    Restarting,
     Done,
     Failed,
 }
@@ -43,21 +50,40 @@ enum class FirmwareFailure {
     Download,
     Checksum,
     Upload,
+    RestartTimeout,
 }
 
 data class FirmwareUpdateState(
     val phase: FirmwareUpdatePhase = FirmwareUpdatePhase.Idle,
     val release: FirmwareRelease? = null,
     val currentVersion: String? = null,
+    /** 当前阶段（下载或写入）完成百分比 0–100。 */
     val progress: Int = 0,
+    /** 当前阶段已传输字节数与总字节数，供 UI 显示「x / y」。 */
+    val transferredBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    /** 写入阶段第几次尝试（1 起），共 [maxAttempts] 次。 */
+    val attempt: Int = 0,
+    val maxAttempts: Int = UPLOAD_ATTEMPTS,
+    /** 当前阶段已等待秒数，长时间无进度时用户也能判断是否卡死。 */
+    val elapsedSeconds: Int = 0,
     val failure: FirmwareFailure? = null,
     val detail: String? = null,
 ) {
     val canDismiss: Boolean
         get() = phase != FirmwareUpdatePhase.Downloading &&
             phase != FirmwareUpdatePhase.Installing &&
+            phase != FirmwareUpdatePhase.Restarting &&
             phase != FirmwareUpdatePhase.Checking
 }
+
+/** 已传输 / 总量 → 百分比；总量未知时返回 0。 */
+internal fun transferPercent(transferredBytes: Long, totalBytes: Long): Int =
+    if (totalBytes > 0) {
+        ((transferredBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+    } else {
+        0
+    }
 
 /**
  * 原生固件 OTA。
@@ -159,44 +185,118 @@ class FirmwareUpdateViewModel(
         if (updateJob?.isActive == true) return
 
         updateJob = viewModelScope.launch {
-            _state.update {
-                it.copy(phase = FirmwareUpdatePhase.Downloading, progress = 0, failure = null, detail = null)
-            }
+            val ticker = launchElapsedTicker()
             var downloaded: File? = null
             try {
-                val file = repository.downloadFirmware(release, appContext.cacheDir) { percent ->
-                    _state.update { it.copy(progress = percent) }
+                // 阶段 1/3：下载固件到手机，百分比 + 字节数实时显示。
+                _state.update {
+                    it.copy(
+                        phase = FirmwareUpdatePhase.Downloading,
+                        progress = 0,
+                        transferredBytes = 0L,
+                        totalBytes = release.size,
+                        attempt = 0,
+                        elapsedSeconds = 0,
+                        failure = null,
+                        detail = null,
+                    )
+                }
+                val file = repository.downloadFirmware(release, appContext.cacheDir) { done, total ->
+                    val effectiveTotal = total.takeIf { it > 0 } ?: release.size
+                    _state.update {
+                        it.copy(
+                            progress = transferPercent(done, effectiveTotal),
+                            transferredBytes = done,
+                            totalBytes = effectiveTotal,
+                        )
+                    }
                 }
                 downloaded = file
-                _state.update { it.copy(phase = FirmwareUpdatePhase.Installing) }
 
+                // 阶段 2/3：写入设备。上传有进度回调；弱链路自动重试，
+                // 界面显示第几次尝试与已等待秒数，不再无限「正在写入」。
                 val bytes = withContext(ioDispatcher) { file.readBytes() }
                 val api = deviceApiFactory.create(device.device, UPLOAD_TIMEOUT_SECONDS)
-                // Weak-link devices can drop mid-upload; retry the write
-                // a few times before declaring failure.
-                var response: ca.cgagnier.wlednativeandroid.service.api.ApiResponse<String>? = null
                 var lastError: Exception? = null
+                var lastHttpDetail: String? = null
+                var written = false
                 for (attempt in 1..UPLOAD_ATTEMPTS) {
+                    _state.update {
+                        it.copy(
+                            phase = FirmwareUpdatePhase.Installing,
+                            progress = 0,
+                            transferredBytes = 0L,
+                            totalBytes = bytes.size.toLong(),
+                            attempt = attempt,
+                            elapsedSeconds = 0,
+                        )
+                    }
                     try {
-                        response = api.updateDevice(bytes, release.file.substringAfterLast('/'))
-                        if (response.isSuccessful) break
+                        val response = api.updateDevice(
+                            bytes,
+                            release.file.substringAfterLast('/'),
+                        ) { sent, total ->
+                            val effectiveTotal = total.takeIf { it > 0 } ?: bytes.size.toLong()
+                            val percent = transferPercent(sent, effectiveTotal)
+                            // 只在百分比变化时刷新，避免高频回调刷爆重组。
+                            if (percent != _state.value.progress || sent >= effectiveTotal) {
+                                _state.update {
+                                    it.copy(
+                                        progress = percent,
+                                        transferredBytes = sent,
+                                        totalBytes = effectiveTotal,
+                                    )
+                                }
+                            }
+                        }
+                        if (response.isSuccessful) {
+                            written = true
+                            break
+                        }
+                        lastHttpDetail = "HTTP ${response.code} ${response.errorBody.orEmpty()}".trim()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
                         lastError = e
                     }
-                    if (attempt < UPLOAD_ATTEMPTS) kotlinx.coroutines.delay(UPLOAD_RETRY_DELAY_MS)
+                    // 响应可能在设备重启时丢失：重试前先确认设备是否已是新版本，
+                    // 已更新就不要再对重启中的设备重复写入（旧逻辑会因此卡数分钟）。
+                    if (isDeviceOnRelease(device, release)) {
+                        written = true
+                        break
+                    }
+                    if (attempt < UPLOAD_ATTEMPTS) {
+                        kotlinx.coroutines.delay(UPLOAD_RETRY_DELAY_MS)
+                    }
                 }
-                val finalResponse = response ?: throw (lastError ?: IllegalStateException("upload failed"))
+                if (!written) {
+                    _state.update {
+                        it.copy(
+                            phase = FirmwareUpdatePhase.Failed,
+                            failure = FirmwareFailure.Upload,
+                            detail = lastHttpDetail ?: lastError?.message,
+                        )
+                    }
+                    return@launch
+                }
 
-                if (finalResponse.isSuccessful) {
+                // 阶段 3/3：等设备重启上线并上报新版本，轮询状态实时显示；
+                // 超时给明确结果与下一步，不无限等待。
+                _state.update {
+                    it.copy(
+                        phase = FirmwareUpdatePhase.Restarting,
+                        progress = 100,
+                        elapsedSeconds = 0,
+                    )
+                }
+                if (waitForDeviceOnRelease(device, release)) {
                     _state.update { it.copy(phase = FirmwareUpdatePhase.Done) }
                 } else {
                     _state.update {
                         it.copy(
                             phase = FirmwareUpdatePhase.Failed,
-                            failure = FirmwareFailure.Upload,
-                            detail = "HTTP ${finalResponse.code} ${finalResponse.errorBody.orEmpty()}".trim(),
+                            failure = FirmwareFailure.RestartTimeout,
+                            detail = null,
                         )
                     }
                 }
@@ -212,9 +312,52 @@ class FirmwareUpdateViewModel(
                 }
                 failWith(failure, e)
             } finally {
+                ticker.cancel()
                 downloaded?.delete()
             }
         }
+    }
+
+    /** 下载/写入/重启阶段每秒刷新已等待秒数，让长时间无进度也可判断。 */
+    private fun kotlinx.coroutines.CoroutineScope.launchElapsedTicker(): Job = launch {
+        while (true) {
+            kotlinx.coroutines.delay(ELAPSED_TICK_MS)
+            val phase = _state.value.phase
+            if (
+                phase == FirmwareUpdatePhase.Downloading ||
+                phase == FirmwareUpdatePhase.Installing ||
+                phase == FirmwareUpdatePhase.Restarting
+            ) {
+                _state.update { it.copy(elapsedSeconds = it.elapsedSeconds + 1) }
+            }
+        }
+    }
+
+    /** 单次短超时查询设备是否已运行目标版本（vid 优先，版本串兜底）。 */
+    private suspend fun isDeviceOnRelease(device: DeviceWithState, release: FirmwareRelease): Boolean {
+        val info = runCatching {
+            deviceApiFactory.create(device.device, INFO_POLL_TIMEOUT_SECONDS).getInfo().body
+        }.getOrNull() ?: return false
+        val buildId = info.buildId ?: 0
+        return if (release.versionCode > 0 && buildId > 0) {
+            buildId >= release.versionCode
+        } else {
+            !info.version.isNullOrBlank() && info.version == release.version
+        }
+    }
+
+    /** 写入后轮询设备上线并确认新版本；上限 [RESTART_WAIT_TIMEOUT_MS]。 */
+    private suspend fun waitForDeviceOnRelease(
+        device: DeviceWithState,
+        release: FirmwareRelease,
+    ): Boolean {
+        var waitedMs = 0L
+        while (waitedMs <= RESTART_WAIT_TIMEOUT_MS) {
+            if (isDeviceOnRelease(device, release)) return true
+            kotlinx.coroutines.delay(RESTART_POLL_INTERVAL_MS)
+            waitedMs += RESTART_POLL_INTERVAL_MS
+        }
+        return false
     }
 
     fun dismissError() {

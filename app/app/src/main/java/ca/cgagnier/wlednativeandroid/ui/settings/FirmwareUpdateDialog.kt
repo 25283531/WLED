@@ -67,7 +67,8 @@ fun FirmwareUpdateDialog(
                 FirmwareUpdatePhase.UpToDate -> UpToDateContent(state)
                 FirmwareUpdatePhase.Available -> AvailableContent(state)
                 FirmwareUpdatePhase.Downloading -> DownloadingContent(state)
-                FirmwareUpdatePhase.Installing -> InstallingContent()
+                FirmwareUpdatePhase.Installing -> InstallingContent(state)
+                FirmwareUpdatePhase.Restarting -> RestartingContent(state)
                 FirmwareUpdatePhase.Done -> DoneContent()
                 FirmwareUpdatePhase.Failed -> FailedContent(state)
             }
@@ -152,20 +153,66 @@ private fun DownloadingContent(state: FirmwareUpdateState) {
             .fillMaxWidth()
             .padding(top = 12.dp),
     )
+    TransferDetail(state)
     state.release?.version?.let {
         VersionLine(label = stringResource(R.string.isle_fw_new_version), version = it)
     }
 }
 
+/** 传输字节数 + 已等待秒数，进度长时间不动时也能判断状态。 */
 @Composable
-private fun InstallingContent() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+private fun TransferDetail(state: FirmwareUpdateState) {
+    if (state.totalBytes > 0) {
         Text(
-            text = stringResource(R.string.isle_fw_installing),
-            color = IsleColors.TextPrimary,
-            fontSize = 14.sp,
-            modifier = Modifier.padding(start = 12.dp),
+            text = stringResource(
+                R.string.isle_fw_transfer_bytes,
+                formatBytes(state.transferredBytes),
+                formatBytes(state.totalBytes),
+            ),
+            color = IsleColors.TextMuted,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+    if (state.elapsedSeconds > 0) {
+        Text(
+            text = stringResource(R.string.isle_fw_elapsed, state.elapsedSeconds),
+            color = IsleColors.TextMuted,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= BYTES_PER_MIB -> "%.2f MB".format(bytes / BYTES_PER_MIB.toDouble())
+    bytes >= BYTES_PER_KIB -> "%.0f KB".format(bytes / BYTES_PER_KIB.toDouble())
+    else -> "$bytes B"
+}
+
+private const val BYTES_PER_KIB = 1024L
+private const val BYTES_PER_MIB = 1024L * 1024L
+
+@Composable
+private fun InstallingContent(state: FirmwareUpdateState) {
+    Text(
+        text = stringResource(R.string.isle_fw_installing_progress, state.progress),
+        color = IsleColors.TextPrimary,
+        fontSize = 14.sp,
+    )
+    LinearProgressIndicator(
+        progress = { state.progress / 100f },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+    )
+    TransferDetail(state)
+    if (state.attempt > 0) {
+        Text(
+            text = stringResource(R.string.isle_fw_attempt, state.attempt, state.maxAttempts),
+            color = IsleColors.TextMuted,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 4.dp),
         )
     }
     Text(
@@ -173,6 +220,33 @@ private fun InstallingContent() {
         color = IsleColors.TextMuted,
         fontSize = 12.sp,
         modifier = Modifier.padding(top = 10.dp),
+    )
+}
+
+@Composable
+private fun RestartingContent(state: FirmwareUpdateState) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        Text(
+            text = stringResource(R.string.isle_fw_restarting),
+            color = IsleColors.TextPrimary,
+            fontSize = 14.sp,
+            modifier = Modifier.padding(start = 12.dp),
+        )
+    }
+    if (state.elapsedSeconds > 0) {
+        Text(
+            text = stringResource(R.string.isle_fw_restart_wait, state.elapsedSeconds),
+            color = IsleColors.TextMuted,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+    Text(
+        text = stringResource(R.string.isle_fw_installing_hint),
+        color = IsleColors.TextMuted,
+        fontSize = 12.sp,
+        modifier = Modifier.padding(top = 6.dp),
     )
 }
 
@@ -202,6 +276,7 @@ private fun FailedContent(state: FirmwareUpdateState) {
         FirmwareFailure.Download -> stringResource(R.string.isle_fw_failure_download)
         FirmwareFailure.Checksum -> stringResource(R.string.isle_fw_failure_checksum)
         FirmwareFailure.Upload -> stringResource(R.string.isle_fw_failure_upload)
+        FirmwareFailure.RestartTimeout -> stringResource(R.string.isle_fw_failure_restart_timeout)
         null -> stringResource(R.string.isle_fw_failure_check)
     }
     Text(text = message, color = IsleColors.TextPrimary, fontSize = 14.sp)
@@ -246,7 +321,8 @@ private fun DialogActions(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (state.phase) {
-            FirmwareUpdatePhase.Downloading, FirmwareUpdatePhase.Installing -> Unit
+            FirmwareUpdatePhase.Downloading, FirmwareUpdatePhase.Installing,
+            FirmwareUpdatePhase.Restarting -> Unit
 
             FirmwareUpdatePhase.Available -> {
                 TextButton(onClick = onDismiss) {

@@ -83,6 +83,12 @@ class EcosystemSettingsViewModel(
         /** 备份/恢复/出厂/本地固件等一次性操作状态。 */
         val maintenanceBusy: Boolean = false,
         val maintenanceResult: Boolean? = null,
+        /** 本地固件写入进度百分比；null 表示当前操作没有可测进度。 */
+        val maintenanceProgress: Int? = null,
+        /** 本地固件写入第几次尝试（1 起），共 3 次。 */
+        val maintenanceAttempt: Int = 0,
+        /** 本地固件已写入、正在等设备重启上线。 */
+        val maintenanceRestarting: Boolean = false,
         val presetSyncing: Boolean = false,
         val presetSyncCount: Int? = null,
         val presetSyncFailed: Boolean = false,
@@ -496,26 +502,102 @@ class EcosystemSettingsViewModel(
         }
     }
 
-    /** 本地固件文件上传（离线 OTA 兜底），走固件 POST /update。 */
+    /** 本地固件文件上传（离线 OTA 兜底），走固件 POST /update，带进度与重启等待。 */
     fun uploadLocalFirmware(bytes: ByteArray, fileName: String) {
         val address = _uiState.value.address ?: return
         if (_uiState.value.maintenanceBusy) return
-        _uiState.update { it.copy(maintenanceBusy = true, maintenanceResult = null) }
+        _uiState.update {
+            it.copy(
+                maintenanceBusy = true,
+                maintenanceResult = null,
+                maintenanceProgress = 0,
+                maintenanceAttempt = 0,
+                maintenanceRestarting = false,
+            )
+        }
         viewModelScope.launch {
             // Local OTA: long timeout + retries, weak links drop mid-upload
             // (the default 30 s client timeout always failed on G01).
-            var code: Int? = null
+            // 先记基线版本/uptime，写入后靠它区分「已重启新固件」与「旧固件还在线」。
+            val baseline = deviceInfo(address)
+            var written = false
             for (attempt in 1..3) {
-                code = runCatching {
-                    deviceApiFactory.create(address, 180L).updateDevice(bytes, fileName)
+                _uiState.update {
+                    it.copy(maintenanceProgress = 0, maintenanceAttempt = attempt)
+                }
+                val code = runCatching {
+                    deviceApiFactory.create(address, 180L).updateDevice(bytes, fileName) { sent, total ->
+                        val percent = transferPercent(sent, total)
+                        if (percent != _uiState.value.maintenanceProgress) {
+                            _uiState.update { it.copy(maintenanceProgress = percent) }
+                        }
+                    }
                 }.getOrNull()?.code
-                if (code != null && code in 200..299) break
+                if (code != null && code in 200..299) {
+                    written = true
+                    break
+                }
+                // 响应可能在设备重启时丢失：字节已全部发完时，先确认设备
+                // 是否已重启（uptime 归零或 vid 变化），是就不要重复写入。
+                if ((_uiState.value.maintenanceProgress ?: 0) >= 100 &&
+                    hasDeviceRestarted(address, baseline)
+                ) {
+                    written = true
+                    break
+                }
                 if (attempt < 3) kotlinx.coroutines.delay(3000L)
             }
+            if (written) {
+                _uiState.update {
+                    it.copy(maintenanceProgress = 100, maintenanceRestarting = true)
+                }
+                // 等设备重启上线（最长 2 分钟）；本地文件版本未知，以能应答为准。
+                var waitedMs = 0L
+                var back = false
+                var sawOffline = false
+                while (waitedMs <= 120_000L) {
+                    val info = deviceInfo(address)
+                    if (info == null) {
+                        sawOffline = true
+                    } else if (sawOffline || hasDeviceRestarted(address, baseline)) {
+                        // 掉线后重新应答，或 uptime/vid 证明已重启
+                        back = true
+                        break
+                    }
+                    kotlinx.coroutines.delay(3_000L)
+                    waitedMs += 3_000L
+                }
+                written = back
+            }
             _uiState.update {
-                it.copy(maintenanceBusy = false, maintenanceResult = code != null && code in 200..299)
+                it.copy(
+                    maintenanceBusy = false,
+                    maintenanceResult = written,
+                    maintenanceProgress = null,
+                    maintenanceAttempt = 0,
+                    maintenanceRestarting = false,
+                )
             }
         }
+    }
+
+    private suspend fun deviceInfo(
+        address: String,
+    ): ca.cgagnier.wlednativeandroid.model.wledapi.Info? = runCatching {
+        deviceApiFactory.create(address, 5L).getInfo().body
+    }.getOrNull()
+
+    /** 设备已重启并应答：uptime 小于基线或 vid 变化；无基线时能应答即算回来。 */
+    private suspend fun hasDeviceRestarted(
+        address: String,
+        baseline: ca.cgagnier.wlednativeandroid.model.wledapi.Info?,
+    ): Boolean {
+        val info = deviceInfo(address) ?: return false
+        if (baseline == null) return true
+        val uptimeReset = (info.uptime ?: Int.MAX_VALUE) < (baseline.uptime ?: 0)
+        val buildChanged = info.buildId != null && baseline.buildId != null &&
+            info.buildId != baseline.buildId
+        return uptimeReset || buildChanged
     }
 
     /** 从备份包 JSON 中按括号配平抽取指定键的对象文本。 */

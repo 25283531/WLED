@@ -10,6 +10,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
+import io.ktor.client.request.onUpload
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -79,8 +80,16 @@ interface DeviceApi {
     @Throws(Exception::class)
     suspend fun scanNetworks(): ApiResponse<NetworkScan>
 
+    /**
+     * OTA 写入（`POST /update`）。[onProgress] 报告已发送字节数与总字节数
+     * （含 multipart 头），供 UI 显示传输进度；不传则无进度回调。
+     */
     @Throws(Exception::class)
-    suspend fun updateDevice(fileData: ByteArray, fileName: String): ApiResponse<String>
+    suspend fun updateDevice(
+        fileData: ByteArray,
+        fileName: String,
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+    ): ApiResponse<String>
 
     /**
      * Upload a file to the device filesystem (`POST /upload`), used for custom images and
@@ -202,8 +211,17 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
     }
 
     @Throws(Exception::class)
-    override suspend fun updateDevice(fileData: ByteArray, fileName: String): ApiResponse<String> =
-        postMultipart("update", fieldName = FILE_FIELD_NAME, fileName = fileName, fileData = fileData)
+    override suspend fun updateDevice(
+        fileData: ByteArray,
+        fileName: String,
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)?,
+    ): ApiResponse<String> = postMultipart(
+        "update",
+        fieldName = FILE_FIELD_NAME,
+        fileName = fileName,
+        fileData = fileData,
+        onProgress = onProgress,
+    )
 
     @Throws(Exception::class)
     override suspend fun uploadFile(fileData: ByteArray, fileName: String): ApiResponse<String> =
@@ -236,12 +254,16 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
         fieldName: String,
         fileName: String,
         fileData: ByteArray,
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): ApiResponse<String> {
         val boundary = generateMultipartBoundary()
         val bodyBytes = buildMultipartBody(boundary, fieldName, fileName, fileData)
         // Use ByteArrayContent instead of streaming WriteChannelContent so Darwin sends an NSData
         // body with an explicit Content-Length rather than chunked Transfer-Encoding (unsupported by ESP32).
         val response = httpClient.post(normalizeUrl(path)) {
+            if (onProgress != null) {
+                onUpload { sentBytes, totalBytes -> onProgress(sentBytes, totalBytes) }
+            }
             setBody(
                 ByteArrayContent(
                     bytes = bodyBytes,

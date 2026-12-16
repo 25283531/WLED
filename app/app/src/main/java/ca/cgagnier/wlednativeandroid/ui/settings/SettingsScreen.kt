@@ -387,14 +387,41 @@ fun SettingsScreen(
         }
     }
     if (ecosystemState.maintenanceBusy) {
+        val progress = ecosystemState.maintenanceProgress
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {},
             confirmButton = {},
-            title = { Text(text = "正在写入设备…") },
+            title = {
+                Text(
+                    text = when {
+                        ecosystemState.maintenanceRestarting ->
+                            stringResource(R.string.isle_fw_restarting)
+                        progress != null ->
+                            stringResource(R.string.isle_fw_installing_progress, progress)
+                        else -> stringResource(R.string.isle_fw_installing)
+                    },
+                )
+            },
             text = {
                 Column {
-                    androidx.compose.material3.CircularProgressIndicator()
-                    Text(text = "固件上传中，灯效会暂停，请勿断电或关闭 App。")
+                    if (progress != null && !ecosystemState.maintenanceRestarting) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { progress / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (ecosystemState.maintenanceAttempt > 0) {
+                            Text(
+                                text = stringResource(
+                                    R.string.isle_fw_attempt,
+                                    ecosystemState.maintenanceAttempt,
+                                    3,
+                                ),
+                            )
+                        }
+                    } else {
+                        androidx.compose.material3.CircularProgressIndicator()
+                    }
+                    Text(text = stringResource(R.string.isle_fw_installing_hint))
                 }
             },
         )
