@@ -249,6 +249,14 @@ static void handleUpload(AsyncWebServerRequest *request, const String& filename,
       finalname = '/' + finalname; // prepend slash if missing
     }
 
+#ifdef LUMI_G01
+    // AI: LittleFS writes on single-core C3 compete with effect
+    // rendering; freeze the strip during upload like OTA does, or
+    // the async TCP task starves and the app sees connection reset.
+    strip.suspend();
+    Serial.printf("[Upload] begin %s heap=%u\n", finalname.c_str(),
+                  static_cast<unsigned>(ESP.getFreeHeap()));
+#endif
     request->_tempFile = WLED_FS.open(finalname, "w");
     DEBUG_PRINTF_P(PSTR("Uploading %s\n"), finalname.c_str());
     if (finalname.equals(FPSTR(getPresetsFileName()))) presetsModifiedTime = toki.second();
@@ -258,6 +266,11 @@ static void handleUpload(AsyncWebServerRequest *request, const String& filename,
   }
   if (isFinal) {
     request->_tempFile.close();
+#ifdef LUMI_G01
+    strip.resume();
+    Serial.printf("[Upload] done %s heap=%u\n", filename.c_str(),
+                  static_cast<unsigned>(ESP.getFreeHeap()));
+#endif
     if (filename.indexOf(F("cfg.json")) >= 0) { // check for filename with or without slash
       doReboot = true;
       request->send(200, FPSTR(CONTENT_TYPE_PLAIN), F("Config restore ok.\nRebooting..."));

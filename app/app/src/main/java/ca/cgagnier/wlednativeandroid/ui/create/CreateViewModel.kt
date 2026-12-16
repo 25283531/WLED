@@ -379,8 +379,21 @@ class CreateViewModel(
                 // 内容哈希保证不同图文落到不同文件名：固件按文件名判断是否重新加载，
                 // 名字不变的话再次投送会继续显示上一张图。
                 val fileName = customGraphicFileName(bytes)
-                val api = deviceApiFactory.create(device.device)
-                api.uploadFile(bytes, fileName) to fileName
+                // C3 单核 + LittleFS 落盘时连接容易被重置：长超时 + 自动重试 3 次
+                val api = deviceApiFactory.create(device.device, UPLOAD_TIMEOUT_SECONDS)
+                var lastError: Throwable? = null
+                var response: ca.cgagnier.wlednativeandroid.service.api.ApiResponse<String>? = null
+                for (attempt in 1..UPLOAD_ATTEMPTS) {
+                    try {
+                        response = api.uploadFile(bytes, fileName)
+                        if (response.code in 200..299) break
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        lastError = e
+                    }
+                    if (attempt < UPLOAD_ATTEMPTS) kotlinx.coroutines.delay(UPLOAD_RETRY_DELAY_MS)
+                }
+                (response ?: throw (lastError ?: IllegalStateException("upload failed"))) to fileName
             }
             val result = outcome.getOrNull()
             val uploaded = result != null && result.first.code in 200..299
@@ -396,7 +409,7 @@ class CreateViewModel(
             _busy.value = false
             _status.value = when {
                 !uploaded -> CreateStatus(
-                    outcome.exceptionOrNull()?.message ?: "上传失败：设备可能关闭了文件上传",
+                    uploadErrorMessage(outcome.exceptionOrNull()),
                     isError = true,
                 )
                 !applied -> CreateStatus("图片已上传，但切换效果失败", isError = true)
@@ -559,4 +572,22 @@ class CreateViewModel(
         }
         return GifEncoder.encodeFrames(encoded, cols, rows, palette.keys.toIntArray())
     }
+}
+
+private const val UPLOAD_TIMEOUT_SECONDS = 180L
+private const val UPLOAD_ATTEMPTS = 3
+private const val UPLOAD_RETRY_DELAY_MS = 1500L
+
+/** 把英文网络异常翻成用户能懂的中文提示，原始细节保留在括号里便于排查。 */
+private fun uploadErrorMessage(error: Throwable?): String {
+    val detail = error?.message.orEmpty()
+    val friendly = when {
+        detail.contains("reset", ignoreCase = true) -> "投送失败：设备连接被重置，请稍后重试"
+        detail.contains("timeout", ignoreCase = true) ||
+            detail.contains("timed out", ignoreCase = true) -> "投送失败：等待设备响应超时，请稍后重试"
+        detail.contains("refused", ignoreCase = true) -> "投送失败：设备拒绝连接，请确认设备在线"
+        detail.isBlank() -> "上传失败：设备可能关闭了文件上传"
+        else -> "投送失败，请确认设备在线后重试"
+    }
+    return if (detail.isBlank()) friendly else "$friendly（$detail）"
 }
