@@ -13,3 +13,4 @@
 - Fixed Bluetooth provisioning dropping every reply from the lamp (checksum off by one), so the nearby Wi-Fi list now appears during Add Device; the app also re-asks for the list on a timer if a reply is lost.
 - Manual Wi-Fi entry during Add Device now reconnects to the lamp first if Bluetooth dropped while typing, instead of silently doing nothing.
 - Added a Bluetooth re-provisioning entry in Wi-Fi settings that asks the lamp to reopen its BLE provisioning window.
+- Adding a lamp no longer gives up after a single failed contact: after Bluetooth provisioning it keeps retrying for about a minute while the phone switches back to the home Wi-Fi, and manual address entry retries briefly too.

@@ -25,6 +25,15 @@ import kotlinx.coroutines.launch
 private const val TAG = "DeviceAddViewModel"
 private const val BLE_SCAN_UI_TIMEOUT_MS = 12_000L
 
+// After BLE provisioning the lamp joins the home Wi-Fi and its hotspot
+// disappears, but the phone may still be switching back to the home
+// network, so the first HTTP contact often fails even though the lamp
+// is fine. Retry for about a minute instead of giving up on one shot.
+// Manual address entry gets a shorter window for transient hiccups.
+private const val PROVISIONING_CONTACT_ATTEMPTS = 20
+private const val MANUAL_CONTACT_ATTEMPTS = 5
+private const val CONTACT_RETRY_DELAY_MS = 3_000L
+
 class DeviceAddViewModel(
     private val addressValidator: AddressValidator,
     private val deviceFirstContactService: DeviceFirstContactService,
@@ -264,13 +273,24 @@ class DeviceAddViewModel(
                 },
             )
         }
-        try {
-            val newDevice = deviceFirstContactService.fetchAndUpsertDevice(sanitizedAddress)
-            if (!currentCoroutineContext().isActive) return
-            state = state.copy(step = DeviceAddStep.Success(newDevice), errorRes = null)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
+        val maxAttempts = if (usingManualAddress) MANUAL_CONTACT_ATTEMPTS else PROVISIONING_CONTACT_ATTEMPTS
+        var lastError: Exception? = null
+        for (attempt in 1..maxAttempts) {
+            try {
+                val newDevice = deviceFirstContactService.fetchAndUpsertDevice(sanitizedAddress)
+                if (!currentCoroutineContext().isActive) return
+                state = state.copy(step = DeviceAddStep.Success(newDevice), errorRes = null)
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "First contact attempt $attempt/$maxAttempts failed", e)
+                if (attempt < maxAttempts) delay(CONTACT_RETRY_DELAY_MS)
+            }
+        }
+        run {
+            val e = lastError
             Log.w(TAG, "Error during first contact", e)
             if (!currentCoroutineContext().isActive) return
             state = state.copy(
