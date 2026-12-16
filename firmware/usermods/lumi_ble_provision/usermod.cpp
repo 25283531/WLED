@@ -3,6 +3,7 @@
 #if defined(LUMI_BLE_PROVISIONING) && defined(ARDUINO_ARCH_ESP32)
 
 #include <NimBLEDevice.h>
+#include <Preferences.h>
 #if defined(ARDUINO_ARCH_ESP32)
 #include "esp_coexist.h"
 #include "esp_wifi.h"
@@ -78,6 +79,17 @@ NimBLECharacteristic* errorCharacteristic = nullptr;
 NimBLECharacteristic* resultCharacteristic = nullptr;
 
 bool bleStarted = false;
+bool bleInitialized = false;
+bool windowNeverExpires = false;
+const char* windowReason = "unprovisioned";
+bool bootCountCleared = false;
+const char* pendingTriggerReason = nullptr;
+// LED blink feedback when a forced provisioning window opens, so a
+// user holding the touch key (or power-cycling) sees it worked.
+uint32_t blinkUntil = 0;
+uint32_t lastBlinkAt = 0;
+bool blinkPhase = false;
+byte blinkSavedBri = 0;
 bool provisionPending = false;
 bool shutdownStarted = false;
 uint8_t currentState = STATE_AUTHORIZED;
@@ -503,8 +515,37 @@ class ProvisionServerCallbacks : public NimBLEServerCallbacks {
 ProvisionCharacteristicCallbacks characteristicCallbacks;
 ProvisionServerCallbacks serverCallbacks;
 
-void startBleProvisioning() {
-  if (bleStarted || hasStoredWifi()) return;
+void startBleProvisioning(const char* reason, bool neverExpires) {
+  if (bleStarted) {
+    windowNeverExpires = windowNeverExpires || neverExpires;
+    bleStartedAt = millis();
+    Serial.printf("[LumiBLE] provisioning window extended (reason=%s, neverExpires=%d)\n",
+                  reason, windowNeverExpires ? 1 : 0);
+    return;
+  }
+  windowReason = reason;
+  windowNeverExpires = neverExpires;
+  shutdownStarted = false;
+  provisionPending = false;
+  currentState = STATE_AUTHORIZED;
+  currentError = ERROR_NONE;
+  if (bleInitialized) {
+    // Stack stays initialized after a window closes (deinit crashes
+    // on C3, see stopBleProvisioning); re-entry only restarts
+    // advertising with the characteristics created at first init.
+    txPower = WIFI_POWER_19_5dBm;
+    WiFi.setTxPower(WIFI_POWER_19_5dBm);
+    setCoexPreference(true);
+    if (stateCharacteristic != nullptr) stateCharacteristic->setValue(&currentState, 1);
+    if (errorCharacteristic != nullptr) errorCharacteristic->setValue(&currentError, 1);
+    NimBLEDevice::getAdvertising()->start();
+    bleStarted = true;
+    bleStartedAt = millis();
+    scanCacheValid = false;
+    Serial.printf("[LumiBLE] BLE provisioning re-entered (reason=%s, neverExpires=%d)\n",
+                  reason, neverExpires ? 1 : 0);
+    return;
+  }
 
   String deviceName = WLED_PRODUCT_NAME;
   deviceName += "-";
@@ -568,8 +609,10 @@ void startBleProvisioning() {
   advertising->start();
 
   bleStarted = true;
+  bleInitialized = true;
   bleStartedAt = millis();
-  Serial.printf("[LumiBLE] BLE provisioning advertising as %s\n", deviceName.c_str());
+  Serial.printf("[LumiBLE] BLE provisioning advertising as %s (reason=%s, neverExpires=%d)\n",
+                deviceName.c_str(), reason, neverExpires ? 1 : 0);
 }
 
 void stopBleProvisioning() {
@@ -585,21 +628,110 @@ void stopBleProvisioning() {
   // boot, so keep the BLE stack initialized but not advertising;
   // the objects stay alive so late callbacks remain safe.
   bleStarted = false;
-  bleServer = nullptr;
-  stateCharacteristic = nullptr;
-  errorCharacteristic = nullptr;
-  resultCharacteristic = nullptr;
+  // Keep server/characteristic pointers: a later re-entry (touch
+  // long-press, power-cycle, app request) restarts advertising on
+  // the same objects instead of re-initializing the BLE stack.
+}
+
+uint8_t readBootCount() {
+  Preferences prefs;
+  if (!prefs.begin("lumi-prov", true)) return 0;
+  const uint8_t count = prefs.getUChar("bootcnt", 0);
+  prefs.end();
+  return count;
+}
+
+void writeBootCount(uint8_t count) {
+  Preferences prefs;
+  if (!prefs.begin("lumi-prov", false)) return;
+  prefs.putUChar("bootcnt", count);
+  prefs.end();
+}
+
+void clearBootCount(const char* why) {
+  if (bootCountCleared) return;
+  bootCountCleared = true;
+  if (readBootCount() != 0) {
+    writeBootCount(0);
+    Serial.printf("[LumiBLE] power-cycle counter cleared (%s)\n", why);
+  }
+}
+
+void startBlinkFeedback() {
+  blinkSavedBri = bri;
+  blinkUntil = millis() + 1500;
+  lastBlinkAt = 0;
+  blinkPhase = false;
 }
 
 }  // namespace
 
+// Entry point for the touch usermod (center key held 5 s). Only
+// flags the request; loop() opens the window so BLE/Wi-Fi work
+// never runs inside the touch poll.
+void lumiRequestProvisioning(const char* reason) {
+  pendingTriggerReason = reason;
+}
+
 class LumiBleProvisionUsermod : public Usermod {
  public:
   void setup() override {
-    startBleProvisioning();
+    // Power-cycle entry: three boots that each die within the
+    // stable-run window (counter cleared after 15 s uptime in
+    // loop()) open a forced provisioning window. This is the
+    // fallback when the touch board is dead and the lamp is
+    // already assembled, so SW1/SW2 are unreachable.
+    const uint8_t bootCount = readBootCount() + 1;
+    writeBootCount(bootCount);
+    Serial.printf("[LumiBLE] boot count=%u storedWifi=%d\n",
+                  bootCount, hasStoredWifi() ? 1 : 0);
+    if (!hasStoredWifi()) {
+      // Unprovisioned product must stay discoverable until the
+      // first successful provisioning; no 10-minute timeout.
+      startBleProvisioning("unprovisioned", true);
+    } else if (bootCount >= 3) {
+      writeBootCount(0);
+      bootCountCleared = true;
+      startBleProvisioning("power-cycle-x3", false);
+      startBlinkFeedback();
+    }
+  }
+
+  void readFromJsonState(JsonObject& root) override {
+    // App re-provisioning entry: POST /json/state {"lumiProvision":true}
+    if (root["lumiProvision"] | false) {
+      pendingTriggerReason = "app";
+    }
+  }
+
+  void addToJsonState(JsonObject& root) override {
+    root["lumiProvisioning"] = bleStarted;
   }
 
   void loop() override {
+    if (pendingTriggerReason != nullptr) {
+      const char* reason = pendingTriggerReason;
+      pendingTriggerReason = nullptr;
+      Serial.printf("[LumiBLE] provisioning requested (reason=%s)\n", reason);
+      startBleProvisioning(reason, !hasStoredWifi());
+      startBlinkFeedback();
+    }
+    if (!bootCountCleared && millis() > 15000) {
+      clearBootCount("stable run 15s");
+    }
+    if (blinkUntil != 0) {
+      const uint32_t nowMs = millis();
+      if (nowMs >= blinkUntil) {
+        blinkUntil = 0;
+        bri = blinkSavedBri;
+        stateUpdated(CALL_MODE_BUTTON);
+      } else if (nowMs - lastBlinkAt >= 250) {
+        lastBlinkAt = nowMs;
+        blinkPhase = !blinkPhase;
+        bri = blinkPhase ? 255 : 16;
+        stateUpdated(CALL_MODE_BUTTON);
+      }
+    }
     if (!bleStarted) return;
 
     // Drain the whole queue each iteration so back-to-back app
@@ -679,6 +811,7 @@ class LumiBleProvisionUsermod : public Usermod {
                       WiFi.localIP().toString().c_str());
         setCoexPreference(false);
         provisionPending = false;
+        clearBootCount("provisioning succeeded");
         setError(ERROR_NONE);
         setState(STATE_PROVISIONED);
         NimBLEDevice::stopAdvertising();
@@ -699,11 +832,12 @@ class LumiBleProvisionUsermod : public Usermod {
       return;
     }
 
-    if (!shutdownStarted &&
+    if (!windowNeverExpires && !shutdownStarted &&
         bleServer != nullptr &&
         bleServer->getConnectedCount() == 0 &&
         now - bleStartedAt > ADVERTISE_TIMEOUT_MS) {
-      DEBUG_PRINTLN(F("LumiIsle BLE provisioning window expired"));
+      Serial.printf("[LumiBLE] provisioning window timed out (reason=%s), closing\n",
+                    windowReason);
       stopBleProvisioning();
     }
   }

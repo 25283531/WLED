@@ -9,6 +9,8 @@
 // address 0x70, five keys (center power, north brightness+, east next
 // effect, south brightness-, west previous effect). No user settings.
 
+void lumiRequestProvisioning(const char* reason);
+
 namespace {
 
 constexpr uint8_t  TOUCH_ADDR        = 0x70;
@@ -27,6 +29,10 @@ constexpr uint8_t  MAX_READ_FAILURES = 10;
 constexpr uint8_t  BRI_STEP          = 16;
 constexpr uint32_t LONG_PRESS_MS     = 600;
 constexpr uint32_t REPEAT_MS         = 250;
+// Center key held this long re-enters BLE provisioning (product is
+// assembled, SW1/SW2 unreachable). Well under the PT8020B 16 s
+// hardware reset limit; short press still toggles power on release.
+constexpr uint32_t CENTER_LONG_MS    = 5000;
 
 enum TouchKey : int8_t {
   KEY_NONE = -1,
@@ -90,8 +96,8 @@ void pressAction(int8_t key) {
   Serial.printf("[LumiTouch] press %s\n", keyName(key));
   switch (key) {
     case KEY_CENTER:
-      toggleOnOff();
-      stateUpdated(CALL_MODE_BUTTON);
+      // Power toggle is deferred to release so a 5 s hold can
+      // re-enter provisioning without also toggling the lamp.
       break;
     case KEY_NORTH:
       adjustBrightness(BRI_STEP);
@@ -183,8 +189,13 @@ class LumiTouchPt8020Usermod : public Usermod {
 
     if (stableKey_ != KEY_NONE) {
       Serial.printf("[LumiTouch] release %s\n", keyName(stableKey_));
+      if (stableKey_ == KEY_CENTER && !centerLongFired_) {
+        toggleOnOff();
+        stateUpdated(CALL_MODE_BUTTON);
+      }
     }
     stableKey_ = key;
+    centerLongFired_ = false;
     pressedAt_ = now;
     lastRepeatAt_ = now;
     if (key != KEY_NONE) pressAction(key);
@@ -192,6 +203,14 @@ class LumiTouchPt8020Usermod : public Usermod {
 
  private:
   void handleLongPress(uint32_t now) {
+    if (stableKey_ == KEY_CENTER) {
+      if (!centerLongFired_ && now - pressedAt_ >= CENTER_LONG_MS) {
+        centerLongFired_ = true;
+        Serial.println(F("[LumiTouch] center held 5s, requesting BLE provisioning"));
+        ::lumiRequestProvisioning("touch-long-press");
+      }
+      return;
+    }
     if (stableKey_ != KEY_NORTH && stableKey_ != KEY_SOUTH) return;
     if (now - pressedAt_ < LONG_PRESS_MS) return;
     if (now - lastRepeatAt_ < REPEAT_MS) return;
@@ -209,6 +228,7 @@ class LumiTouchPt8020Usermod : public Usermod {
   uint8_t candidateCount_ = 0;
   int8_t stableKey_ = KEY_NONE;
   int8_t candidateKey_ = KEY_NONE;
+  bool centerLongFired_ = false;
   bool initialized_ = false;
   bool initFailureLogged_ = false;
 };
