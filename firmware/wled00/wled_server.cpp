@@ -29,6 +29,10 @@
 #include "html_edit.h"
 #endif // LUMI_DISABLE_WEB_UI
 
+#ifndef WEB_BUILD_TIME
+#define WEB_BUILD_TIME 0 // html_ui.h not included (app-managed build) or stale generated header
+#endif
+
 // forward declarations
 #ifndef LUMI_DISABLE_WEB_UI
 static void createEditHandler();

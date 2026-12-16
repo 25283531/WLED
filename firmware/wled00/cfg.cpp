@@ -1435,6 +1435,14 @@ bool deserializeConfigSec() {
   CJSON(aOtaEnabled, ota[F("aota")]);
   #endif
 
+#ifdef LUMI_DISABLE_WEB_UI
+  // App-managed build: no PIN / OTA lock (OTA itself stays available)
+  settingsPIN[0] = 0;
+  correctPIN = true;
+  otaLock = false;
+  wifiLock = false;
+#endif
+
   releaseJSONBufferLock();
   return true;
 }
