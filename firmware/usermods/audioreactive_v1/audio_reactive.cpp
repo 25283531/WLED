@@ -1423,7 +1423,24 @@ class AudioReactive : public Usermod {
       if (!udpSyncConnected) return false;
       bool haveFreshData = false;
 
-      size_t packetSize = fftUdp.parsePacket();
+      // AI: drain queued packets and keep only the latest. The sender
+      // streams faster than a single-core C3 loop (357 px render + WS)
+      // consumes one packet per 10 ms check, so the socket queue held
+      // stale audio and the lamp lagged the S3 lamp it syncs with.
+      size_t packetSize = 0;
+      uint8_t latestBuff[UDPSOUND_MAX_PACKET+1] = { 0 };
+      size_t latestSize = 0;
+      for (int drained = 0; drained < 16; drained++) {
+        size_t sz = fftUdp.parsePacket();
+        if (sz == 0) break;
+        if (sz > 5 && sz <= UDPSOUND_MAX_PACKET) {
+          fftUdp.read(latestBuff, sz);
+          latestSize = sz;
+        } else {
+          fftUdp.read(latestBuff, sz <= UDPSOUND_MAX_PACKET ? sz : UDPSOUND_MAX_PACKET);
+        }
+      }
+      packetSize = latestSize;
 #ifdef ARDUINO_ARCH_ESP32
       if ((packetSize > 0) && ((packetSize < 5) || (packetSize > UDPSOUND_MAX_PACKET)))
         #if ESP_IDF_VERSION_MAJOR < 5
@@ -1434,8 +1451,7 @@ class AudioReactive : public Usermod {
 #endif
       if ((packetSize > 5) && (packetSize <= UDPSOUND_MAX_PACKET)) {
         //DEBUGSR_PRINTLN("Received UDP Sync Packet");
-        uint8_t fftBuff[UDPSOUND_MAX_PACKET+1] = { 0 }; // fixed-size buffer for receiving (stack), to avoid heap fragmentation caused by variable sized arrays
-        fftUdp.read(fftBuff, packetSize);
+        uint8_t *fftBuff = latestBuff; // already read while draining above
 
         // VERIFY THAT THIS IS A COMPATIBLE PACKET
         if (packetSize == sizeof(audioSyncPacket) && (isValidUdpSyncVersion((const char *)fftBuff))) {
