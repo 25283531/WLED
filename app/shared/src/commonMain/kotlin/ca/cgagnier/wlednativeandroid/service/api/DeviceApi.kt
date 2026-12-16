@@ -9,8 +9,8 @@ import ca.cgagnier.wlednativeandroid.model.wledapi.WledConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.onUpload
 import io.ktor.client.request.get
-import io.ktor.client.request.onUpload
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -262,7 +262,9 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
         // body with an explicit Content-Length rather than chunked Transfer-Encoding (unsupported by ESP32).
         val response = httpClient.post(normalizeUrl(path)) {
             if (onProgress != null) {
-                onUpload { sentBytes, totalBytes -> onProgress(sentBytes, totalBytes) }
+                onUpload { sentBytes, totalBytes ->
+                    onProgress(sentBytes, totalBytes ?: bodyBytes.size.toLong())
+                }
             }
             setBody(
                 ByteArrayContent(
