@@ -157,6 +157,15 @@ class BleImprovClient(context: Context) {
     fun requestNetworks() {
         networkRetries = 0
         enqueueCommand(commandFrame(CMD_GET_WIFI_NETWORKS))
+        scheduleNetworkRetry()
+    }
+
+    // Resend on a timer, not only when an empty result arrives: if the
+    // lamp's reply is lost (or never sent) there is no empty result to
+    // react to, and the UI would spin forever.
+    private fun scheduleNetworkRetry() {
+        mainHandler.removeCallbacks(networkRetryRunnable)
+        mainHandler.postDelayed(networkRetryRunnable, NETWORK_RETRY_MS)
     }
 
     fun sendCredentials(ssid: String, password: String) {
@@ -298,6 +307,7 @@ class BleImprovClient(context: Context) {
         if (networkRetries < MAX_NETWORK_RETRIES) {
             networkRetries++
             enqueueCommand(commandFrame(CMD_GET_WIFI_NETWORKS))
+            scheduleNetworkRetry()
         } else {
             listener?.onNetworks(emptyList(), scanComplete = true, timedOut = true)
         }
@@ -431,10 +441,15 @@ class BleImprovClient(context: Context) {
         if (raw[6].toInt() and 0xFF != 1) return
         val packetType = raw[7].toInt() and 0xFF
         val payloadLength = raw[8].toInt() and 0xFF
-        if (raw.size < 9 + payloadLength) return
+        // Frame: "IMPROV" + version + type + payloadLength + payload +
+        // checksum. The checksum covers version..payload and sits at
+        // 9 + payloadLength; summing only to 8 + payloadLength and
+        // comparing against that byte (the last payload byte) rejects
+        // every notification the lamp sends.
+        if (raw.size < 10 + payloadLength) return
         var checksum = 0
-        for (index in 6 until 8 + payloadLength) checksum += raw[index].toInt() and 0xFF
-        if ((checksum and 0xFF) != (raw[8 + payloadLength].toInt() and 0xFF)) return
+        for (index in 6 until 9 + payloadLength) checksum += raw[index].toInt() and 0xFF
+        if ((checksum and 0xFF) != (raw[9 + payloadLength].toInt() and 0xFF)) return
         val payload = raw.copyOfRange(9, 9 + payloadLength)
 
         when (packetType) {
@@ -458,9 +473,10 @@ class BleImprovClient(context: Context) {
             CMD_GET_WIFI_NETWORKS -> {
                 val networks = parseNetworks(data)
                 listener?.onNetworks(networks, networks.isNotEmpty(), timedOut = false)
-                if (networks.isEmpty()) {
+                if (networks.isNotEmpty()) {
                     mainHandler.removeCallbacks(networkRetryRunnable)
-                    mainHandler.postDelayed(networkRetryRunnable, NETWORK_RETRY_MS)
+                } else {
+                    scheduleNetworkRetry()
                 }
             }
             CMD_GET_CURRENT_STATE -> if (data.isNotEmpty()) {
