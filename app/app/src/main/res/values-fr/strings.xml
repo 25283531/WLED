@@ -595,5 +595,5 @@
     <string name="isle_maintenance_failed">Échec. Vérifiez la connexion et réessayez.</string>
     <string name="isle_delete_device_hint">Appui long sur un appareil pour le supprimer</string>
     <string name="isle_delete_device_title">Supprimer l\'appareil</string>
-    <string name="isle_delete_device_message">Retirer %1$s de l\'application ? La lampe elle-même n'est pas réinitialisée.</string>
+    <string name="isle_delete_device_message">Retirer %1$s de l\'application ? La lampe elle-même n\'est pas réinitialisée.</string>
 </resources>
