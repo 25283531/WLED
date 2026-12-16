@@ -200,13 +200,17 @@ static void endOTA(AsyncWebServerRequest *request) {
     if (context->updateStarted) {  // We initialized the update
       // We use Update.end() because not all forms of Update() support an abort.
       // If the upload is incomplete, Update.end(false) should error out.
+      Serial.printf("[OTA] end uploadComplete=%d heap=%u\n", context->uploadComplete?1:0, (unsigned)ESP.getFreeHeap());
       if (Update.end(context->uploadComplete)) {
+        Serial.println("[OTA] success, rebooting");
         // Update successful!
         #ifndef ESP8266
         bootloopCheckOTA(); // let the bootloop-checker know there was an OTA update
         #endif
         doReboot = true;
         context->needsRestart = false;
+      } else {
+        Serial.printf("[OTA] end failed: %s\n", Update.UPDATE_ERROR());
       }
     }
 
@@ -238,7 +242,12 @@ static bool beginOTA(AsyncWebServerRequest *request, UpdateContext* context)
   #endif
   UsermodManager::onUpdateBegin(true); // notify usermods that update is about to begin (some may require task de-init)
 
-  strip.suspend();
+  strip.suspend(); // LEDs freeze during OTA by design
+  Serial.printf("[OTA] begin: contentLength=%u freeHeap=%u maxAlloc=%u\n",
+                (unsigned)request->contentLength(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  #ifdef ESP32
+  WiFi.setTxPower(WIFI_POWER_19_5dBm); // weak-link uploads stall/disconnect at low TX power
+  #endif
   backupConfig(); // backup current config in case the update ends badly
   strip.resetSegments();  // free as much memory as you can
   context->needsRestart = true;
@@ -255,6 +264,7 @@ static bool beginOTA(AsyncWebServerRequest *request, UpdateContext* context)
   size_t updateSize = request->contentLength() > 0 ? request->contentLength() : ((ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000);
   if (!Update.begin(updateSize)) {
     context->errorMessage = Update.UPDATE_ERROR();
+    Serial.printf("[OTA] begin failed size=%u: %s\n", (unsigned)updateSize, context->errorMessage.c_str());
     DEBUG_PRINTF_P(PSTR("OTA Failed to begin: %s\n"), context->errorMessage.c_str());
     return false;
   }
@@ -408,7 +418,9 @@ void handleOTAData(AsyncWebServerRequest *request, size_t index, uint8_t *data, 
 
   if (!Update.hasError()) {
     if (Update.write(data, len) != len) {
-      DEBUG_PRINTF_P(PSTR("OTA write failed on chunk %zu: %s\n"), index, Update.UPDATE_ERROR());
+      Serial.printf("[OTA] write failed at %u: %s\n", (unsigned)index, Update.UPDATE_ERROR());
+    } else if ((index % (256*1024)) < len) {
+      Serial.printf("[OTA] progress %u bytes heap=%u\n", (unsigned)(index+len), (unsigned)ESP.getFreeHeap());
     }
   }
 

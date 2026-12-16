@@ -21,6 +21,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 private const val UPLOAD_TIMEOUT_SECONDS = 180L
+private const val UPLOAD_ATTEMPTS = 3
+private const val UPLOAD_RETRY_DELAY_MS = 3000L
 
 enum class FirmwareUpdatePhase {
     Idle,
@@ -170,7 +172,22 @@ class FirmwareUpdateViewModel(
 
                 val bytes = withContext(ioDispatcher) { file.readBytes() }
                 val api = deviceApiFactory.create(device.device, UPLOAD_TIMEOUT_SECONDS)
-                val response = api.updateDevice(bytes, release.file.substringAfterLast('/'))
+                // Weak-link devices can drop mid-upload; retry the write
+                // a few times before declaring failure.
+                var response: ca.cgagnier.wlednativeandroid.service.api.ApiResponse<String>? = null
+                var lastError: Exception? = null
+                for (attempt in 1..UPLOAD_ATTEMPTS) {
+                    try {
+                        response = api.updateDevice(bytes, release.file.substringAfterLast('/'))
+                        if (response.isSuccessful) break
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                        lastError = e
+                    }
+                    if (attempt < UPLOAD_ATTEMPTS) kotlinx.coroutines.delay(UPLOAD_RETRY_DELAY_MS)
+                }
+                val response = response ?: throw (lastError ?: IllegalStateException("upload failed"))
 
                 if (response.isSuccessful) {
                     _state.update { it.copy(phase = FirmwareUpdatePhase.Done) }
@@ -179,7 +196,7 @@ class FirmwareUpdateViewModel(
                         it.copy(
                             phase = FirmwareUpdatePhase.Failed,
                             failure = FirmwareFailure.Upload,
-                            detail = "HTTP ${response.code}",
+                            detail = "HTTP ${response.code} ${response.errorBody.orEmpty()}".trim(),
                         )
                     }
                 }

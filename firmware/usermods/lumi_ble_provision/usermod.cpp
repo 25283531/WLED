@@ -708,6 +708,16 @@ class LumiBleProvisionUsermod : public Usermod {
     root["lumiProvisioning"] = bleStarted;
   }
 
+  void onUpdateBegin(bool init) override {
+    // Free the radio for the OTA upload: BLE advertising/coexistence
+    // on the single-radio C3 competes with the Wi-Fi transfer.
+    if (init) {
+      Serial.println("[LumiBLE] OTA begin: stopping BLE advertising");
+      stopBleProvisioning();
+      setCoexPreference(true); // Wi-Fi preferred during upload
+    }
+  }
+
   void loop() override {
     if (pendingTriggerReason != nullptr) {
       const char* reason = pendingTriggerReason;
