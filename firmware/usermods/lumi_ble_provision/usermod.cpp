@@ -622,9 +622,10 @@ class LumiBleProvisionUsermod : public Usermod {
     // Stops with provisioning (bleStarted false) to avoid log spam.
     if (now - lastHeartbeatAt > 30000) {
       lastHeartbeatAt = now;
-      Serial.printf("[LumiBLE] heartbeat uptime=%us heap=%u wifiMode=%d scanComplete=%d cache=%u scanning=%d provisionPending=%d bleClients=%d\n",
+      Serial.printf("[LumiBLE] heartbeat uptime=%us heap=%u maxAlloc=%u wifiMode=%d scanComplete=%d cache=%u scanning=%d provisionPending=%d bleClients=%d\n",
                     static_cast<unsigned>(now / 1000),
                     static_cast<unsigned>(ESP.getFreeHeap()),
+                    static_cast<unsigned>(ESP.getMaxAllocHeap()),
                     static_cast<int>(WiFi.getMode()),
                     static_cast<int>(WiFi.scanComplete()),
                     static_cast<unsigned>(scanCache.size()),
