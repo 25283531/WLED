@@ -180,6 +180,11 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   #else
     txPower = min(max((int)txPower, (int)WIFI_POWER_2dBm), (int)WIFI_POWER_19_5dBm);
   #endif
+  #ifdef LUMI_G01
+    // AI: G01 has an external antenna; a saved 8.5 dBm value from older
+    // firmware starves the link and delays app commands by seconds.
+    txPower = WIFI_POWER_19_5dBm;
+  #endif
 #endif
 
   JsonObject hw = doc[F("hw")];
@@ -620,6 +625,11 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   JsonObject light_tr = light["tr"];
   int tdd = light_tr["dur"] | -1;
   if (tdd >= 0) transitionDelay = transitionDelayDefault = tdd * 100;
+  #ifdef LUMI_G01
+    // AI: cap the effect crossfade so app effect switches feel instant
+    // (the stock 750 ms default reads as lag on this product).
+    if (transitionDelayDefault > 300) transitionDelay = transitionDelayDefault = 300;
+  #endif
   strip.setTransition(transitionDelayDefault);
   CJSON(randomPaletteChangeTime, light_tr[F("rpc")]);
   CJSON(useHarmonicRandomPalette, light_tr[F("hrp")]);

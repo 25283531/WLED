@@ -632,11 +632,13 @@ class DeviceConnectionManager(
     suspend fun setPower(macAddress: String, isOn: Boolean): Boolean = sendState(macAddress, State(isOn = isOn))
 
     /**
-     * Applies [transform] to one segment and sends the whole segment list.
+     * Applies [transform] to one segment and sends only the changed fields.
      *
-     * WLED treats each entry of `seg` as a patch for the segment with that `id`, so sending the
-     * complete list keeps every other segment untouched while letting a single call change any
-     * combination of effect, speed, colors and palette.
+     * WLED treats each entry of `seg` as a patch for the segment with that `id`, so the wire
+     * payload only needs `id` plus the fields that actually changed. Sending the whole segment
+     * made the lamp re-apply every field (colors, palette, geometry) on each effect tap, which
+     * added visible delay on single-core lamps. The local optimistic state still uses the full
+     * updated segment list.
      *
      * Returns false when the device state is not known yet or the send failed.
      */
@@ -652,15 +654,48 @@ class DeviceConnectionManager(
             ?: return false
         val segments = currentState.segment.orEmpty()
         val index = segments.indexOfFirst { (it.id ?: 0) == segmentId }
+        val before = if (index >= 0) segments[index] else Segment(id = segmentId)
+        val after = transform(before)
         val updated = if (index >= 0) {
-            segments.toMutableList().apply { this[index] = transform(this[index]) }
+            segments.toMutableList().apply { this[index] = after }
         } else {
-            segments + transform(Segment(id = segmentId))
+            segments + after
         }
-        return sendState(macAddress, State(segment = updated))
+        return sendState(
+            macAddress,
+            patch = State(segment = updated),
+            wirePatch = State(segment = listOf(diffSegment(before, after))),
+        )
     }
 
-    suspend fun sendState(macAddress: String, patch: State): Boolean {
+    /** Fields of [after] that differ from [before], plus the segment id. */
+    private fun diffSegment(before: Segment, after: Segment): Segment = Segment(
+        id = after.id ?: before.id,
+        start = after.start.takeIf { it != before.start },
+        stop = after.stop.takeIf { it != before.stop },
+        length = after.length.takeIf { it != before.length },
+        grouping = after.grouping.takeIf { it != before.grouping },
+        spacing = after.spacing.takeIf { it != before.spacing },
+        isOn = after.isOn.takeIf { it != before.isOn },
+        brightness = after.brightness.takeIf { it != before.brightness },
+        colors = after.colors.takeIf { it != before.colors },
+        effect = after.effect.takeIf { it != before.effect },
+        effectSpeed = after.effectSpeed.takeIf { it != before.effectSpeed },
+        effectIntensity = after.effectIntensity.takeIf { it != before.effectIntensity },
+        palette = after.palette.takeIf { it != before.palette },
+        isSelected = after.isSelected.takeIf { it != before.isSelected },
+        isReversed = after.isReversed.takeIf { it != before.isReversed },
+        isMirrored = after.isMirrored.takeIf { it != before.isMirrored },
+        name = after.name.takeIf { it != before.name },
+        custom1 = after.custom1.takeIf { it != before.custom1 },
+        custom2 = after.custom2.takeIf { it != before.custom2 },
+        custom3 = after.custom3.takeIf { it != before.custom3 },
+        check1 = after.check1.takeIf { it != before.check1 },
+        check2 = after.check2.takeIf { it != before.check2 },
+        check3 = after.check3.takeIf { it != before.check3 },
+    )
+
+    suspend fun sendState(macAddress: String, patch: State, wirePatch: State = patch): Boolean {
         val connection = synchronized(lock) { sessions[macAddress]?.connection } ?: return false
 
         val previousList = _allDevicesWithState.getAndUpdate { list ->
@@ -675,7 +710,7 @@ class DeviceConnectionManager(
         val previousItem = previousList.firstOrNull { it.device.macAddress == macAddress } ?: return false
         val previousState = previousItem.stateInfo?.state
 
-        val success = connection.sendState(patch)
+        val success = connection.sendState(wirePatch)
         if (!success && previousState != null) {
             updateDevice(macAddress) { item ->
                 item.stateInfo?.let { info ->

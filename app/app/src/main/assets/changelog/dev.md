@@ -15,3 +15,4 @@
 - Added a Bluetooth re-provisioning entry in Wi-Fi settings that asks the lamp to reopen its BLE provisioning window.
 - Adding a lamp no longer gives up after a single failed contact: after Bluetooth provisioning it keeps retrying for about a minute while the phone switches back to the home Wi-Fi, and manual address entry retries briefly too.
 - Firmware updates now support multiple lamp models on one channel: the app picks the firmware matching your lamp model and refuses other models.
+- Effect, speed, intensity and color taps now send only the changed fields to the lamp instead of the whole segment, so switching feels faster on single-core lamps.
