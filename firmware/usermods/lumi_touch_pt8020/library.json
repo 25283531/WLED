@@ -1,0 +1,1 @@
+{"build":{"libArchive":false},"description":"LumiIsle G01 touch board V2 driver (PT8020BS16, hard-coded pins and keys)","frameworks":"arduino","name":"lumi_touch_pt8020","platforms":"espressif32","version":"1.0.0"}
