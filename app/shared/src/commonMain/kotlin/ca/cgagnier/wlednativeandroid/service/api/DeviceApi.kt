@@ -20,6 +20,7 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okio.Buffer
@@ -148,7 +149,10 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
     }
 
     @Throws(Exception::class)
-    override suspend fun postJson(state: JsonPost): ApiResponse<State> {
+    override suspend fun postJson(state: JsonPost): ApiResponse<State> =
+        retryDeviceWrite { postJsonOnce(state) }
+
+    private suspend fun postJsonOnce(state: JsonPost): ApiResponse<State> {
         val response = httpClient.post(normalizeUrl("json/state")) {
             contentType(ContentType.Application.Json)
             setBody(state)
@@ -171,7 +175,10 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
     }
 
     @Throws(Exception::class)
-    override suspend fun postConfig(config: WledConfig): ApiResponse<String> {
+    override suspend fun postConfig(config: WledConfig): ApiResponse<String> =
+        retryDeviceWrite { postConfigOnce(config) }
+
+    private suspend fun postConfigOnce(config: WledConfig): ApiResponse<String> {
         val response = httpClient.post(normalizeUrl("json/cfg")) {
             contentType(ContentType.Application.Json)
             setBody(config)
@@ -248,6 +255,25 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
         } else {
             ApiResponse(code = response.status.value, errorBody = text)
         }
+    }
+
+    /**
+     * 设置类写入自动重试：弱链路（低功率 Wi-Fi、Flash 落盘占用主循环）下单次 HTTP
+     * 容易超时，但灯效走 WebSocket 仍正常，用户会误判设备离线。配置/状态写入都是
+     * 幂等的，重试安全；非 2xx 是设备明确拒绝（如 PIN 401），不重试直接返回。
+     */
+    private suspend fun <T> retryDeviceWrite(block: suspend () -> ApiResponse<T>): ApiResponse<T> {
+        var lastError: Exception? = null
+        repeat(WRITE_ATTEMPTS) { attempt ->
+            try {
+                return block()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                lastError = e
+                if (attempt < WRITE_ATTEMPTS - 1) delay(WRITE_RETRY_DELAY_MS)
+            }
+        }
+        throw lastError ?: IllegalStateException("device write failed")
     }
 
     private fun generateMultipartBoundary(): String = buildString {

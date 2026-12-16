@@ -166,8 +166,11 @@ fun SettingsScreen(
                     ).show()
                 }
 
-                BootEffectEvent.Failed ->
-                    Toast.makeText(context, R.string.isle_boot_failed, Toast.LENGTH_SHORT).show()
+                is BootEffectEvent.Failed -> {
+                    val base = context.getString(R.string.isle_boot_failed)
+                    val text = event.detail?.let { "$base ($it)" } ?: base
+                    Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+                }
             }
         }
     }

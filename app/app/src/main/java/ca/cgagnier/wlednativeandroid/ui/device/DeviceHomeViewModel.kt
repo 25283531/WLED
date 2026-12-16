@@ -103,7 +103,8 @@ sealed interface PaletteTemplateEvent {
 sealed interface BootEffectEvent {
     data class Saved(val name: String) : BootEffectEvent
 
-    data object Failed : BootEffectEvent
+    /** [detail] 是失败细节（HTTP 码或异常类型），界面拼在提示后便于定位。 */
+    data class Failed(val detail: String? = null) : BootEffectEvent
 }
 
 /** WLED 颜色槽位数量（主色 / 次色 / 第三色）。 */
@@ -525,29 +526,33 @@ class DeviceHomeViewModel(
                 buildEffectSegment(segment, effectId, favorite)
             }
             if (!applied) {
-                _bootEffectEvents.emit(BootEffectEvent.Failed)
+                _bootEffectEvents.emit(BootEffectEvent.Failed("offline"))
                 return@launch
             }
             // 给固件一点时间把段落补丁应用到运行状态，再保存预设
             delay(500)
             val api = deviceApiFactory.create(target.device)
-            val saved = runCatching {
-                api.postJson(JsonPost(savePresetId = BOOT_PRESET_ID, presetName = name))
-            }.getOrNull()?.let { it.code in 200..299 } == true
-            if (!saved) {
-                _bootEffectEvents.emit(BootEffectEvent.Failed)
+            val saveResult = runCatching {
+                api.postJson(JsonPost(savePresetId = BOOT_PRESET_ID, presetName = name, verbose = false))
+            }
+            if (saveResult.getOrNull()?.code !in 200..299) {
+                _bootEffectEvents.emit(BootEffectEvent.Failed(saveResult.failureDetail()))
                 return@launch
             }
-            val configured = runCatching {
+            val configResult = runCatching {
                 api.postConfig(
                     WledConfig(
                         def = BootConfig(presetId = BOOT_PRESET_ID),
                         rb = false,
                     ),
                 )
-            }.getOrNull()?.let { it.code in 200..299 } == true
+            }
             _bootEffectEvents.emit(
-                if (configured) BootEffectEvent.Saved(name) else BootEffectEvent.Failed,
+                if (configResult.getOrNull()?.code in 200..299) {
+                    BootEffectEvent.Saved(name)
+                } else {
+                    BootEffectEvent.Failed(configResult.failureDetail())
+                },
             )
         }
     }
@@ -738,4 +743,11 @@ class DeviceHomeViewModel(
         /** App 专用开机预设槽位，避免和用户手存的预设冲突。 */
         const val BOOT_PRESET_ID = 250
     }
+}
+
+/** 把写入失败整理成一句可展示的细节：HTTP 码优先，其次异常类型。 */
+private fun <T> Result<ca.cgagnier.wlednativeandroid.service.api.ApiResponse<T>>.failureDetail(): String? {
+    val response = getOrNull()
+    if (response != null) return "HTTP ${response.code}"
+    return exceptionOrNull()?.let { it::class.simpleName }
 }
