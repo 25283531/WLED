@@ -220,7 +220,11 @@ class FirmwareUpdateViewModel(
                 var lastError: Exception? = null
                 var lastHttpDetail: String? = null
                 var written = false
-                for (attempt in 1..UPLOAD_ATTEMPTS) {
+                // Chunked OTA when firmware supports it (per-chunk ack/retry
+                // inside, one pass); legacy multipart is paced + retried whole.
+                val chunked = device.stateInfo?.info?.otaChunk == 1
+                val attempts = if (chunked) 1 else UPLOAD_ATTEMPTS
+                for (attempt in 1..attempts) {
                     _state.update {
                         it.copy(
                             phase = FirmwareUpdatePhase.Installing,
@@ -232,10 +236,7 @@ class FirmwareUpdateViewModel(
                         )
                     }
                     try {
-                        val response = api.updateDevice(
-                            bytes,
-                            release.file.substringAfterLast('/'),
-                        ) { sent, total ->
+                        val onUploadProgress: (Long, Long) -> Unit = { sent, total ->
                             val effectiveTotal = total.takeIf { it > 0 } ?: bytes.size.toLong()
                             val percent = transferPercent(sent, effectiveTotal)
                             // 只在百分比变化时刷新，避免高频回调刷爆重组。
@@ -248,6 +249,19 @@ class FirmwareUpdateViewModel(
                                     )
                                 }
                             }
+                        }
+                        val response = if (chunked) {
+                            api.updateDeviceChunked(
+                                bytes,
+                                release.file.substringAfterLast('/'),
+                                onUploadProgress,
+                            )
+                        } else {
+                            api.updateDevice(
+                                bytes,
+                                release.file.substringAfterLast('/'),
+                                onUploadProgress,
+                            )
                         }
                         if (response.isSuccessful) {
                             written = true
@@ -265,7 +279,7 @@ class FirmwareUpdateViewModel(
                         written = true
                         break
                     }
-                    if (attempt < UPLOAD_ATTEMPTS) {
+                    if (attempt < attempts) {
                         kotlinx.coroutines.delay(UPLOAD_RETRY_DELAY_MS)
                     }
                 }
@@ -274,7 +288,7 @@ class FirmwareUpdateViewModel(
                         it.copy(
                             phase = FirmwareUpdatePhase.Failed,
                             failure = FirmwareFailure.Upload,
-                            detail = lastHttpDetail ?: lastError?.message,
+                            detail = friendlyUploadDetail(lastHttpDetail ?: lastError?.message),
                         )
                     }
                     return@launch
@@ -379,9 +393,28 @@ class FirmwareUpdateViewModel(
             it.copy(
                 phase = FirmwareUpdatePhase.Failed,
                 failure = failure,
-                detail = throwable.message,
+                detail = friendlyUploadDetail(throwable.message),
             )
         }
+    }
+
+    /** 设备/网络英文错误转中文具体原因，原文保留在括号里便于排查。 */
+    private fun friendlyUploadDetail(raw: String?): String? {
+        if (raw.isNullOrBlank()) return raw
+        val lower = raw.lowercase()
+        val friendly = when {
+            "flash write failed" in lower -> "设备闪存写入失败"
+            "offset mismatch" in lower -> "分片偏移不一致，已尝试重新同步仍失败"
+            "too large" in lower -> "固件超过设备 OTA 分区大小"
+            "validation" in lower || "metadata" in lower -> "固件兼容性校验不通过（可能选错机型）"
+            "incomplete firmware" in lower -> "固件传输不完整"
+            "already in progress" in lower -> "设备上已有更新在进行，请稍后再试"
+            "timeout" in lower || "timed out" in lower -> "传输超时，设备未响应（信号弱或设备忙）"
+            "reset" in lower -> "连接被设备重置（传输中断）"
+            "refused" in lower || "unreachable" in lower -> "连不上设备，请确认设备在线且在同一网络"
+            else -> return raw
+        }
+        return "$friendly（$raw）"
     }
 
     private fun hasUpdate(device: DeviceWithState, release: FirmwareRelease): Boolean {

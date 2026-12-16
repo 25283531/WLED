@@ -56,6 +56,8 @@ data class Info(
     // Contains some extra options status in the form of a bitset
     @SerialName("opt") val options: Int? = null,
     @SerialName("brand") val brand: String? = null,
+    // LumiIsle chunked OTA endpoints (/ota/begin|chunk|end); 1 = supported
+    @SerialName("otaChunk") val otaChunk: Int? = null,
     @SerialName("product") val product: String? = null,
     @SerialName("mac") val macAddress: String? = null,
     @SerialName("ip") val ipAddress: String? = null,

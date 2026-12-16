@@ -16,6 +16,9 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.content.ByteArrayContent
+import io.ktor.http.content.OutgoingContent
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeFully
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CoroutineDispatcher
@@ -90,6 +93,20 @@ interface DeviceApi {
         fileName: String,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): ApiResponse<String>
+
+    /**
+     * Chunked OTA (`/ota/begin|chunk|end`): 16 KB raw chunks, each acked by
+     * the device before the next is sent, per-chunk retry and offset resync.
+     * One giant multipart POST repeatedly stalls on single-core ESP32-C3
+     * (AsyncTCP + flash erase share the CPU); flow control fixes that.
+     * Default falls back to the legacy multipart upload for old firmware.
+     */
+    @Throws(Exception::class)
+    suspend fun updateDeviceChunked(
+        fileData: ByteArray,
+        fileName: String,
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+    ): ApiResponse<String> = updateDevice(fileData, fileName, onProgress)
 
     /**
      * Upload a file to the device filesystem (`POST /upload`), used for custom images and
@@ -220,8 +237,83 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
         fieldName = FILE_FIELD_NAME,
         fileName = fileName,
         fileData = fileData,
+        pace = true,
         onProgress = onProgress,
     )
+
+    @Throws(Exception::class)
+    override suspend fun updateDeviceChunked(
+        fileData: ByteArray,
+        fileName: String,
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)?,
+    ): ApiResponse<String> {
+        val begin = postOtaControl("ota/begin?size=${fileData.size}")
+        if (!begin.isSuccessful) return begin
+        var offset = 0
+        while (offset < fileData.size) {
+            val end = minOf(offset + OTA_CHUNK_BYTES, fileData.size)
+            var lastError: Exception? = null
+            var acked = false
+            for (attempt in 1..OTA_CHUNK_ATTEMPTS) {
+                try {
+                    val response = httpClient.post(normalizeUrl("ota/chunk?offset=$offset")) {
+                        setBody(
+                            ByteArrayContent(
+                                bytes = fileData.copyOfRange(offset, end),
+                                contentType = ContentType.Application.OctetStream,
+                            ),
+                        )
+                    }
+                    val text = response.bodyAsText()
+                    if (response.status.isSuccess()) {
+                        // Device reports its written offset; trust it over ours
+                        // so a lost ack resyncs instead of corrupting the image.
+                        val written = parseOtaWritten(text)
+                        offset = if (written != null && written in (offset + 1)..fileData.size) written else end
+                        acked = true
+                        break
+                    }
+                    val written = parseOtaWritten(text)
+                    if (written != null && written in 0 until offset) {
+                        offset = written // device lost a chunk; resend from there
+                        acked = true
+                        break
+                    }
+                    if (attempt == OTA_CHUNK_ATTEMPTS) {
+                        runCatching { postOtaControl("ota/abort") }
+                        return ApiResponse(code = response.status.value, errorBody = text)
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    lastError = e
+                }
+                if (attempt < OTA_CHUNK_ATTEMPTS) delay(OTA_CHUNK_RETRY_DELAY_MS)
+            }
+            if (!acked) {
+                runCatching { postOtaControl("ota/abort") }
+                throw (lastError ?: IllegalStateException("chunk upload failed at $offset"))
+            }
+            onProgress?.invoke(offset.toLong(), fileData.size.toLong())
+        }
+        val finish = postOtaControl("ota/end")
+        if (finish.isSuccessful) onProgress?.invoke(fileData.size.toLong(), fileData.size.toLong())
+        return finish
+    }
+
+    private suspend fun postOtaControl(path: String): ApiResponse<String> {
+        val response = httpClient.post(normalizeUrl(path))
+        val text = response.bodyAsText()
+        return if (response.status.isSuccess()) {
+            ApiResponse(code = response.status.value, body = text)
+        } else {
+            ApiResponse(code = response.status.value, errorBody = text)
+        }
+    }
+
+    private fun parseOtaWritten(text: String): Int? =
+        Regex("""written=(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull()
+        // Offset-mismatch errors embed the device offset in prose instead.
+        ?: Regex("""device has (\d+) bytes""").find(text)?.groupValues?.get(1)?.toIntOrNull()
 
     @Throws(Exception::class)
     override suspend fun uploadFile(fileData: ByteArray, fileName: String): ApiResponse<String> =
@@ -254,24 +346,44 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
         fieldName: String,
         fileName: String,
         fileData: ByteArray,
+        pace: Boolean = false,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): ApiResponse<String> {
         val boundary = generateMultipartBoundary()
         val bodyBytes = buildMultipartBody(boundary, fieldName, fileName, fileData)
-        // Use ByteArrayContent instead of streaming WriteChannelContent so Darwin sends an NSData
-        // body with an explicit Content-Length rather than chunked Transfer-Encoding (unsupported by ESP32).
+        val multipartType = ContentType.MultiPart.FormData.withParameter("boundary", boundary)
+        // Firmware uploads are paced: writing 8 KB slices with a short pause
+        // keeps a single-core ESP32-C3 from being flooded faster than it can
+        // erase/program flash (the old whole-body write stalled and reset).
+        // contentLength is explicit, so no chunked Transfer-Encoding (which
+        // ESPAsyncWebServer does not support) is used on any engine.
+        val body: OutgoingContent = if (pace) {
+            object : OutgoingContent.WriteChannelContent() {
+                override val contentType = multipartType
+                override val contentLength = bodyBytes.size.toLong()
+
+                override suspend fun writeTo(channel: ByteWriteChannel) {
+                    var sent = 0
+                    while (sent < bodyBytes.size) {
+                        val n = minOf(OTA_PACE_SLICE_BYTES, bodyBytes.size - sent)
+                        channel.writeFully(bodyBytes, sent, sent + n)
+                        channel.flush()
+                        sent += n
+                        onProgress?.invoke(sent.toLong(), bodyBytes.size.toLong())
+                        if (sent < bodyBytes.size) delay(OTA_PACE_DELAY_MS)
+                    }
+                }
+            }
+        } else {
+            ByteArrayContent(bytes = bodyBytes, contentType = multipartType)
+        }
         val response = httpClient.post(normalizeUrl(path)) {
-            if (onProgress != null) {
+            if (!pace && onProgress != null) {
                 onUpload { sentBytes, totalBytes ->
                     onProgress(sentBytes, totalBytes ?: bodyBytes.size.toLong())
                 }
             }
-            setBody(
-                ByteArrayContent(
-                    bytes = bodyBytes,
-                    contentType = ContentType.MultiPart.FormData.withParameter("boundary", boundary),
-                ),
-            )
+            setBody(body)
         }
         val text = response.bodyAsText()
         return if (response.status.isSuccess()) {
@@ -330,6 +442,15 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
 
         /** Multipart field name expected by both `/update` and `/upload` on the firmware. */
         const val FILE_FIELD_NAME = "file"
+
+        /** Chunked OTA: 16 KB per acked chunk, per-chunk retry. */
+        const val OTA_CHUNK_BYTES = 16 * 1024
+        const val OTA_CHUNK_ATTEMPTS = 5
+        const val OTA_CHUNK_RETRY_DELAY_MS = 1_000L
+
+        /** Legacy multipart pacing: 8 KB slices, ~500 KB/s ceiling. */
+        const val OTA_PACE_SLICE_BYTES = 8 * 1024
+        const val OTA_PACE_DELAY_MS = 15L
 
         /** 设置写入重试次数与间隔，覆盖弱链路单次超时。 */
         const val WRITE_ATTEMPTS = 3

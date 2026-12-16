@@ -79,6 +79,17 @@ void WLED::loop()
   unsigned long        stripMillis;
 #endif
 
+  // OTA upload in progress: on single-core chips (C3) the loop must not
+  // compete with AsyncTCP + flash writes. Touch polling, notifications,
+  // usermods, MQTT/UDP sync and strip service all wait until the update
+  // finishes or fails; only housekeeping and the final reboot run here.
+  if (otaUploadInProgress()) {
+    otaHousekeeping();
+    if (doReboot) reset();
+    delay(2);
+    return;
+  }
+
   handleTime();
   #ifndef WLED_DISABLE_INFRARED
   handleIR();        // 2nd call to function needed for ESP32 to return valid results -- should be good for ESP8266, too

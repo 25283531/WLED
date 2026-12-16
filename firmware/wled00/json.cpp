@@ -934,6 +934,9 @@ void serializeInfo(JsonObject root)
 
   root[F("brand")] = F(WLED_BRAND);
   root[F("product")] = F(WLED_PRODUCT_NAME);
+  #if defined(ARDUINO_ARCH_ESP32) && !defined(WLED_DISABLE_OTA)
+  root[F("otaChunk")] = 1; // chunked OTA endpoints (/ota/begin|chunk|end) available
+  #endif
   root["mac"] = escapedMac;
   char s[16] = "";
   if (WLEDNetwork.isConnected())

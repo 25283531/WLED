@@ -641,6 +641,73 @@ void initServer()
 
     handleOTAData(request, index, data, len, isFinal);
   });
+
+#if defined(ARDUINO_ARCH_ESP32)
+  // Chunked OTA (see ota_update.h): flow-controlled per-chunk acks for
+  // single-core/no-PSRAM devices where one giant multipart POST stalls.
+  // Same privilege checks as /update, but returning an error string so
+  // the raw-body handler never sends a response mid-upload.
+  auto otaChunkPrivilegeError = [](AsyncWebServerRequest *request) -> String {
+    IPAddress client = request->client()->remoteIP();
+    if (((otaSameSubnet && !inSameSubnet(client)) && !strlen(settingsPIN)) || (!otaSameSubnet && !inLocalSubnet(client)))
+      return F("Client is not on local subnet.");
+    if (!correctPIN) return FPSTR(s_unlock_cfg);
+    if (otaLock) return FPSTR(s_unlock_ota);
+    return String();
+  };
+  auto otaChunkReply = [](AsyncWebServerRequest *request, const String& error, size_t written) {
+    if (error.length()) {
+      request->send(500, F("text/plain"), error);
+    } else {
+      request->send(200, F("text/plain"), String(F("OK written=")) + String((unsigned)written));
+    }
+  };
+
+  server.on(F("/ota/begin"), HTTP_POST, [otaChunkPrivilegeError, otaChunkReply](AsyncWebServerRequest *request){
+    String denied = otaChunkPrivilegeError(request);
+    if (denied.length()) { otaChunkReply(request, denied, 0); return; }
+    size_t total = request->hasParam(F("size")) ? (size_t)request->getParam(F("size"))->value().toInt() : 0;
+    otaChunkReply(request, otaChunkBegin(total), 0);
+  });
+  // Raw-body chunks: onBody fires per TCP packet; write through at the
+  // declared offset and ack in onRequest once the whole chunk arrived.
+  struct OtaChunkRequestState { String error; size_t written = 0; bool sawBody = false; };
+  server.on(F("/ota/chunk"), HTTP_POST,
+    [otaChunkReply](AsyncWebServerRequest *request){
+      auto* state = reinterpret_cast<OtaChunkRequestState*>(request->_tempObject);
+      if (!state || !state->sawBody) {
+        otaChunkReply(request, F("Missing chunk body"), 0);
+      } else {
+        otaChunkReply(request, state->error, state->written);
+      }
+      delete state;
+      request->_tempObject = nullptr;
+    },
+    nullptr,
+    [otaChunkPrivilegeError](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total){
+      if (index == 0) {
+        auto* state = new OtaChunkRequestState();
+        state->error = otaChunkPrivilegeError(request);
+        request->_tempObject = state;
+      }
+      auto* state = reinterpret_cast<OtaChunkRequestState*>(request->_tempObject);
+      if (!state) return;
+      state->sawBody = true;
+      if (state->error.length()) return;
+      size_t offset = request->hasParam(F("offset")) ? (size_t)request->getParam(F("offset"))->value().toInt() : 0;
+      state->error = otaChunkWrite(offset + index, data, len, &state->written);
+    });
+  server.on(F("/ota/end"), HTTP_POST, [otaChunkPrivilegeError, otaChunkReply](AsyncWebServerRequest *request){
+    String denied = otaChunkPrivilegeError(request);
+    if (denied.length()) { otaChunkReply(request, denied, 0); return; }
+    otaChunkReply(request, otaChunkEnd(), 0);
+  });
+  server.on(F("/ota/abort"), HTTP_POST, [otaChunkPrivilegeError, otaChunkReply](AsyncWebServerRequest *request){
+    String denied = otaChunkPrivilegeError(request);
+    if (denied.length()) { otaChunkReply(request, denied, 0); return; }
+    otaChunkReply(request, otaChunkAbort(), 0);
+  });
+#endif // ARDUINO_ARCH_ESP32 chunked OTA
 #else
   const auto notSupported = [](AsyncWebServerRequest *request){
     serveMessage(request, 501, FPSTR(s_notimplemented), F("This build does not support OTA update."), 254);

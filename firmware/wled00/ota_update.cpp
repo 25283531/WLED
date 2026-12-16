@@ -61,6 +61,29 @@ namespace {
   };
 }
 
+// Set for the whole upload (legacy multipart and chunked). Read by the
+// main loop to skip non-essential work while flash writes are in flight.
+static volatile bool s_otaInProgress = false;
+
+bool otaUploadInProgress() { return s_otaInProgress; }
+
+// Write in small slices, yielding between them. On single-core C3 the
+// AsyncTCP task running this handler shares the CPU with WiFi/lwIP;
+// a long uninterrupted Update.write() (sector erase + program, cache
+// disabled) delays TCP ACKs until the client retransmits and finally
+// resets the connection mid-upload.
+static bool otaWriteSliced(const uint8_t* data, size_t len) {
+  constexpr size_t SLICE = 1024;
+  size_t done = 0;
+  while (done < len) {
+    size_t n = std::min(SLICE, len - done);
+    if (Update.write(const_cast<uint8_t*>(data + done), n) != n) return false;
+    done += n;
+    if (done < len) delay(1); // let WiFi/lwIP and the client breathe
+  }
+  return true;
+}
+
 /**
  * Check if OTA should be allowed based on release compatibility using custom description
  * @param binaryData Pointer to binary file data (not modified)
@@ -215,6 +238,7 @@ static void endOTA(AsyncWebServerRequest *request) {
     }
 
     if (context->needsRestart) {
+      s_otaInProgress = false;
       strip.resume();
       UsermodManager::onUpdateBegin(false);
       #if WLED_WATCHDOG_TIMEOUT > 0
@@ -243,6 +267,13 @@ static bool beginOTA(AsyncWebServerRequest *request, UpdateContext* context)
   UsermodManager::onUpdateBegin(true); // notify usermods that update is about to begin (some may require task de-init)
 
   strip.suspend(); // LEDs freeze during OTA by design
+  s_otaInProgress = true; // main loop stays out of the way until endOTA()
+  #ifdef LUMI_G01
+  // G01 (C3, no PSRAM): WebSocket clients hold heap and keep the loop
+  // busy sending state; close them for the upload, the app reconnects
+  // after the reboot (or after a failed update resumes the strip).
+  ws.closeAll(1012);
+  #endif
   Serial.printf("[OTA] begin: contentLength=%u freeHeap=%u maxAlloc=%u\n",
                 (unsigned)request->contentLength(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   #ifdef ESP32
@@ -311,7 +342,13 @@ std::pair<OTAResultStatus, String> getOTAResult(AsyncWebServerRequest* request) 
   }
   #endif
 
-  if (context->errorMessage.length()) return { OTAResultStatus::Ready, context->errorMessage };
+  if (context->errorMessage.length()) {
+    // Clean up (resume strip/usermods, clear in-progress flag) instead of
+    // leaking the context and leaving the device frozen after a decline.
+    String error = context->errorMessage;
+    endOTA(request);
+    return { OTAResultStatus::Ready, error };
+  }
 
   if (context->updateStarted) {
     // Release the OTA context now.
@@ -417,8 +454,10 @@ void handleOTAData(AsyncWebServerRequest *request, size_t index, uint8_t *data, 
   }
 
   if (!Update.hasError()) {
-    if (Update.write(data, len) != len) {
+    if (!otaWriteSliced(data, len)) {
       Serial.printf("[OTA] write failed at %u: %s\n", (unsigned)index, Update.UPDATE_ERROR());
+      context->errorMessage = String(F("Flash write failed at byte ")) + String((unsigned)index)
+                            + F(": ") + Update.UPDATE_ERROR();
     } else if ((index % (256*1024)) < len) {
       Serial.printf("[OTA] progress %u bytes heap=%u\n", (unsigned)(index+len), (unsigned)ESP.getFreeHeap());
     }
@@ -428,6 +467,156 @@ void handleOTAData(AsyncWebServerRequest *request, size_t index, uint8_t *data, 
     DEBUG_PRINTLN(F("OTA Update End"));
     context->uploadComplete = true;
   }
+}
+
+#if defined(ARDUINO_ARCH_ESP32) && !defined(WLED_DISABLE_OTA)
+// ---------------------------------------------------------------------------
+// Chunked OTA: the client sends <=16 KB raw chunks and waits for each ack,
+// so the device is never flooded faster than it can erase/program flash.
+// A lost ack is recoverable: re-sending an already-written range is acked
+// again, and an offset mismatch reports the expected offset for resync.
+// ---------------------------------------------------------------------------
+namespace {
+  struct ChunkOTAState {
+    bool active = false;
+    bool updateStarted = false;
+    bool validated = false;
+    size_t total = 0;
+    size_t written = 0;
+    uint32_t lastActivityMs = 0;
+  };
+  ChunkOTAState s_chunk;
+
+  void chunkCleanup(bool resume) {
+    if (s_chunk.updateStarted && Update.isRunning()) Update.end(false); // abort partial image
+    s_chunk = ChunkOTAState{};
+    s_otaInProgress = false;
+    if (resume) {
+      strip.resume();
+      UsermodManager::onUpdateBegin(false);
+      #if WLED_WATCHDOG_TIMEOUT > 0
+      WLED::instance().enableWatchdog();
+      #endif
+    }
+  }
+}
+
+String otaChunkBegin(size_t totalSize) {
+  if (s_chunk.active || Update.isRunning()) return F("Another update is already in progress");
+  if (totalSize == 0) return F("Missing firmware size");
+  size_t freeSpace = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
+  if (totalSize > freeSpace) {
+    return String(F("Firmware too large: ")) + String((unsigned)totalSize)
+         + F(" bytes, OTA partition holds ") + String((unsigned)freeSpace);
+  }
+  #if WLED_WATCHDOG_TIMEOUT > 0
+  WLED::instance().disableWatchdog();
+  #endif
+  UsermodManager::onUpdateBegin(true); // stops FFT task, BLE advertising, UDP audio
+  strip.suspend();
+  s_otaInProgress = true;
+  #ifdef LUMI_G01
+  ws.closeAll(1012); // free heap + loop time on C3; app reconnects later
+  #endif
+  WiFi.setTxPower(WIFI_POWER_19_5dBm);
+  backupConfig();
+  strip.resetSegments();
+  s_chunk = ChunkOTAState{};
+  s_chunk.active = true;
+  s_chunk.total = totalSize;
+  s_chunk.lastActivityMs = millis();
+  Serial.printf("[OTA] chunked begin: size=%u freeHeap=%u maxAlloc=%u\n",
+                (unsigned)totalSize, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  return String();
+}
+
+String otaChunkWrite(size_t offset, const uint8_t* data, size_t len, size_t* writtenOut) {
+  if (writtenOut) *writtenOut = s_chunk.written;
+  if (!s_chunk.active) return F("No chunked update in progress; call /ota/begin first");
+  s_chunk.lastActivityMs = millis();
+  if (offset + len <= s_chunk.written) return String(); // duplicate after lost ack
+  if (offset != s_chunk.written) {
+    return String(F("Offset mismatch: device has ")) + String((unsigned)s_chunk.written)
+         + F(" bytes, chunk starts at ") + String((unsigned)offset);
+  }
+  if (offset + len > s_chunk.total) return F("Chunk exceeds declared firmware size");
+
+  if (!s_chunk.validated) {
+    // First chunk carries the compatibility metadata (offset 256).
+    if (len < METADATA_OFFSET + METADATA_SEARCH_RANGE) {
+      return F("First chunk too small for firmware validation");
+    }
+    char errorMessage[128];
+    if (!validateOTA(data, len, errorMessage, sizeof(errorMessage))) {
+      String error = String(errorMessage) + F(" Enable 'Ignore firmware validation' to proceed anyway.");
+      Serial.printf("[OTA] chunked declined: %s\n", error.c_str());
+      chunkCleanup(true);
+      return error;
+    }
+    if (!Update.begin(s_chunk.total)) {
+      String error = String(F("Could not start update: ")) + Update.UPDATE_ERROR();
+      Serial.printf("[OTA] chunked begin failed: %s\n", error.c_str());
+      chunkCleanup(true);
+      return error;
+    }
+    s_chunk.validated = true;
+    s_chunk.updateStarted = true;
+  }
+
+  if (!otaWriteSliced(data, len)) {
+    String error = String(F("Flash write failed at byte ")) + String((unsigned)offset)
+                 + F(": ") + Update.UPDATE_ERROR()
+                 + F(" (free heap ") + String((unsigned)ESP.getFreeHeap()) + F(")");
+    Serial.printf("[OTA] chunked %s\n", error.c_str());
+    chunkCleanup(true);
+    return error;
+  }
+  s_chunk.written += len;
+  if (writtenOut) *writtenOut = s_chunk.written;
+  if ((s_chunk.written % (256*1024)) < len) {
+    Serial.printf("[OTA] chunked progress %u/%u heap=%u\n",
+                  (unsigned)s_chunk.written, (unsigned)s_chunk.total, (unsigned)ESP.getFreeHeap());
+  }
+  return String();
+}
+
+String otaChunkEnd() {
+  if (!s_chunk.active) return F("No chunked update in progress");
+  if (s_chunk.written != s_chunk.total) {
+    String error = String(F("Incomplete firmware: got ")) + String((unsigned)s_chunk.written)
+                 + F(" of ") + String((unsigned)s_chunk.total) + F(" bytes");
+    chunkCleanup(true);
+    return error;
+  }
+  if (!Update.end(true)) {
+    String error = String(F("Update verification failed: ")) + Update.UPDATE_ERROR();
+    Serial.printf("[OTA] chunked end failed: %s\n", error.c_str());
+    chunkCleanup(true);
+    return error;
+  }
+  Serial.println("[OTA] chunked success, rebooting");
+  bootloopCheckOTA();
+  s_chunk.active = false; // keep s_otaInProgress set; loop() reboots via doReboot
+  doReboot = true;
+  return String();
+}
+
+String otaChunkAbort() {
+  if (s_chunk.active) {
+    Serial.printf("[OTA] chunked aborted at %u/%u\n", (unsigned)s_chunk.written, (unsigned)s_chunk.total);
+    chunkCleanup(true);
+  }
+  return String();
+}
+#endif // ESP32 chunked OTA
+
+void otaHousekeeping() {
+  #if defined(ARDUINO_ARCH_ESP32) && !defined(WLED_DISABLE_OTA)
+  if (s_chunk.active && millis() - s_chunk.lastActivityMs > 60000) {
+    Serial.println("[OTA] chunked session timed out, aborting");
+    chunkCleanup(true);
+  }
+  #endif
 }
 
 void markOTAvalid() {

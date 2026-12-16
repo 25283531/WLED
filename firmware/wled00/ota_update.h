@@ -59,6 +59,36 @@ std::pair<OTAResultStatus, String> getOTAResult(AsyncWebServerRequest *request);
 void handleOTAData(AsyncWebServerRequest *request, size_t index, uint8_t *data, size_t len, bool isFinal);
 
 /**
+ * True while an OTA upload (legacy multipart or chunked) is in progress.
+ * The main loop uses this to stay out of the way on single-core chips
+ * (ESP32-C3): touch polling, notifications, usermods and strip service
+ * competing with AsyncTCP + flash writes starve the upload until the
+ * client times out.
+ */
+bool otaUploadInProgress();
+
+/** Abort a stale chunked OTA session (no chunk for 60 s). Call from loop(). */
+void otaHousekeeping();
+
+#if defined(ARDUINO_ARCH_ESP32) && !defined(WLED_DISABLE_OTA)
+/**
+ * Chunked OTA protocol (flow-controlled alternative to one giant
+ * multipart POST, which repeatedly stalls on ESP32-C3):
+ *   POST /ota/begin?size=<total bytes>
+ *   POST /ota/chunk?offset=<n>   raw body, <= 16 KB, acked per chunk
+ *   POST /ota/end                verify + reboot
+ *   POST /ota/abort
+ * Each returns an empty string on success or an error message.
+ * otaChunkWrite() also reports the device-side written offset so the
+ * client can resync after a lost ack instead of restarting.
+ */
+String otaChunkBegin(size_t totalSize);
+String otaChunkWrite(size_t offset, const uint8_t* data, size_t len, size_t* writtenOut);
+String otaChunkEnd();
+String otaChunkAbort();
+#endif
+
+/**
  * Mark currently running firmware as valid to prevent auto-rollback on reboot.
  * This option can be enabled in some builds/bootloaders, it is an sdkconfig flag.
  */
