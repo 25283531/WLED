@@ -80,7 +80,7 @@ class WebsocketClientTest {
 
     @Test
     fun `calculateBackoffWithJitter respects strict mathematical bounds for attempts 0 to 4`() {
-        val baseDelay = 2000L
+        val baseDelay = 500L
         val minRandom = deterministicRandom(0.0)
         val maxRandom = deterministicRandom(1.0)
 
@@ -98,7 +98,7 @@ class WebsocketClientTest {
     }
 
     @Test
-    fun `calculateBackoffWithJitter is strictly capped at 60000ms for attempts 5 and higher`() {
+    fun `calculateBackoffWithJitter is strictly capped at 15000ms for attempts 5 and higher`() {
         val minRandom = deterministicRandom(0.0)
         val neutralRandom = deterministicRandom(0.5)
         val maxRandom = deterministicRandom(1.0)
@@ -110,9 +110,9 @@ class WebsocketClientTest {
             val neutralResult = WebsocketClient.calculateBackoffWithJitter(attempt, random = neutralRandom)
             val maxResult = WebsocketClient.calculateBackoffWithJitter(attempt, random = maxRandom)
 
-            assertEquals(45000L, minResult, "Attempt $attempt min at cap should be 45000")
-            assertEquals(52500L, neutralResult, "Attempt $attempt neutral at cap should be 52500")
-            assertEquals(60000L, maxResult, "Attempt $attempt max at cap should be capped at 60000")
+            assertEquals(11250L, minResult, "Attempt $attempt min at cap should be 11250")
+            assertEquals(13125L, neutralResult, "Attempt $attempt neutral at cap should be 13125")
+            assertEquals(15000L, maxResult, "Attempt $attempt max at cap should be capped at 15000")
         }
     }
 

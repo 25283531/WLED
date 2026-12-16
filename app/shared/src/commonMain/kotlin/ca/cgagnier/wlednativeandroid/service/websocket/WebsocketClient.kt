@@ -436,8 +436,8 @@ class WebsocketClient(
         const val WEBSOCKET_PATH = "ws"
         val USER_AGENT = "WLED-${getPlatformName()}"
         private val PROTOCOL_REGEX = Regex("^(https?|wss?)://", RegexOption.IGNORE_CASE)
-        const val BASE_BACKOFF_MS = 2000L
-        const val MAX_BACKOFF_MS = 60000L
+        const val BASE_BACKOFF_MS = 500L
+        const val MAX_BACKOFF_MS = 15000L
         const val CLOSE_TIMEOUT_MS = 1000L
         const val AWAIT_CONNECT_TIMEOUT_MS = 2000L
         const val MAX_LOG_PAYLOAD_LENGTH = 256

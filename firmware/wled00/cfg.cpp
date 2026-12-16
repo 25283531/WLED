@@ -628,7 +628,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   #ifdef LUMI_G01
     // AI: cap the effect crossfade so app effect switches feel instant
     // (the stock 750 ms default reads as lag on this product).
-    if (transitionDelayDefault > 300) transitionDelay = transitionDelayDefault = 300;
+    if (transitionDelayDefault > 150) transitionDelay = transitionDelayDefault = 150;
   #endif
   strip.setTransition(transitionDelayDefault);
   CJSON(randomPaletteChangeTime, light_tr[F("rpc")]);

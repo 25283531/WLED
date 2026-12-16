@@ -783,7 +783,14 @@ class LumiBleProvisionUsermod : public Usermod {
     // Throttle attempts so a failing scan does not spin.
     pollWifiScan();
     const bool cacheStale = !scanCacheValid || now - scanCacheAt > SCAN_CACHE_MAX_AGE_MS;
-    if (!provisionPending && !scanInProgress && cacheStale &&
+    // AI: when re-provisioning an already-connected lamp (touch
+    // long-press), a proactive scan pulls the single radio off
+    // channel for ~6 s, drops the app WebSocket and dips heap to
+    // ~43 KB. Defer scanning until a BLE client actually connects;
+    // the cache is warm by the time the app asks for networks.
+    const bool deferScanWhileOnline = WLED_CONNECTED &&
+        (bleServer == nullptr || bleServer->getConnectedCount() == 0);
+    if (!provisionPending && !scanInProgress && cacheStale && !deferScanWhileOnline &&
         (!scanCacheValid || scanRefreshRequested) &&
         now - lastScanAttemptAt > 15000) {
       lastScanAttemptAt = now;

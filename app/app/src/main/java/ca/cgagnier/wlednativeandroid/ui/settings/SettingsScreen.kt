@@ -116,6 +116,8 @@ fun SettingsScreen(
     var showMqttSheet by remember { mutableStateOf(false) }
     var showHueSheet by remember { mutableStateOf(false) }
     var showBootPicker by remember { mutableStateOf(false) }
+    // 保存成功后立即显示新名称，不等设备状态轮询刷新 bootPresetId
+    var savedBootEffectName by remember { mutableStateOf<String?>(null) }
     var showApSheet by remember { mutableStateOf(false) }
     var showTimeSheet by remember { mutableStateOf(false) }
     var showFactoryResetDialog by remember { mutableStateOf(false) }
@@ -158,6 +160,7 @@ fun SettingsScreen(
         viewModel.bootEffectEvents.collect { event ->
             when (event) {
                 is BootEffectEvent.Saved -> {
+                    savedBootEffectName = event.name
                     device?.device?.let { saveBootEffectName(context, it.macAddress, event.name) }
                     Toast.makeText(
                         context,
@@ -191,6 +194,7 @@ fun SettingsScreen(
      * 这里如实反映设备当前状态，不在 App 侧猜测或缓存。
      */
     fun bootStateLabel(): String? {
+        savedBootEffectName?.let { return context.getString(R.string.isle_boot_state_effect, it) }
         val leds = device?.stateInfo?.info?.leds ?: return null
         val presetId = leds.bootPresetId ?: 0
         if (presetId > 0) {

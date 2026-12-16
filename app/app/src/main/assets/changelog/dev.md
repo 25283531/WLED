@@ -17,4 +17,5 @@
 - Firmware updates now support multiple lamp models on one channel: the app picks the firmware matching your lamp model and refuses other models.
 - Setting the boot effect and other settings now retries on weak links instead of reporting the lamp offline while effects still switch fine; failures show the HTTP code or error type.
 - Firmware writing now retries a few times on weak links and shows the device error detail instead of a generic failure.
+- The boot effect name in Settings now updates immediately after saving instead of waiting for the next device poll, and a lamp that briefly drops its connection (for example during Bluetooth re-provisioning) reconnects within seconds instead of up to a minute.
 - Effect, speed, intensity and color taps now send only the changed fields to the lamp instead of the whole segment, so switching feels faster on single-core lamps.
