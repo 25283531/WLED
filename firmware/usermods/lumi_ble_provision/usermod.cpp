@@ -270,6 +270,7 @@ void pollWifiScan() {
 
 void sendCachedNetworks() {
   std::vector<uint8_t> payload;
+  size_t sent = 0;
   for (const auto& candidate : scanCache) {
     const size_t entryLength = 1 + candidate.ssid.size() + 2;
     if (payload.size() + entryLength > 228) break;
@@ -277,7 +278,14 @@ void sendCachedNetworks() {
     payload.insert(payload.end(), candidate.ssid.begin(), candidate.ssid.end());
     payload.push_back(static_cast<uint8_t>(static_cast<int8_t>(candidate.rssi)));
     payload.push_back(candidate.auth);
+    ++sent;
   }
+  // One notification carries the whole list (payload capped at 228
+  // bytes for a 247-byte ATT MTU); log what went out so a missing
+  // list in the app can be split into "not sent" vs "not parsed".
+  Serial.printf("[LumiBLE] networks result sent: %u network(s), %u payload byte(s), 1 packet\n",
+                static_cast<unsigned>(sent),
+                static_cast<unsigned>(payload.size()));
   sendRpcResult(CMD_GET_WIFI_NETWORKS, payload);
 }
 
@@ -299,6 +307,7 @@ void handleWifiScan() {
   // No usable cache yet: make sure a scan is running and return an
   // empty result; the app retries until the cache is populated.
   if (!scanInProgress) startWifiScan("networks requested");
+  Serial.printf("[LumiBLE] networks result sent: 0 network(s), 0 payload byte(s), 1 packet (no cache yet)\n");
   sendRpcResult(CMD_GET_WIFI_NETWORKS);
 }
 // AI: end
