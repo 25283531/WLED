@@ -306,6 +306,10 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
 
         /** Multipart field name expected by both `/update` and `/upload` on the firmware. */
         const val FILE_FIELD_NAME = "file"
+
+        /** 设置写入重试次数与间隔，覆盖弱链路单次超时。 */
+        const val WRITE_ATTEMPTS = 3
+        const val WRITE_RETRY_DELAY_MS = 1_500L
     }
 }
 
