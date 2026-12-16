@@ -7,7 +7,17 @@ import ca.cgagnier.wlednativeandroid.model.wledapi.AlexaConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.HueConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.InterfacesConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.JsonPost
+import ca.cgagnier.wlednativeandroid.model.wledapi.ApConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.AudioGainConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.AudioReactiveConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.IdentityConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.MqttConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.NetworkConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.NtpConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.TimerDate
+import ca.cgagnier.wlednativeandroid.model.wledapi.TimerEntry
+import ca.cgagnier.wlednativeandroid.model.wledapi.TimersConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.UserModsConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.WledConfig
 import ca.cgagnier.wlednativeandroid.service.api.DeviceApiFactory
 import kotlin.math.roundToInt
@@ -48,6 +58,31 @@ class EcosystemSettingsViewModel(
         val hueSaving: Boolean = false,
         val hueSaveResult: Boolean? = null,
         /** 收藏同步为设备预设：同步中 / 本次同步数量 / 是否失败。 */
+        val alexaEnabled: Boolean = false,
+        val alexaName: String = "",
+        val alexaSaving: Boolean = false,
+        val alexaSaveResult: Boolean? = null,
+        val apPassword: String = "",
+        val apSaving: Boolean = false,
+        val apSaveResult: Boolean? = null,
+        val espNowEnabled: Boolean = false,
+        val espNowSaving: Boolean = false,
+        val espNowSaveResult: Boolean? = null,
+        val ntpEnabled: Boolean = true,
+        val ntpHost: String = "",
+        val utcOffsetHours: String = "8",
+        val ntpSaving: Boolean = false,
+        val ntpSaveResult: Boolean? = null,
+        val timers: List<TimerEntry> = emptyList(),
+        val timersSaving: Boolean = false,
+        val timersSaveResult: Boolean? = null,
+        /** 音频灵敏度（gain）0-255。 */
+        val audioGain: Int = 60,
+        val audioGainSaving: Boolean = false,
+        val audioGainSaveResult: Boolean? = null,
+        /** 备份/恢复/出厂/本地固件等一次性操作状态。 */
+        val maintenanceBusy: Boolean = false,
+        val maintenanceResult: Boolean? = null,
         val presetSyncing: Boolean = false,
         val presetSyncCount: Int? = null,
         val presetSyncFailed: Boolean = false,
@@ -67,6 +102,8 @@ class EcosystemSettingsViewModel(
             val config = runCatching { deviceApiFactory.create(address).getConfig().body }.getOrNull()
             val mqtt = config?.interfaces?.mqtt
             val hue = config?.interfaces?.hue
+            val alexa = config?.interfaces?.voiceAssistant
+            val ntp = config?.interfaces?.ntp
             _uiState.update {
                 it.copy(
                     loading = false,
@@ -81,6 +118,16 @@ class EcosystemSettingsViewModel(
                     hueBridgeIp = hue?.ip?.toIpText() ?: it.hueBridgeIp,
                     hueLightId = (hue?.id ?: it.hueLightId.toIntOrNull() ?: 1).toString(),
                     hueIntervalSec = hue?.iv?.let { formatSeconds(it) } ?: it.hueIntervalSec,
+                    alexaEnabled = alexa?.enabled ?: it.alexaEnabled,
+                    alexaName = config?.id?.alexaName ?: it.alexaName,
+                    espNowEnabled = config?.nw?.espnow ?: it.espNowEnabled,
+                    ntpEnabled = ntp?.enabled ?: it.ntpEnabled,
+                    ntpHost = ntp?.host ?: it.ntpHost,
+                    utcOffsetHours = ntp?.offset?.let { offset ->
+                        formatSeconds(offset / 360)
+                    } ?: it.utcOffsetHours,
+                    timers = config?.timers?.ins ?: it.timers,
+                    audioGain = config?.um?.audioReactive?.config?.gain ?: it.audioGain,
                 )
             }
         }
@@ -192,6 +239,300 @@ class EcosystemSettingsViewModel(
                 it.copy(hueSaving = false, hueSaveResult = ok, hueIntervalSec = formatSeconds(interval))
             }
         }
+    }
+
+
+    fun updateAlexaEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(alexaEnabled = enabled, alexaSaveResult = null) }
+    }
+
+    fun updateAlexaName(value: String) {
+        _uiState.update { it.copy(alexaName = value, alexaSaveResult = null) }
+    }
+
+    fun saveAlexa() {
+        val address = _uiState.value.address ?: return
+        val state = _uiState.value
+        if (state.alexaSaving) return
+        val name = state.alexaName.trim()
+        if (state.alexaEnabled && name.isEmpty()) {
+            _uiState.update { it.copy(alexaSaveResult = false) }
+            return
+        }
+        _uiState.update { it.copy(alexaSaving = true, alexaSaveResult = null) }
+        viewModelScope.launch {
+            val ok = runCatching {
+                deviceApiFactory.create(address).postConfig(
+                    WledConfig(
+                        id = IdentityConfig(alexaName = name.ifBlank { null }),
+                        interfaces = InterfacesConfig(
+                            voiceAssistant = AlexaConfig(enabled = state.alexaEnabled),
+                        ),
+                        rb = true,
+                    ),
+                ).code in 200..299
+            }.getOrDefault(false)
+            _uiState.update { it.copy(alexaSaving = false, alexaSaveResult = ok) }
+        }
+    }
+
+    fun updateApPassword(value: String) {
+        _uiState.update { it.copy(apPassword = value, apSaveResult = null) }
+    }
+
+    /** 只改热点密码；保存后重启生效，旧密码连接的手机需重新连接。 */
+    fun saveApPassword() {
+        val address = _uiState.value.address ?: return
+        val state = _uiState.value
+        if (state.apSaving) return
+        val password = state.apPassword
+        if (password.length < 8) {
+            _uiState.update { it.copy(apSaveResult = false) }
+            return
+        }
+        _uiState.update { it.copy(apSaving = true, apSaveResult = null) }
+        viewModelScope.launch {
+            val ok = runCatching {
+                deviceApiFactory.create(address).postConfig(
+                    WledConfig(ap = ApConfig(password = password), rb = true),
+                ).code in 200..299
+            }.getOrDefault(false)
+            _uiState.update {
+                it.copy(apSaving = false, apSaveResult = ok, apPassword = if (ok) "" else it.apPassword)
+            }
+        }
+    }
+
+    fun setEspNowEnabled(enabled: Boolean) {
+        val address = _uiState.value.address ?: return
+        if (_uiState.value.espNowSaving) return
+        _uiState.update { it.copy(espNowEnabled = enabled, espNowSaving = true, espNowSaveResult = null) }
+        viewModelScope.launch {
+            val ok = runCatching {
+                deviceApiFactory.create(address).postConfig(
+                    WledConfig(nw = NetworkConfig(espnow = enabled), rb = true),
+                ).code in 200..299
+            }.getOrDefault(false)
+            _uiState.update {
+                it.copy(
+                    espNowSaving = false,
+                    espNowSaveResult = ok,
+                    espNowEnabled = if (ok) enabled else !enabled,
+                )
+            }
+        }
+    }
+
+    fun updateNtpEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(ntpEnabled = enabled, ntpSaveResult = null) }
+    }
+
+    fun updateNtpHost(value: String) {
+        _uiState.update { it.copy(ntpHost = value, ntpSaveResult = null) }
+    }
+
+    fun updateUtcOffsetHours(value: String) {
+        val filtered = value.filter { it.isDigit() || it == '.' || it == '-' }
+        _uiState.update { it.copy(utcOffsetHours = filtered, ntpSaveResult = null) }
+    }
+
+    fun saveNtp() {
+        val address = _uiState.value.address ?: return
+        val state = _uiState.value
+        if (state.ntpSaving) return
+        val hours = state.utcOffsetHours.toDoubleOrNull()
+        if (hours == null || hours !in -12.0..14.0) {
+            _uiState.update { it.copy(ntpSaveResult = false) }
+            return
+        }
+        _uiState.update { it.copy(ntpSaving = true, ntpSaveResult = null) }
+        viewModelScope.launch {
+            val ok = runCatching {
+                deviceApiFactory.create(address).postConfig(
+                    WledConfig(
+                        interfaces = InterfacesConfig(
+                            ntp = NtpConfig(
+                                enabled = state.ntpEnabled,
+                                host = state.ntpHost.trim().ifBlank { null },
+                                offset = (hours * 3600).roundToInt(),
+                            ),
+                        ),
+                    ),
+                ).code in 200..299
+            }.getOrDefault(false)
+            _uiState.update { it.copy(ntpSaving = false, ntpSaveResult = ok) }
+        }
+    }
+
+    fun updateTimers(timers: List<TimerEntry>) {
+        _uiState.update { it.copy(timers = timers, timersSaveResult = null) }
+    }
+
+    /** 保存日程（时间控制预设/宏）：整表写入 cfg.timers.ins。 */
+    fun saveTimers() {
+        val address = _uiState.value.address ?: return
+        val state = _uiState.value
+        if (state.timersSaving) return
+        val entries = state.timers.map { timer ->
+            TimerEntry(
+                enabled = timer.enabled ?: 1,
+                hour = (timer.hour ?: 0).coerceIn(0, 23),
+                min = (timer.min ?: 0).coerceIn(0, 59),
+                macro = (timer.macro ?: 0).coerceIn(0, 250),
+                dow = (timer.dow ?: 127).coerceIn(0, 127),
+                start = timer.start ?: TimerDate(mon = 1, day = 1),
+                end = timer.end ?: TimerDate(mon = 12, day = 31),
+            )
+        }
+        _uiState.update { it.copy(timersSaving = true, timersSaveResult = null) }
+        viewModelScope.launch {
+            val ok = runCatching {
+                deviceApiFactory.create(address).postConfig(
+                    WledConfig(timers = TimersConfig(ins = entries)),
+                ).code in 200..299
+            }.getOrDefault(false)
+            _uiState.update { it.copy(timersSaving = false, timersSaveResult = ok, timers = entries) }
+        }
+    }
+
+    fun updateAudioGain(gain: Int) {
+        _uiState.update { it.copy(audioGain = gain.coerceIn(0, 255), audioGainSaveResult = null) }
+    }
+
+    /** 音频灵敏度滑杆松手时保存（gain 0-255）。 */
+    fun saveAudioGain() {
+        val address = _uiState.value.address ?: return
+        val state = _uiState.value
+        if (state.audioGainSaving) return
+        _uiState.update { it.copy(audioGainSaving = true, audioGainSaveResult = null) }
+        viewModelScope.launch {
+            val ok = runCatching {
+                deviceApiFactory.create(address).postConfig(
+                    WledConfig(
+                        um = UserModsConfig(
+                            audioReactive = AudioReactiveConfig(
+                                config = AudioGainConfig(gain = state.audioGain),
+                            ),
+                        ),
+                    ),
+                ).code in 200..299
+            }.getOrDefault(false)
+            _uiState.update { it.copy(audioGainSaving = false, audioGainSaveResult = ok) }
+        }
+    }
+
+    /**
+     * 导出备份包：cfg.json + presets.json 打成一个 JSON 文件交给调用方保存。
+     * 回调在主线程触发，bytes 为 null 表示失败。
+     */
+    fun exportBackup(onResult: (ByteArray?) -> Unit) {
+        val address = _uiState.value.address ?: run { onResult(null); return }
+        if (_uiState.value.maintenanceBusy) return
+        _uiState.update { it.copy(maintenanceBusy = true, maintenanceResult = null) }
+        viewModelScope.launch {
+            val api = deviceApiFactory.create(address)
+            val cfg = runCatching { api.downloadFile("cfg.json") }.getOrNull()
+            val presets = runCatching { api.downloadFile("presets.json") }.getOrNull()
+            val bundle = if (cfg?.body != null) {
+                val cfgText = cfg.body.decodeToString()
+                val presetsText = presets?.body?.decodeToString() ?: "{}"
+                "{\"app\":\"LumiIsle\",\"cfg\":$cfgText,\"presets\":$presetsText}"
+                    .encodeToByteArray()
+            } else {
+                null
+            }
+            _uiState.update { it.copy(maintenanceBusy = false, maintenanceResult = bundle != null) }
+            onResult(bundle)
+        }
+    }
+
+    /**
+     * 从备份包恢复：先写 presets.json，再写 cfg.json（写 cfg 会触发设备重启）。
+     * 也接受单独的 cfg.json / presets.json 文件内容。
+     */
+    fun importBackup(bytes: ByteArray) {
+        val address = _uiState.value.address ?: return
+        if (_uiState.value.maintenanceBusy) return
+        _uiState.update { it.copy(maintenanceBusy = true, maintenanceResult = null) }
+        viewModelScope.launch {
+            val api = deviceApiFactory.create(address)
+            val text = bytes.decodeToString()
+            val cfgText = extractJsonObject(text, "cfg")
+            val presetsText = extractJsonObject(text, "presets")
+            var ok = true
+            if (presetsText != null) {
+                val code = runCatching {
+                    api.uploadFile(presetsText.encodeToByteArray(), "presets.json")
+                }.getOrNull()?.code
+                if (code == null || code !in 200..299) ok = false
+            }
+            val cfgToWrite = cfgText ?: if (presetsText == null) text else null
+            if (cfgToWrite != null) {
+                val code = runCatching {
+                    api.uploadFile(cfgToWrite.encodeToByteArray(), "cfg.json")
+                }.getOrNull()?.code
+                if (code == null || code !in 200..299) ok = false
+            }
+            if (cfgToWrite == null && presetsText == null) ok = false
+            _uiState.update { it.copy(maintenanceBusy = false, maintenanceResult = ok) }
+        }
+    }
+
+    /** 恢复出厂：清空预设与配置后重启，设备回到热点配网状态。 */
+    fun factoryReset() {
+        val address = _uiState.value.address ?: return
+        if (_uiState.value.maintenanceBusy) return
+        _uiState.update { it.copy(maintenanceBusy = true, maintenanceResult = null) }
+        viewModelScope.launch {
+            val api = deviceApiFactory.create(address)
+            runCatching { api.uploadFile("{}".encodeToByteArray(), "presets.json") }
+            val code = runCatching {
+                api.uploadFile("{}".encodeToByteArray(), "cfg.json")
+            }.getOrNull()?.code
+            val ok = code != null && code in 200..299
+            if (ok) runCatching { api.reboot() }
+            _uiState.update { it.copy(maintenanceBusy = false, maintenanceResult = ok) }
+        }
+    }
+
+    /** 本地固件文件上传（离线 OTA 兜底），走固件 POST /update。 */
+    fun uploadLocalFirmware(bytes: ByteArray, fileName: String) {
+        val address = _uiState.value.address ?: return
+        if (_uiState.value.maintenanceBusy) return
+        _uiState.update { it.copy(maintenanceBusy = true, maintenanceResult = null) }
+        viewModelScope.launch {
+            val code = runCatching {
+                deviceApiFactory.create(address).updateDevice(bytes, fileName)
+            }.getOrNull()?.code
+            _uiState.update {
+                it.copy(maintenanceBusy = false, maintenanceResult = code != null && code in 200..299)
+            }
+        }
+    }
+
+    /** 从备份包 JSON 中按括号配平抽取指定键的对象文本。 */
+    private fun extractJsonObject(text: String, key: String): String? {
+        val keyIndex = text.indexOf("\"$key\"")
+        if (keyIndex < 0) return null
+        val start = text.indexOf('{', keyIndex)
+        if (start < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until text.length) {
+            val c = text[i]
+            when {
+                escaped -> escaped = false
+                c == '\\' && inString -> escaped = true
+                c == '"' -> inString = !inString
+                !inString && c == '{' -> depth++
+                !inString && c == '}' -> {
+                    depth--
+                    if (depth == 0) return text.substring(start, i + 1)
+                }
+            }
+        }
+        return null
     }
 
     /**

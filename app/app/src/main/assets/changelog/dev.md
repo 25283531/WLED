@@ -1,3 +1,11 @@
+### Settings without the web page
+
+- Alexa can now be switched on or off and renamed right in the app, instead of only showing instructions.
+- New in Settings: hotspot password change, ESP-NOW switch, network time and timezone, and schedules that load a preset/macro at a set time on chosen weekdays.
+- The microphone sensitivity slider now really works and saves to the lamp.
+- Back up and restore the lamp configuration (settings plus presets) to a file, factory-reset the lamp, or upload a local firmware file for offline updates.
+- The hidden developer/geek mode and web-settings buttons are gone; everything is set in the app now.
+
 ### Other Improvements & Fixes
 
 - Add Device now tells you when Bluetooth is turned off and offers a button to turn it on, instead of searching forever.

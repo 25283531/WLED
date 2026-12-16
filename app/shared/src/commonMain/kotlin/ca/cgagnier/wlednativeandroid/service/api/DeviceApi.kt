@@ -87,6 +87,14 @@ interface DeviceApi {
      */
     @Throws(Exception::class)
     suspend fun uploadFile(fileData: ByteArray, fileName: String): ApiResponse<String>
+
+    /** 下载设备文件系统中的文件（如 `cfg.json` / `presets.json` 备份）。 */
+    @Throws(Exception::class)
+    suspend fun downloadFile(fileName: String): ApiResponse<ByteArray>
+
+    /** 重启设备（`GET /reset`）。 */
+    @Throws(Exception::class)
+    suspend fun reboot(): ApiResponse<String>
 }
 
 @Throws(Exception::class)
@@ -193,6 +201,27 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
     @Throws(Exception::class)
     override suspend fun uploadFile(fileData: ByteArray, fileName: String): ApiResponse<String> =
         postMultipart("upload", fieldName = FILE_FIELD_NAME, fileName = fileName, fileData = fileData)
+
+    @Throws(Exception::class)
+    override suspend fun downloadFile(fileName: String): ApiResponse<ByteArray> {
+        val response = httpClient.get(normalizeUrl(fileName))
+        return if (response.status.isSuccess()) {
+            ApiResponse(code = response.status.value, body = response.body<ByteArray>())
+        } else {
+            ApiResponse(code = response.status.value, errorBody = response.bodyAsText())
+        }
+    }
+
+    @Throws(Exception::class)
+    override suspend fun reboot(): ApiResponse<String> {
+        val response = httpClient.get(normalizeUrl("reset"))
+        val text = response.bodyAsText()
+        return if (response.status.isSuccess()) {
+            ApiResponse(code = response.status.value, body = text)
+        } else {
+            ApiResponse(code = response.status.value, errorBody = text)
+        }
+    }
 
     @Throws(Exception::class)
     private suspend fun postMultipart(

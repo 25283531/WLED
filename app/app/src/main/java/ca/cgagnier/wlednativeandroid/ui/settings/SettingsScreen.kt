@@ -39,6 +39,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,8 +47,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -81,16 +80,17 @@ import ca.cgagnier.wlednativeandroid.ui.isle.Glyph
 import ca.cgagnier.wlednativeandroid.ui.isle.GlyphIcon
 import ca.cgagnier.wlednativeandroid.ui.isle.IsleBackdrop
 import ca.cgagnier.wlednativeandroid.ui.isle.IsleColors
+import ca.cgagnier.wlednativeandroid.model.wledapi.TimerEntry
 import ca.cgagnier.wlednativeandroid.util.AppLanguage
+import ca.cgagnier.wlednativeandroid.model.wledapi.TimerEntry
 import ca.cgagnier.wlednativeandroid.util.AppLanguageManager
 import org.koin.androidx.compose.koinViewModel
 
 /**
  * 设置：智能生态 / 硬件与交互 / 系统与支持。
  *
- * 三块都出现了固件当前没有开放的能力（Matter 桥接、麦克风灵敏度、顶部触控校准）。
- * 这些行仍然保留在界面上，但明确标注「固件未开放」而不是给一个按下去没反应的开关 ——
- * 界面应该如实反映能力边界，而不是假装有。
+ * 全部设置都在 App 内完成（固件已删网页界面）：智能生态、热点密码、ESP-NOW、
+ * 时间与日程、音频灵敏度、备份/恢复/出厂、本地固件上传。
  */
 @Composable
 fun SettingsScreen(
@@ -117,6 +117,9 @@ fun SettingsScreen(
     var showMqttSheet by remember { mutableStateOf(false) }
     var showHueSheet by remember { mutableStateOf(false) }
     var showBootPicker by remember { mutableStateOf(false) }
+    var showApSheet by remember { mutableStateOf(false) }
+    var showTimeSheet by remember { mutableStateOf(false) }
+    var showFactoryResetDialog by remember { mutableStateOf(false) }
     // 设备改名走设备编辑页同一个 ViewModel，保证数据库与桌面小部件同步更新
     val deviceEditViewModel: DeviceEditViewModel = koinViewModel()
 
@@ -144,11 +147,6 @@ fun SettingsScreen(
     val appUpdateViewModel: AppUpdateViewModel = koinViewModel()
     val appUpdateState by appUpdateViewModel.state.collectAsStateWithLifecycle()
 
-    // 「设备型号」连点 3 次提示、5 次进入开发者模式
-    var modelTapCount by remember { mutableIntStateOf(0) }
-    var lastModelTapAt by remember { mutableLongStateOf(0L) }
-    var developerMode by remember(context) { mutableStateOf(isleDeveloperModeEnabled(context)) }
-
     val audioViewModel: AudioSettingsViewModel = koinViewModel()
     val audioUiState by audioViewModel.uiState.collectAsStateWithLifecycle()
     val streamState by AudioStreamService.state.collectAsStateWithLifecycle()
@@ -172,35 +170,6 @@ fun SettingsScreen(
                 BootEffectEvent.Failed ->
                     Toast.makeText(context, R.string.isle_boot_failed, Toast.LENGTH_SHORT).show()
             }
-        }
-    }
-
-    fun openWeb(path: String = "") {
-        val target = device ?: return
-        val url = "http://${target.device.address}/$path"
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        }.onFailure {
-            Toast.makeText(context, R.string.isle_open_web_failed, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    fun notYet() {
-        Toast.makeText(context, R.string.isle_not_supported_toast, Toast.LENGTH_SHORT).show()
-    }
-
-    fun onModelTap() {
-        val now = System.currentTimeMillis()
-        modelTapCount = if (now - lastModelTapAt > 3000L) 1 else modelTapCount + 1
-        lastModelTapAt = now
-        if (modelTapCount == 3) {
-            Toast.makeText(context, R.string.isle_dev_mode_hint, Toast.LENGTH_SHORT).show()
-        } else if (modelTapCount >= 5) {
-            modelTapCount = 0
-            isleSetDeveloperMode(context, true)
-            developerMode = true
-            Toast.makeText(context, R.string.isle_dev_mode_enabled, Toast.LENGTH_SHORT).show()
-            openWeb()
         }
     }
 
@@ -365,6 +334,61 @@ fun SettingsScreen(
         }
     }
 
+
+    // 配置备份：系统文件选择器保存/打开备份包；本地固件同理
+    val backupCreateLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            ecosystemViewModel.exportBackup { bytes ->
+                val ok = bytes != null && runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                }.isSuccess
+                Toast.makeText(
+                    context,
+                    if (ok) R.string.isle_backup_saved else R.string.isle_maintenance_failed,
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+    val backupOpenLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes != null) {
+                ecosystemViewModel.importBackup(bytes)
+            } else {
+                Toast.makeText(context, R.string.isle_maintenance_failed, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val firmwareFileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes != null) {
+                ecosystemViewModel.uploadLocalFirmware(bytes, "firmware.bin")
+            } else {
+                Toast.makeText(context, R.string.isle_maintenance_failed, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    LaunchedEffect(ecosystemState.maintenanceResult) {
+        val result = ecosystemState.maintenanceResult ?: return@LaunchedEffect
+        Toast.makeText(
+            context,
+            if (result) R.string.isle_maintenance_done else R.string.isle_maintenance_failed,
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
     // WiFi 已原生化：直接读设备的扫描结果与配置，不再跳系统浏览器
     val wifiTarget = device
     if (showWifiPage && wifiTarget != null) {
@@ -415,7 +439,13 @@ fun SettingsScreen(
                     glyph = Glyph.Mic,
                     iconTint = IsleColors.Pink,
                     label = stringResource(R.string.isle_ecosystem_alexa),
-                    onClick = { showAlexaDialog = true },
+                    value = stringResource(
+                        if (ecosystemState.alexaEnabled) R.string.control_power_on else R.string.control_power_off,
+                    ),
+                    onClick = {
+                        device?.device?.address?.let { ecosystemViewModel.load(it, force = true) }
+                        showAlexaDialog = true
+                    },
                 )
                 SettingsRow(
                     glyph = Glyph.Sync,
@@ -480,8 +510,32 @@ fun SettingsScreen(
                     label = stringResource(R.string.isle_wifi),
                     value = device?.stateInfo?.info?.wifi?.let { wifi ->
                         wifi.channel?.let { "CH $it" }
-                    } ?: stringResource(R.string.isle_open_web),
+                    },
                     onClick = { showWifiPage = true },
+                )
+                SettingsRow(
+                    glyph = Glyph.Wifi,
+                    iconTint = IsleColors.Violet,
+                    label = stringResource(R.string.isle_ap_password),
+                    onClick = { showApSheet = true },
+                )
+                SettingsRow(
+                    glyph = Glyph.Sync,
+                    iconTint = IsleColors.Cyan,
+                    label = stringResource(R.string.isle_espnow),
+                    value = stringResource(
+                        if (ecosystemState.espNowEnabled) R.string.control_power_on else R.string.control_power_off,
+                    ),
+                    onClick = { ecosystemViewModel.setEspNowEnabled(!ecosystemState.espNowEnabled) },
+                )
+                SettingsRow(
+                    glyph = Glyph.Settings,
+                    iconTint = IsleColors.Pink,
+                    label = stringResource(R.string.isle_time_schedule),
+                    onClick = {
+                        device?.device?.address?.let { ecosystemViewModel.load(it, force = true) }
+                        showTimeSheet = true
+                    },
                 )
             }
 
@@ -498,18 +552,10 @@ fun SettingsScreen(
                     },
                     onClick = openAudioPanel,
                 )
-                DisabledSliderRow(
-                    glyph = Glyph.Mic,
-                    iconTint = IsleColors.Pink,
-                    label = stringResource(R.string.isle_mic),
-                )
-                SettingsRow(
-                    glyph = Glyph.Settings,
-                    iconTint = IsleColors.Cyan,
-                    label = stringResource(R.string.isle_keys),
-                    value = stringResource(R.string.isle_not_supported),
-                    valueTint = IsleColors.TextMuted,
-                    onClick = ::notYet,
+                AudioGainSliderRow(
+                    gain = ecosystemState.audioGain,
+                    onGainChange = ecosystemViewModel::updateAudioGain,
+                    onGainChangeFinished = ecosystemViewModel::saveAudioGain,
                 )
             }
 
@@ -521,7 +567,7 @@ fun SettingsScreen(
                     value = device?.stateInfo?.info?.product?.takeIf { it.isNotBlank() }
                         ?: device?.device?.originalName?.takeIf { it.isNotBlank() }
                         ?: "—",
-                    onClick = ::onModelTap,
+                    onClick = {},
                 )
                 SettingsRow(
                     glyph = Glyph.Power,
@@ -547,26 +593,31 @@ fun SettingsScreen(
                         appUpdateViewModel.check()
                     },
                 )
-                if (developerMode) {
-                    SettingsRow(
-                        glyph = Glyph.Settings,
-                        iconTint = IsleColors.TextSecondary,
-                        label = stringResource(R.string.isle_dev_mode_open_web),
-                        value = stringResource(R.string.isle_dev_mode_on),
-                        onClick = { openWeb() },
-                    )
-                    SettingsRow(
-                        glyph = Glyph.Settings,
-                        iconTint = IsleColors.Pink,
-                        label = stringResource(R.string.isle_advanced_disable),
-                        onClick = {
-                            isleSetDeveloperMode(context, false)
-                            developerMode = false
-                            Toast.makeText(context, R.string.isle_advanced_disabled, Toast.LENGTH_SHORT)
-                                .show()
-                        },
-                    )
-                }
+
+                SettingsRow(
+                    glyph = Glyph.Settings,
+                    iconTint = IsleColors.Cyan,
+                    label = stringResource(R.string.isle_backup_config),
+                    onClick = { backupCreateLauncher.launch("lumiisle-backup.json") },
+                )
+                SettingsRow(
+                    glyph = Glyph.Settings,
+                    iconTint = IsleColors.Cyan,
+                    label = stringResource(R.string.isle_restore_config),
+                    onClick = { backupOpenLauncher.launch(arrayOf("application/json", "*/*")) },
+                )
+                SettingsRow(
+                    glyph = Glyph.Chip,
+                    iconTint = IsleColors.Violet,
+                    label = stringResource(R.string.isle_local_firmware),
+                    onClick = { firmwareFileLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
+                )
+                SettingsRow(
+                    glyph = Glyph.Power,
+                    iconTint = IsleColors.Pink,
+                    label = stringResource(R.string.isle_factory_reset),
+                    onClick = { showFactoryResetDialog = true },
+                )
                 SettingsRow(
                     glyph = Glyph.Text,
                     iconTint = IsleColors.TextSecondary,
@@ -679,7 +730,54 @@ fun SettingsScreen(
     }
 
     if (showAlexaDialog) {
-        AlexaInfoDialog(onDismiss = { showAlexaDialog = false })
+        AlexaSettingsSheet(
+            state = ecosystemState,
+            onDismiss = { showAlexaDialog = false },
+            onToggle = ecosystemViewModel::updateAlexaEnabled,
+            onNameChange = ecosystemViewModel::updateAlexaName,
+            onSave = ecosystemViewModel::saveAlexa,
+        )
+    }
+
+    if (showApSheet) {
+        ApPasswordSheet(
+            state = ecosystemState,
+            onDismiss = { showApSheet = false },
+            onPasswordChange = ecosystemViewModel::updateApPassword,
+            onSave = ecosystemViewModel::saveApPassword,
+        )
+    }
+
+    if (showTimeSheet) {
+        TimeScheduleSheet(
+            state = ecosystemState,
+            onDismiss = { showTimeSheet = false },
+            onNtpToggle = ecosystemViewModel::updateNtpEnabled,
+            onNtpHostChange = ecosystemViewModel::updateNtpHost,
+            onUtcOffsetChange = ecosystemViewModel::updateUtcOffsetHours,
+            onSaveNtp = ecosystemViewModel::saveNtp,
+            onTimersChange = ecosystemViewModel::updateTimers,
+            onSaveTimers = ecosystemViewModel::saveTimers,
+        )
+    }
+
+    if (showFactoryResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showFactoryResetDialog = false },
+            title = { Text(stringResource(R.string.isle_factory_reset)) },
+            text = { Text(stringResource(R.string.isle_factory_reset_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showFactoryResetDialog = false
+                    ecosystemViewModel.factoryReset()
+                }) { Text(stringResource(R.string.isle_factory_reset_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFactoryResetDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
     }
 
     if (showMqttSheet) {
@@ -719,8 +817,6 @@ fun SettingsScreen(
     }
 }
 
-private const val DEV_MODE_PREFS = "isle_developer"
-private const val DEV_MODE_KEY = "enabled"
 private const val BOOT_EFFECT_PREFS = "isle_boot_effect"
 
 private fun saveBootEffectName(context: Context, macAddress: String, name: String) {
@@ -889,38 +985,6 @@ private fun MatterInfoDialog(onDismiss: () -> Unit) {
                 )
                 Text(
                     text = stringResource(R.string.isle_matter_dialog_steps),
-                    color = IsleColors.TextMuted,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.isle_matter_dialog_close)) }
-        },
-    )
-}
-
-@Composable
-private fun AlexaInfoDialog(onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.isle_alexa_dialog_title)) },
-        text = {
-            Column {
-                Text(
-                    text = stringResource(R.string.isle_alexa_dialog_body),
-                    color = IsleColors.TextSecondary,
-                    fontSize = 13.sp,
-                )
-                Text(
-                    text = stringResource(R.string.isle_alexa_dialog_steps),
-                    color = IsleColors.TextMuted,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-                Text(
-                    text = stringResource(R.string.isle_alexa_dialog_note),
                     color = IsleColors.TextMuted,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 10.dp),
@@ -1315,41 +1379,33 @@ private fun SettingsRow(
 }
 
 @Composable
-private fun DisabledSliderRow(glyph: Glyph, iconTint: Color, label: String) {
+private fun AudioGainSliderRow(gain: Int, onGainChange: (Int) -> Unit, onGainChangeFinished: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphIcon(glyph = glyph, size = 18.dp, tint = iconTint)
+        GlyphIcon(glyph = Glyph.Mic, size = 18.dp, tint = IsleColors.Pink)
         Column(
             modifier = Modifier
                 .weight(1f)
                 .padding(start = 12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, color = IsleColors.TextPrimary, fontSize = 14.sp)
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .background(Color(0x1AFFFFFF), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.isle_not_supported_short),
-                        color = IsleColors.TextMuted,
-                        fontSize = 9.5.sp,
-                    )
-                }
+                Text(
+                    stringResource(R.string.isle_mic),
+                    color = IsleColors.TextPrimary,
+                    fontSize = 14.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(gain.toString(), color = IsleColors.TextMuted, fontSize = 12.sp)
             }
-            // 不做成可拖动的滑条：固件没有这个接口，能拖却不生效比不给更糟
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .height(4.dp)
-                    .background(Color(0x14FFFFFF), RoundedCornerShape(2.dp)),
+            Slider(
+                value = gain.toFloat(),
+                onValueChange = { onGainChange(it.toInt()) },
+                onValueChangeFinished = onGainChangeFinished,
+                valueRange = 0f..255f,
             )
         }
     }
@@ -1418,6 +1474,289 @@ private fun LanguageRow(label: String, selected: Boolean, onClick: () -> Unit) {
             )
             if (selected) {
                 GlyphIcon(glyph = Glyph.Check, size = 16.dp, tint = IsleColors.Cyan)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AlexaSettingsSheet(
+    state: EcosystemSettingsViewModel.UiState,
+    onDismiss: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onNameChange: (String) -> Unit,
+    onSave: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF14161C),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.isle_alexa_dialog_title),
+                color = IsleColors.TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.isle_enable),
+                    color = IsleColors.TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(checked = state.alexaEnabled, onCheckedChange = onToggle)
+            }
+            EcosystemField(
+                label = stringResource(R.string.isle_alexa_name),
+                value = state.alexaName,
+                onValueChange = onNameChange,
+                placeholder = "Lumi Isle",
+            )
+            Text(
+                text = stringResource(R.string.isle_alexa_dialog_steps),
+                color = IsleColors.TextMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+            Button(
+                onClick = onSave,
+                enabled = !state.alexaSaving && !state.loading,
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            ) { Text(stringResource(R.string.isle_save)) }
+            SaveResultText(state.alexaSaveResult)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ApPasswordSheet(
+    state: EcosystemSettingsViewModel.UiState,
+    onDismiss: () -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onSave: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF14161C),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.isle_ap_password),
+                color = IsleColors.TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            EcosystemField(
+                label = stringResource(R.string.isle_ap_password_new),
+                value = state.apPassword,
+                onValueChange = onPasswordChange,
+                isPassword = true,
+            )
+            Text(
+                text = stringResource(R.string.isle_ap_password_hint),
+                color = IsleColors.TextMuted,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Button(
+                onClick = onSave,
+                enabled = !state.apSaving,
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            ) { Text(stringResource(R.string.isle_save)) }
+            SaveResultText(state.apSaveResult)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TimeScheduleSheet(
+    state: EcosystemSettingsViewModel.UiState,
+    onDismiss: () -> Unit,
+    onNtpToggle: (Boolean) -> Unit,
+    onNtpHostChange: (String) -> Unit,
+    onUtcOffsetChange: (String) -> Unit,
+    onSaveNtp: () -> Unit,
+    onTimersChange: (List<TimerEntry>) -> Unit,
+    onSaveTimers: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF14161C),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 640.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.isle_time_schedule),
+                color = IsleColors.TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.isle_ntp_enable),
+                    color = IsleColors.TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(checked = state.ntpEnabled, onCheckedChange = onNtpToggle)
+            }
+            EcosystemField(
+                label = stringResource(R.string.isle_ntp_host),
+                value = state.ntpHost,
+                onValueChange = onNtpHostChange,
+                placeholder = "pool.ntp.org",
+            )
+            EcosystemField(
+                label = stringResource(R.string.isle_utc_offset),
+                value = state.utcOffsetHours,
+                onValueChange = onUtcOffsetChange,
+                keyboardType = KeyboardType.Decimal,
+            )
+            Button(
+                onClick = onSaveNtp,
+                enabled = !state.ntpSaving && !state.loading,
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            ) { Text(stringResource(R.string.isle_save)) }
+            SaveResultText(state.ntpSaveResult)
+
+            Text(
+                text = stringResource(R.string.isle_schedule_title),
+                color = IsleColors.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(top = 24.dp),
+            )
+            Text(
+                text = stringResource(R.string.isle_schedule_hint),
+                color = IsleColors.TextMuted,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            state.timers.forEachIndexed { index, timer ->
+                TimerEntryRow(
+                    timer = timer,
+                    onChange = { updated ->
+                        onTimersChange(state.timers.toMutableList().also { it[index] = updated })
+                    },
+                    onDelete = {
+                        onTimersChange(state.timers.toMutableList().also { it.removeAt(index) })
+                    },
+                )
+            }
+            TextButton(
+                onClick = {
+                    onTimersChange(
+                        state.timers + TimerEntry(enabled = 1, hour = 19, min = 0, macro = 1, dow = 127),
+                    )
+                },
+                modifier = Modifier.padding(top = 8.dp),
+            ) { Text(stringResource(R.string.isle_schedule_add)) }
+            Button(
+                onClick = onSaveTimers,
+                enabled = !state.timersSaving && !state.loading,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            ) { Text(stringResource(R.string.isle_save)) }
+            SaveResultText(state.timersSaveResult)
+        }
+    }
+}
+
+@Composable
+private fun TimerEntryRow(timer: TimerEntry, onChange: (TimerEntry) -> Unit, onDelete: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(
+                checked = (timer.enabled ?: 1) != 0,
+                onCheckedChange = { onChange(timer.copy(enabled = if (it) 1 else 0)) },
+            )
+            Spacer(Modifier.width(8.dp))
+            EcosystemField(
+                label = stringResource(R.string.isle_schedule_hour),
+                value = (timer.hour ?: 0).toString(),
+                onValueChange = { onChange(timer.copy(hour = it.filter(Char::isDigit).toIntOrNull() ?: 0)) },
+                keyboardType = KeyboardType.Number,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            EcosystemField(
+                label = stringResource(R.string.isle_schedule_minute),
+                value = (timer.min ?: 0).toString(),
+                onValueChange = { onChange(timer.copy(min = it.filter(Char::isDigit).toIntOrNull() ?: 0)) },
+                keyboardType = KeyboardType.Number,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            EcosystemField(
+                label = stringResource(R.string.isle_schedule_preset),
+                value = (timer.macro ?: 0).toString(),
+                onValueChange = { onChange(timer.copy(macro = it.filter(Char::isDigit).toIntOrNull() ?: 0)) },
+                keyboardType = KeyboardType.Number,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onDelete) { Text(stringResource(R.string.isle_schedule_delete)) }
+        }
+        Row(modifier = Modifier.padding(top = 6.dp)) {
+            // dow bit0=周日 … bit6=周六
+            val dayLabels = listOf(
+                R.string.isle_day_sun, R.string.isle_day_mon, R.string.isle_day_tue,
+                R.string.isle_day_wed, R.string.isle_day_thu, R.string.isle_day_fri,
+                R.string.isle_day_sat,
+            )
+            dayLabels.forEachIndexed { bit, labelRes ->
+                val selected = ((timer.dow ?: 127) shr bit) and 1 == 1
+                Box(
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .background(
+                            if (selected) Color(0x335FE3E4) else Color(0x14FFFFFF),
+                            RoundedCornerShape(999.dp),
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) Color(0x805FE3E4) else IsleColors.Stroke,
+                            RoundedCornerShape(999.dp),
+                        )
+                        .clickable {
+                            val dow = timer.dow ?: 127
+                            onChange(timer.copy(dow = if (selected) dow and (1 shl bit).inv() else dow or (1 shl bit)))
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = stringResource(labelRes),
+                        color = if (selected) IsleColors.Cyan else IsleColors.TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
             }
         }
     }
