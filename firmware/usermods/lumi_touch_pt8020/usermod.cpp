@@ -20,7 +20,14 @@ constexpr uint32_t TOUCH_I2C_HZ      = 100000;  // chip maximum
 constexpr uint8_t  REG_CTRL1         = 0x01;
 constexpr uint8_t  REG_THEN1         = 0x03;
 constexpr uint8_t  REG_THEN2         = 0x04;
+constexpr uint8_t  REG_ATRH          = 0x1B;
+constexpr uint8_t  REG_ATRL          = 0x1C;
 constexpr uint8_t  REG_KEYL          = 0x22;
+// CTRL1=0xC5 selects adaptive threshold mode: sensitivity is set by
+// ATRH/ATRL (16-bit), not THS0-THS4. Chip default is 150, lower is
+// more sensitive. The touch board sits behind 2 mm acrylic plus a
+// small air gap, where 150 barely responds, so use 100 (~1.5x).
+constexpr uint16_t ADAPTIVE_THRESHOLD = 100;
 
 constexpr uint32_t CALIBRATION_MS    = 4500;  // chip needs >4 s after power-on
 constexpr uint32_t POLL_MS           = 100;
@@ -140,6 +147,8 @@ class LumiTouchPt8020Usermod : public Usermod {
       if (now < nextInitAt_) return;
       if (writeReg(REG_THEN1, 0x1F) &&   // only CH0-CH4 enabled
           writeReg(REG_THEN2, 0x00) &&   // CH8-CH9 off
+          writeReg(REG_ATRH, ADAPTIVE_THRESHOLD >> 8) &&
+          writeReg(REG_ATRL, ADAPTIVE_THRESHOLD & 0xFF) &&
           writeReg(REG_CTRL1, 0xC5)) {   // adaptive threshold + SETEN
         initialized_ = true;
         readFailures_ = 0;
@@ -147,7 +156,8 @@ class LumiTouchPt8020Usermod : public Usermod {
         // Normal boot: 4.5 s after power-on. Hot-plug later: 4.5 s after init.
         pollStartAt_ = (now < bootAt_ + CALIBRATION_MS) ? bootAt_ + CALIBRATION_MS
                                                         : now + CALIBRATION_MS;
-        Serial.println(F("[LumiTouch] PT8020B initialized (addr 0x70, SDA=GPIO0 SCL=GPIO1)"));
+        Serial.printf("[LumiTouch] PT8020B initialized (addr 0x70, SDA=GPIO0 SCL=GPIO1, adaptive threshold=%u)\n",
+                      ADAPTIVE_THRESHOLD);
       } else {
         if (!initFailureLogged_) {
           initFailureLogged_ = true;
