@@ -52,9 +52,16 @@ struct WifiCandidate {
 };
 
 portMUX_TYPE commandMux = portMUX_INITIALIZER_UNLOCKED;
-std::array<uint8_t, 260> pendingCommand{};
-size_t pendingCommandLength = 0;
-bool commandPending = false;
+// Small queue instead of a single slot: the app sends device-info,
+// state and network-scan commands back to back, and a single slot
+// silently overwrites a command if two writes land before loop()
+// drains the first one.
+constexpr size_t COMMAND_QUEUE_DEPTH = 4;
+std::array<std::array<uint8_t, 260>, COMMAND_QUEUE_DEPTH> pendingCommands{};
+std::array<size_t, COMMAND_QUEUE_DEPTH> pendingCommandLengths{};
+size_t commandQueueHead = 0;
+size_t commandQueueTail = 0;
+size_t commandQueueCount = 0;
 
 NimBLEServer* bleServer = nullptr;
 NimBLECharacteristic* stateCharacteristic = nullptr;
@@ -165,6 +172,7 @@ uint8_t improvAuthType(int encryptionType) {
 void handleWifiScan() {
   const int16_t count = WiFi.scanComplete();
   if (count == WIFI_SCAN_RUNNING) {
+    Serial.printf("[LumiBLE] scan still running, returning empty result\n");
     sendRpcResult(CMD_GET_WIFI_NETWORKS);
     return;
   }
@@ -257,33 +265,45 @@ bool applyWifiCredentials(const std::vector<uint8_t>& payload) {
 
 void handleCommand(const uint8_t* packet, size_t length) {
   if (length < 11 || memcmp(packet, "IMPROV", 6) != 0 || packet[6] != 0x01) {
+    Serial.printf("[LumiBLE] command rejected: bad header (len=%u)\n",
+                  static_cast<unsigned>(length));
     setError(ERROR_BAD_COMMAND);
     return;
   }
   if (packet[7] != PACKET_RPC_COMMAND) {
+    Serial.printf("[LumiBLE] command rejected: packet type 0x%02x is not RPC command\n",
+                  packet[7]);
     setError(ERROR_BAD_COMMAND);
     return;
   }
 
   const uint8_t packetPayloadLength = packet[8];
   if (length < static_cast<size_t>(9 + packetPayloadLength)) {
+    Serial.printf("[LumiBLE] command rejected: truncated packet (len=%u, payload=%u)\n",
+                  static_cast<unsigned>(length), packetPayloadLength);
     setError(ERROR_BAD_COMMAND);
     return;
   }
   uint8_t checksum = 0;
   for (size_t i = 6; i < static_cast<size_t>(8 + packetPayloadLength); ++i) checksum += packet[i];
   if (checksum != packet[8 + packetPayloadLength]) {
+    Serial.printf("[LumiBLE] command rejected: bad checksum\n");
     setError(ERROR_BAD_CHECKSUM);
     return;
   }
   if (packetPayloadLength < 2 || length < static_cast<size_t>(10 + packetPayloadLength)) {
+    Serial.printf("[LumiBLE] command rejected: payload too short (%u)\n",
+                  packetPayloadLength);
     setError(ERROR_BAD_COMMAND);
     return;
   }
 
   const uint8_t command = packet[9];
   const uint8_t commandDataLength = packet[10];
+  Serial.printf("[LumiBLE] command 0x%02x received (data len=%u)\n",
+                command, commandDataLength);
   if (commandDataLength > packetPayloadLength - 2) {
+    Serial.printf("[LumiBLE] command rejected: data length overruns payload\n");
     setError(ERROR_BAD_COMMAND);
     return;
   }
@@ -323,6 +343,7 @@ void handleCommand(const uint8_t* packet, size_t length) {
       }
       break;
     default:
+      Serial.printf("[LumiBLE] command rejected: unknown command 0x%02x\n", command);
       setError(ERROR_UNKNOWN_COMMAND);
       break;
   }
@@ -332,11 +353,17 @@ class ProvisionCharacteristicCallbacks : public NimBLECharacteristicCallbacks {
  public:
   void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) override {
     const NimBLEAttValue value = characteristic->getValue();
-    const size_t length = std::min<size_t>(value.size(), pendingCommand.size());
+    const size_t length = std::min<size_t>(value.size(), pendingCommands[0].size());
+    Serial.printf("[LumiBLE] characteristic write received (len=%u)\n",
+                  static_cast<unsigned>(value.size()));
+    if (length == 0) return;
     portENTER_CRITICAL(&commandMux);
-    if (length > 0) memcpy(pendingCommand.data(), value.data(), length);
-    pendingCommandLength = length;
-    commandPending = length > 0;
+    if (commandQueueCount < COMMAND_QUEUE_DEPTH) {
+      memcpy(pendingCommands[commandQueueTail].data(), value.data(), length);
+      pendingCommandLengths[commandQueueTail] = length;
+      commandQueueTail = (commandQueueTail + 1) % COMMAND_QUEUE_DEPTH;
+      commandQueueCount++;
+    }
     portEXIT_CRITICAL(&commandMux);
   }
 
@@ -348,14 +375,22 @@ class ProvisionCharacteristicCallbacks : public NimBLECharacteristicCallbacks {
 class ProvisionServerCallbacks : public NimBLEServerCallbacks {
  public:
   void onConnect(NimBLEServer* server, NimBLEConnInfo& connInfo) override {
+    Serial.printf("[LumiBLE] BLE client connected\n");
     server->updateConnParams(connInfo.getConnHandle(), 24, 48, 0, 180);
     setState(provisionPending ? STATE_PROVISIONING : currentState);
   }
 
-  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
+  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int reason) override {
+    Serial.printf("[LumiBLE] BLE client disconnected (reason=%d)\n", reason);
     if (currentState == STATE_PROVISIONED && !shutdownStarted) {
       shutdownStarted = true;
       shutdownStartedAt = millis();
+    } else if (!shutdownStarted && bleStarted) {
+      // NimBLE stops advertising while a client is connected and
+      // does not resume on disconnect; without this the lamp is
+      // undiscoverable after the first app session ends.
+      Serial.printf("[LumiBLE] restarting BLE advertising\n");
+      NimBLEDevice::getAdvertising()->start();
     }
   }
 };
@@ -415,7 +450,7 @@ void startBleProvisioning() {
 
   bleStarted = true;
   bleStartedAt = millis();
-  DEBUG_PRINTF_P(PSTR("LumiIsle BLE provisioning started as %s\n"), deviceName.c_str());
+  Serial.printf("[LumiBLE] BLE provisioning advertising as %s\n", deviceName.c_str());
 }
 
 void stopBleProvisioning() {
@@ -447,18 +482,22 @@ class LumiBleProvisionUsermod : public Usermod {
   void loop() override {
     if (!bleStarted) return;
 
-    bool hasCommand = false;
-    std::array<uint8_t, 260> command{};
-    size_t commandLength = 0;
-    portENTER_CRITICAL(&commandMux);
-    if (commandPending) {
-      command = pendingCommand;
-      commandLength = pendingCommandLength;
-      commandPending = false;
-      hasCommand = true;
+    // Drain the whole queue each iteration so back-to-back app
+    // commands (device info, state, scan) are all handled promptly.
+    for (;;) {
+      std::array<uint8_t, 260> command{};
+      size_t commandLength = 0;
+      portENTER_CRITICAL(&commandMux);
+      if (commandQueueCount > 0) {
+        command = pendingCommands[commandQueueHead];
+        commandLength = pendingCommandLengths[commandQueueHead];
+        commandQueueHead = (commandQueueHead + 1) % COMMAND_QUEUE_DEPTH;
+        commandQueueCount--;
+      }
+      portEXIT_CRITICAL(&commandMux);
+      if (commandLength == 0) break;
+      handleCommand(command.data(), commandLength);
     }
-    portEXIT_CRITICAL(&commandMux);
-    if (hasCommand) handleCommand(command.data(), commandLength);
 
     const uint32_t now = millis();
     if (provisionPending) {
