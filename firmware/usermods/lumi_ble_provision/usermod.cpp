@@ -98,6 +98,13 @@ bool scanRefreshRequested = false;
 uint32_t scanStartedAt = 0;
 uint32_t lastScanAttemptAt = 0;
 uint32_t lastHeartbeatAt = 0;
+// Advertising restart is deferred to loop(): starting advertising
+// inside the NimBLE disconnect callback allocates while the host is
+// still tearing the connection down, and field heartbeats showed
+// heap collapsing 87 KB -> 27 KB -> 13 KB (maxAlloc 3840) right
+// after a disconnect/restart, with the LEDs going dark.
+bool advertisingRestartPending = false;
+uint32_t advertisingRestartAt = 0;
 
 bool hasStoredWifi() {
   return !multiWiFi.empty() &&
@@ -481,10 +488,14 @@ class ProvisionServerCallbacks : public NimBLEServerCallbacks {
       shutdownStartedAt = millis();
     } else if (!shutdownStarted && bleStarted) {
       // NimBLE stops advertising while a client is connected and
-      // does not resume on disconnect; without this the lamp is
-      // undiscoverable after the first app session ends.
-      Serial.printf("[LumiBLE] restarting BLE advertising\n");
-      NimBLEDevice::getAdvertising()->start();
+      // does not resume on disconnect; without a restart the lamp
+      // is undiscoverable after the first app session ends. Only
+      // flag it here: loop() restarts advertising after a short
+      // delay, once disconnect cleanup has finished. Advertising
+      // data (name, service UUID, scan response) is set once at
+      // init and never re-set on restart.
+      advertisingRestartPending = true;
+      advertisingRestartAt = millis() + 1000;
     }
   }
 };
@@ -609,6 +620,20 @@ class LumiBleProvisionUsermod : public Usermod {
     }
 
     const uint32_t now = millis();
+
+    if (advertisingRestartPending && now >= advertisingRestartAt) {
+      advertisingRestartPending = false;
+      NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
+      if (!shutdownStarted && advertising != nullptr && !advertising->isAdvertising()) {
+        Serial.printf("[LumiBLE] restarting BLE advertising (heap=%u maxAlloc=%u)\n",
+                      static_cast<unsigned>(ESP.getFreeHeap()),
+                      static_cast<unsigned>(ESP.getMaxAllocHeap()));
+        advertising->start();
+        Serial.printf("[LumiBLE] BLE advertising restarted (heap=%u maxAlloc=%u)\n",
+                      static_cast<unsigned>(ESP.getFreeHeap()),
+                      static_cast<unsigned>(ESP.getMaxAllocHeap()));
+      }
+    }
 
     // Keep the scan cache warm during provisioning: start scanning
     // as soon as advertising begins (first loop iterations) and
