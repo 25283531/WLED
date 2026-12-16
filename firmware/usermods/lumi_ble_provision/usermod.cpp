@@ -96,6 +96,7 @@ bool scanInProgress = false;
 bool scanRefreshRequested = false;
 uint32_t scanStartedAt = 0;
 uint32_t lastScanAttemptAt = 0;
+uint32_t lastHeartbeatAt = 0;
 
 bool hasStoredWifi() {
   return !multiWiFi.empty() &&
@@ -595,6 +596,24 @@ class LumiBleProvisionUsermod : public Usermod {
       lastScanAttemptAt = now;
       scanRefreshRequested = false;
       startWifiScan(scanCacheValid ? "client connected" : "provisioning start");
+    }
+
+    // Heartbeat while provisioning so a field report of LEDs going
+    // dark can be correlated with main-loop liveness: if heartbeats
+    // continue past the dark moment the loop is alive and the LED
+    // output state changed; if they stop, the loop is blocked.
+    // Stops with provisioning (bleStarted false) to avoid log spam.
+    if (now - lastHeartbeatAt > 30000) {
+      lastHeartbeatAt = now;
+      Serial.printf("[LumiBLE] heartbeat uptime=%us heap=%u wifiMode=%d scanComplete=%d cache=%u scanning=%d provisionPending=%d bleClients=%d\n",
+                    static_cast<unsigned>(now / 1000),
+                    static_cast<unsigned>(ESP.getFreeHeap()),
+                    static_cast<int>(WiFi.getMode()),
+                    static_cast<int>(WiFi.scanComplete()),
+                    static_cast<unsigned>(scanCache.size()),
+                    scanInProgress ? 1 : 0,
+                    provisionPending ? 1 : 0,
+                    bleServer != nullptr ? bleServer->getConnectedCount() : -1);
     }
 
     if (provisionPending) {
