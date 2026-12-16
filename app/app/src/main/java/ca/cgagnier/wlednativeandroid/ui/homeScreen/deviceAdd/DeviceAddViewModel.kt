@@ -38,6 +38,7 @@ class DeviceAddViewModel(
     private var scanUiJob: Job? = null
     private var activeLampAddress: String? = null
     private var usingManualAddress = false
+    private var provisionAfterReconnect = false
 
     init {
         viewModelScope.launch {
@@ -134,6 +135,17 @@ class DeviceAddViewModel(
             state = state.copy(errorRes = R.string.ble_wifi_name_required)
             return
         }
+        // Manual entry is independent of the network list, but it does
+        // need a live BLE session. If the lamp disconnected while the
+        // user was typing, reconnect first and submit once ready
+        // instead of silently queueing credentials into a dead session.
+        val address = activeLampAddress
+        if (!bleClient.isReady() && address != null) {
+            provisionAfterReconnect = true
+            state = state.copy(errorRes = R.string.ble_lamp_disconnected_reconnecting)
+            bleClient.connect(address, this)
+            return
+        }
         state = state.copy(
             step = DeviceAddStep.Provisioning(ProvisioningPhase.WaitingForWifi),
             errorRes = null,
@@ -172,6 +184,10 @@ class DeviceAddViewModel(
         val step = state.step
         if (step is DeviceAddStep.WifiSetup && deviceName.isNotBlank()) {
             state = state.copy(step = step.copy(lampName = deviceName))
+        }
+        if (provisionAfterReconnect) {
+            provisionAfterReconnect = false
+            provision()
         }
     }
 
@@ -230,6 +246,8 @@ class DeviceAddViewModel(
             wifiScanning = false,
             errorRes = if (message == "Bluetooth scan could not start") {
                 R.string.ble_scan_failed
+            } else if (message == "Bluetooth connection to the lamp was lost") {
+                R.string.ble_lamp_disconnected_reconnecting
             } else {
                 R.string.ble_provisioning_failed
             },
@@ -274,6 +292,7 @@ class DeviceAddViewModel(
         bleClient.clearListener()
         activeLampAddress = null
         usingManualAddress = false
+        provisionAfterReconnect = false
         state = DeviceAddState()
     }
 

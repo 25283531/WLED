@@ -560,6 +560,7 @@
     <string name="ble_adding_device">Lampe wird zur App hinzugefügt…</string>
     <string name="ble_wifi_not_found">Kein WLAN gefunden. Stelle die Lampe näher an den Router und suche erneut.</string>
     <string name="ble_wifi_scan_timeout">WLAN-Suche hat zu lange gedauert. Du kannst den Netzwerknamen unten manuell eingeben.</string>
+    <string name="ble_lamp_disconnected_reconnecting">Die Lampe wurde per Bluetooth getrennt. Verbindung wird wiederhergestellt, dann werden deine WLAN-Daten gesendet.</string>
     <string name="ble_wifi_name_required">Gib einen WLAN-Namen ein.</string>
     <string name="ble_permission_denied">Zum Hinzufügen einer Lampe ist Bluetooth-Berechtigung nötig.</string>
     <string name="ble_unavailable">Bluetooth Low Energy ist auf diesem Smartphone nicht verfügbar.</string>

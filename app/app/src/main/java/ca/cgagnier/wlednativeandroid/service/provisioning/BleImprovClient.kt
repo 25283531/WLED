@@ -168,9 +168,19 @@ class BleImprovClient(context: Context) {
         mainHandler.postDelayed(networkRetryRunnable, NETWORK_RETRY_MS)
     }
 
+    /** True only while a lamp session is connected and subscribed. */
+    fun isReady(): Boolean = sessionActive && ready && gatt != null
+
     fun sendCredentials(ssid: String, password: String) {
         if (ssid.isBlank() || ssid.length > 32 || password.length > 64) {
             listener?.onError("The Wi-Fi name or password is invalid")
+            return
+        }
+        if (!isReady()) {
+            // Queueing here would wait forever for a session that has
+            // already ended (field log: manual submit after a BLE
+            // disconnect produced no lamp-side log at all).
+            listener?.onError("Bluetooth connection to the lamp was lost")
             return
         }
         val ssidBytes = ssid.toByteArray(Charsets.UTF_8)

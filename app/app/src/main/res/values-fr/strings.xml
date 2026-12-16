@@ -560,6 +560,7 @@
     <string name="ble_adding_device">Ajout de la lampe à l’application…</string>
     <string name="ble_wifi_not_found">Aucun Wi-Fi trouvé. Rapprochez la lampe du routeur et relancez la recherche.</string>
     <string name="ble_wifi_scan_timeout">La recherche Wi-Fi a expiré. Vous pouvez saisir le nom du réseau manuellement ci-dessous.</string>
+    <string name="ble_lamp_disconnected_reconnecting">La lampe s’est déconnectée en Bluetooth. Reconnexion en cours, vos informations Wi-Fi seront ensuite envoyées.</string>
     <string name="ble_wifi_name_required">Saisissez le nom du Wi-Fi.</string>
     <string name="ble_permission_denied">L’autorisation Bluetooth est nécessaire pour ajouter une lampe.</string>
     <string name="ble_unavailable">Le Bluetooth Low Energy n’est pas disponible sur ce téléphone.</string>

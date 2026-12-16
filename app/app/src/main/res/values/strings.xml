@@ -560,6 +560,7 @@
     <string name="ble_adding_device">Adding the lamp to the app…</string>
     <string name="ble_wifi_not_found">No Wi-Fi network was found. Move the lamp closer to the router and scan again.</string>
     <string name="ble_wifi_scan_timeout">Wi-Fi scan timed out. You can enter the network name manually below.</string>
+    <string name="ble_lamp_disconnected_reconnecting">The lamp disconnected over Bluetooth. Reconnecting, then your Wi-Fi details will be sent.</string>
     <string name="ble_wifi_name_required">Enter a Wi-Fi network name.</string>
     <string name="ble_permission_denied">Bluetooth permission is required to add a lamp.</string>
     <string name="ble_unavailable">Bluetooth Low Energy is unavailable on this phone.</string>
