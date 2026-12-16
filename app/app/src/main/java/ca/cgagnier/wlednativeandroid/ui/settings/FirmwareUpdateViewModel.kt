@@ -187,16 +187,16 @@ class FirmwareUpdateViewModel(
                     }
                     if (attempt < UPLOAD_ATTEMPTS) kotlinx.coroutines.delay(UPLOAD_RETRY_DELAY_MS)
                 }
-                val response = response ?: throw (lastError ?: IllegalStateException("upload failed"))
+                val finalResponse = response ?: throw (lastError ?: IllegalStateException("upload failed"))
 
-                if (response.isSuccessful) {
+                if (finalResponse.isSuccessful) {
                     _state.update { it.copy(phase = FirmwareUpdatePhase.Done) }
                 } else {
                     _state.update {
                         it.copy(
                             phase = FirmwareUpdatePhase.Failed,
                             failure = FirmwareFailure.Upload,
-                            detail = "HTTP ${response.code} ${response.errorBody.orEmpty()}".trim(),
+                            detail = "HTTP ${finalResponse.code} ${finalResponse.errorBody.orEmpty()}".trim(),
                         )
                     }
                 }

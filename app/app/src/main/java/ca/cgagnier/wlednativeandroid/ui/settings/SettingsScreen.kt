@@ -379,6 +379,19 @@ fun SettingsScreen(
             }
         }
     }
+    if (ecosystemState.maintenanceBusy) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            title = { Text(text = "正在写入设备…") },
+            text = {
+                Column {
+                    androidx.compose.material3.CircularProgressIndicator()
+                    Text(text = "固件上传中，灯效会暂停，请勿断电或关闭 App。")
+                }
+            },
+        )
+    }
     LaunchedEffect(ecosystemState.maintenanceResult) {
         val result = ecosystemState.maintenanceResult ?: return@LaunchedEffect
         Toast.makeText(

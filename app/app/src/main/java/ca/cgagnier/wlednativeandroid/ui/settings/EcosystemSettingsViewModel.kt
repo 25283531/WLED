@@ -502,9 +502,16 @@ class EcosystemSettingsViewModel(
         if (_uiState.value.maintenanceBusy) return
         _uiState.update { it.copy(maintenanceBusy = true, maintenanceResult = null) }
         viewModelScope.launch {
-            val code = runCatching {
-                deviceApiFactory.create(address).updateDevice(bytes, fileName)
-            }.getOrNull()?.code
+            // Local OTA: long timeout + retries, weak links drop mid-upload
+            // (the default 30 s client timeout always failed on G01).
+            var code: Int? = null
+            for (attempt in 1..3) {
+                code = runCatching {
+                    deviceApiFactory.create(address, 180L).updateDevice(bytes, fileName)
+                }.getOrNull()?.code
+                if (code != null && code in 200..299) break
+                if (attempt < 3) kotlinx.coroutines.delay(3000L)
+            }
             _uiState.update {
                 it.copy(maintenanceBusy = false, maintenanceResult = code != null && code in 200..299)
             }
