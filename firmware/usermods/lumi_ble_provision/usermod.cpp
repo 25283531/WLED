@@ -420,8 +420,15 @@ void startBleProvisioning() {
 
 void stopBleProvisioning() {
   if (!bleStarted) return;
+  Serial.printf("[LumiBLE] stopping BLE provisioning (advertising off)\n");
   NimBLEDevice::stopAdvertising();
-  NimBLEDevice::deinit(true);
+  // Do NOT call NimBLEDevice::deinit(true) here: on ESP32-C3 with
+  // NimBLE-Arduino 2.6.0 it deletes the server and crashes with a
+  // null dereference in NimBLEServer::~NimBLEServer() (decoded from
+  // a field crash: MTVAL=0x1c, RA in ~NimBLEServer, called from
+  // LumiBleProvisionUsermod::loop()). Provisioning runs once per
+  // boot, so keep the BLE stack initialized but not advertising;
+  // the objects stay alive so late callbacks remain safe.
   bleStarted = false;
   bleServer = nullptr;
   stateCharacteristic = nullptr;
