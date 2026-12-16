@@ -560,5 +560,8 @@
     <string name="ble_wifi_name_required">请输入 Wi-Fi 名称。</string>
     <string name="ble_permission_denied">添加灯具需要蓝牙权限。</string>
     <string name="ble_unavailable">这台手机不支持低功耗蓝牙。</string>
+    <string name="ble_turned_off">蓝牙未打开。打开蓝牙后才能搜索附近灯具。</string>
+    <string name="ble_turn_on_bluetooth">打开蓝牙</string>
+    <string name="ble_scan_failed">蓝牙搜索启动失败，请重试。</string>
     <string name="ble_provisioning_failed">灯具未能完成蓝牙配网，请检查 Wi-Fi 密码后重试。</string>
 </resources>

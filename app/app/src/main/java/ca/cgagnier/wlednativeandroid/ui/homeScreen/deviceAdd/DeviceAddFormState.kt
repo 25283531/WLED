@@ -13,6 +13,7 @@ data class DeviceAddState(
     val lamps: List<BleProvisioningDevice> = emptyList(),
     val networks: List<ProvisioningWifiNetwork> = emptyList(),
     val bleScanning: Boolean = true,
+    val bluetoothOff: Boolean = false,
     val wifiScanning: Boolean = true,
     @param:StringRes val errorRes: Int? = null,
 )

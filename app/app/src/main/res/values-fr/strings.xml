@@ -562,5 +562,8 @@
     <string name="ble_wifi_name_required">Saisissez le nom du Wi-Fi.</string>
     <string name="ble_permission_denied">L’autorisation Bluetooth est nécessaire pour ajouter une lampe.</string>
     <string name="ble_unavailable">Le Bluetooth Low Energy n’est pas disponible sur ce téléphone.</string>
+    <string name="ble_turned_off">Le Bluetooth est désactivé. Activez-le pour rechercher les lampes à proximité.</string>
+    <string name="ble_turn_on_bluetooth">Activer le Bluetooth</string>
+    <string name="ble_scan_failed">La recherche Bluetooth n’a pas pu démarrer. Veuillez réessayer.</string>
     <string name="ble_provisioning_failed">La configuration Bluetooth a échoué. Vérifiez le mot de passe Wi-Fi.</string>
 </resources>

@@ -1,7 +1,7 @@
 package ca.cgagnier.wlednativeandroid.ui.homeScreen.deviceAdd
 
-import android.Manifest
-import android.os.Build
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -59,22 +59,46 @@ fun DeviceAdd(
     val state = viewModel.state
     val context = LocalContext.current
 
+    val enableBluetoothLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        if (BleImprovClient.isEnabled(context)) {
+            viewModel.startBluetoothScan()
+        } else {
+            viewModel.onBluetoothOff()
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
-        if (BleImprovClient.hasPermissions(context)) {
-            viewModel.startBluetoothScan()
-        } else {
-            viewModel.onBluetoothPermissionDenied()
+        when {
+            !BleImprovClient.hasPermissions(context) -> viewModel.onBluetoothPermissionDenied()
+            BleImprovClient.isEnabled(context) -> viewModel.startBluetoothScan()
+            else -> viewModel.onBluetoothOff()
+        }
+    }
+
+    val requestBluetoothScan = {
+        when {
+            !BleImprovClient.isSupported(context) -> viewModel.onBluetoothUnavailable()
+            BleImprovClient.requiredPermissions(context).isNotEmpty() ->
+                permissionLauncher.launch(BleImprovClient.requiredPermissions(context))
+            !BleImprovClient.isEnabled(context) -> viewModel.onBluetoothOff()
+            else -> viewModel.startBluetoothScan()
+        }
+    }
+
+    val requestEnableBluetooth = {
+        runCatching {
+            enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        }.onFailure {
+            viewModel.onBluetoothOff()
         }
     }
 
     LaunchedEffect(Unit) {
-        when {
-            !BleImprovClient.isSupported(context) -> viewModel.onBluetoothUnavailable()
-            BleImprovClient.requiredPermissions(context).isEmpty() -> viewModel.startBluetoothScan()
-            else -> permissionLauncher.launch(BleImprovClient.requiredPermissions(context))
-        }
+        requestBluetoothScan()
     }
 
     val dismissRequest = {
@@ -120,13 +144,15 @@ fun DeviceAdd(
                     DeviceAddStep.BluetoothScan -> BluetoothScanStep(
                         state = state,
                         viewModel = viewModel,
+                        onRescan = requestBluetoothScan,
+                        onTurnOnBluetooth = requestEnableBluetooth,
                         onDismissRequest = dismissRequest,
                     )
                     is DeviceAddStep.WifiSetup -> WifiSetupStep(
                         state = state,
                         viewModel = viewModel,
                         lampName = step.lampName,
-                        onDismissRequest = dismissRequest,
+                        onBackToBluetoothScan = requestBluetoothScan,
                     )
                     is DeviceAddStep.Provisioning -> ProvisioningStep(
                         phase = step.phase,
@@ -136,6 +162,7 @@ fun DeviceAdd(
                         state = state,
                         step = step,
                         viewModel = viewModel,
+                        onBackToBluetoothScan = requestBluetoothScan,
                         onDismissRequest = dismissRequest,
                     )
                     DeviceAddStep.Adding -> LoadingStep(
@@ -155,6 +182,8 @@ fun DeviceAdd(
 private fun BluetoothScanStep(
     state: DeviceAddState,
     viewModel: DeviceAddViewModel,
+    onRescan: () -> Unit,
+    onTurnOnBluetooth: () -> Unit,
     onDismissRequest: () -> Unit,
 ) {
     Row(
@@ -167,13 +196,26 @@ private fun BluetoothScanStep(
         }
         Text(
             text = stringResource(
-                if (state.bleScanning) R.string.ble_scanning else R.string.ble_scan_finished,
+                when {
+                    state.bluetoothOff -> R.string.ble_turned_off
+                    state.bleScanning -> R.string.ble_scanning
+                    else -> R.string.ble_scan_finished
+                },
             ),
             style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.weight(1f))
-        TextButton(onClick = viewModel::startBluetoothScan) {
+        TextButton(onClick = onRescan) {
             Text(stringResource(R.string.ble_rescan))
+        }
+    }
+
+    if (state.bluetoothOff) {
+        Button(
+            onClick = onTurnOnBluetooth,
+            modifier = Modifier.padding(top = 12.dp),
+        ) {
+            Text(stringResource(R.string.ble_turn_on_bluetooth))
         }
     }
 
@@ -236,7 +278,7 @@ private fun WifiSetupStep(
     state: DeviceAddState,
     viewModel: DeviceAddViewModel,
     lampName: String,
-    onDismissRequest: () -> Unit,
+    onBackToBluetoothScan: () -> Unit,
 ) {
     Text(
         text = stringResource(R.string.ble_selected_lamp, lampName),
@@ -305,7 +347,7 @@ private fun WifiSetupStep(
             .padding(top = 8.dp),
         horizontalArrangement = Arrangement.End,
     ) {
-        TextButton(onClick = viewModel::backToBluetoothScan) {
+        TextButton(onClick = onBackToBluetoothScan) {
             Text(stringResource(R.string.ble_back))
         }
         Button(onClick = viewModel::provision) {
@@ -372,6 +414,7 @@ private fun ManualAddressStep(
     state: DeviceAddState,
     step: DeviceAddStep.ManualForm,
     viewModel: DeviceAddViewModel,
+    onBackToBluetoothScan: () -> Unit,
     onDismissRequest: () -> Unit,
 ) {
     OutlinedTextField(
@@ -396,7 +439,7 @@ private fun ManualAddressStep(
         TextButton(onClick = onDismissRequest) {
             Text(stringResource(R.string.cancel))
         }
-        TextButton(onClick = viewModel::backToBluetoothScan) {
+        TextButton(onClick = onBackToBluetoothScan) {
             Text(stringResource(R.string.ble_bluetooth))
         }
         Button(onClick = viewModel::submitManualAddress) {

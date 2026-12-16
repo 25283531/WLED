@@ -89,11 +89,18 @@ class BleImprovClient(context: Context) {
             listener?.onError("Bluetooth permission is missing")
             return
         }
-        val scanner = runCatching {
-            bluetoothManager?.adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner
-        }.getOrNull()
-        if (scanner == null) {
+        val adapter = bluetoothManager?.adapter
+        if (adapter == null) {
             listener?.onError("Bluetooth is unavailable")
+            return
+        }
+        if (!runCatching { adapter.isEnabled }.getOrDefault(false)) {
+            listener?.onError("Bluetooth is turned off")
+            return
+        }
+        val scanner = runCatching { adapter.bluetoothLeScanner }.getOrNull()
+        if (scanner == null) {
+            listener?.onError("Bluetooth scan could not start")
             return
         }
         _scanResults.value = emptyList()
@@ -575,5 +582,10 @@ class BleImprovClient(context: Context) {
         }
 
         fun hasPermissions(context: Context): Boolean = requiredPermissions(context).isEmpty()
+
+        fun isEnabled(context: Context): Boolean = runCatching {
+            (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager)
+                .adapter?.isEnabled == true
+        }.getOrDefault(false)
     }
 }

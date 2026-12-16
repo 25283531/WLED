@@ -562,5 +562,8 @@
     <string name="ble_wifi_name_required">Enter a Wi-Fi network name.</string>
     <string name="ble_permission_denied">Bluetooth permission is required to add a lamp.</string>
     <string name="ble_unavailable">Bluetooth Low Energy is unavailable on this phone.</string>
+    <string name="ble_turned_off">Bluetooth is turned off. Turn it on to search for nearby lamps.</string>
+    <string name="ble_turn_on_bluetooth">Turn on Bluetooth</string>
+    <string name="ble_scan_failed">Bluetooth scan could not start. Please try again.</string>
     <string name="ble_provisioning_failed">The lamp could not complete Bluetooth setup. Check the Wi-Fi password and try again.</string>
 </resources>

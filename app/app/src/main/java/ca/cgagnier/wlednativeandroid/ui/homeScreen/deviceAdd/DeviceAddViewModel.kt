@@ -55,6 +55,7 @@ class DeviceAddViewModel(
         state = state.copy(
             step = DeviceAddStep.BluetoothScan,
             bleScanning = true,
+            bluetoothOff = false,
             wifiScanning = true,
             errorRes = null,
         )
@@ -73,6 +74,16 @@ class DeviceAddViewModel(
             step = DeviceAddStep.BluetoothScan,
             bleScanning = false,
             errorRes = R.string.ble_permission_denied,
+        )
+    }
+
+    fun onBluetoothOff() {
+        scanUiJob?.cancel()
+        state = state.copy(
+            step = DeviceAddStep.BluetoothScan,
+            bleScanning = false,
+            bluetoothOff = true,
+            errorRes = R.string.ble_turned_off,
         )
     }
 
@@ -137,10 +148,6 @@ class DeviceAddViewModel(
         state = state.copy(step = DeviceAddStep.ManualForm(), bleScanning = false, errorRes = null)
     }
 
-    fun backToBluetoothScan() {
-        startBluetoothScan()
-    }
-
     fun setAddress(address: String) {
         if (state.step is DeviceAddStep.ManualForm) state = state.copy(address = address)
     }
@@ -200,6 +207,14 @@ class DeviceAddViewModel(
 
     override fun onError(message: String) {
         Log.w(TAG, "BLE provisioning error: $message")
+        if (message == "Bluetooth is turned off") {
+            onBluetoothOff()
+            return
+        }
+        if (message == "Bluetooth permission is missing") {
+            onBluetoothPermissionDenied()
+            return
+        }
         val address = activeLampAddress
         state = state.copy(
             step = if (address != null) {
@@ -209,7 +224,11 @@ class DeviceAddViewModel(
             },
             bleScanning = address == null && state.lamps.isEmpty(),
             wifiScanning = false,
-            errorRes = R.string.ble_provisioning_failed,
+            errorRes = if (message == "Bluetooth scan could not start") {
+                R.string.ble_scan_failed
+            } else {
+                R.string.ble_provisioning_failed
+            },
         )
     }
 
