@@ -813,7 +813,15 @@ class WS2812FX {
     inline void setPixelColor(unsigned n, CRGB c) const       { setPixelColor(n, c.red, c.green, c.blue); }
     inline void fill(uint32_t c) const                        { for (size_t i = 0; i < getLengthTotal(); i++) setPixelColor(i, c); } // fill whole strip with color (inline)
     inline void trigger()                                     { _triggered = true; }  // Forces the next frame to be computed on all active segments.
+#ifdef LUMI_G01
+    // AI: clamp every transition source (config, JSON, UDP sync from a
+    // faster S3 lamp) to 150 ms. During a crossfade both effects render
+    // per frame; on single-core C3 with 357 pixels a 750 ms sync
+    // transition visibly lags the S3 lamp it syncs with.
+    inline void setTransition(uint16_t t)                     { _transitionDur = t > 150 ? 150 : t; }
+#else
     inline void setTransition(uint16_t t)                     { _transitionDur = t; } // sets transition time (in ms)
+#endif
     inline void appendSegment(uint16_t sStart=0, uint16_t sStop=30, uint16_t sStartY = 0, uint16_t sStopY = 1)
                                                               { if (_segments.size() < getMaxSegments()) _segments.emplace_back(sStart,sStop,sStartY,sStopY); }
     inline void suspend()                                     { _suspend = true; }    // will suspend (and canacel) strip.service() execution

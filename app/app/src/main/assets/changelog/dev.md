@@ -8,6 +8,8 @@
 
 ### Other Improvements & Fixes
 
+- G01 lamps now cap effect crossfades at 150 ms from every source, including sync packets from faster lamps, so synced effect switches stay aligned instead of visibly lagging.
+
 - The device list on the home screen now supports deleting a lamp: long-press it and confirm; the record is removed from the app and the lamp itself is not reset.
 
 - Add Device now tells you when Bluetooth is turned off and offers a button to turn it on, instead of searching forever.
