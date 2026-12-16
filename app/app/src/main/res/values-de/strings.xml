@@ -387,6 +387,10 @@
     <string name="isle_settings_hardware">Hardware und Bedienung</string>
     <string name="isle_settings_system">System</string>
     <string name="isle_matter">Matter / 米家 / HomeKit</string>
+    <string name="isle_wifi_reprovision_title">Per Bluetooth neu einrichten</string>
+    <string name="isle_wifi_reprovision_body">Öffnet das Bluetooth-Einrichtungsfenster der Lampe für 10 Minuten. Danach über Gerät hinzufügen ein neues WLAN zuweisen.</string>
+    <string name="isle_wifi_reprovision_action">Bluetooth-Einrichtung öffnen</string>
+    <string name="isle_wifi_reprovision_done">Bluetooth-Einrichtung ist offen. Gerät hinzufügen und Lampe auswählen.</string>
     <string name="isle_wifi">WLAN</string>
     <string name="isle_wifi_current_network">Aktuelles Netzwerk</string>
     <string name="isle_wifi_unknown">Unbekannt</string>

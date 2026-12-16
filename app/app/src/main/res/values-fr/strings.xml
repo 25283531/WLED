@@ -387,6 +387,10 @@
     <string name="isle_settings_hardware">Matériel et commandes</string>
     <string name="isle_settings_system">Système</string>
     <string name="isle_matter">Matter / 米家 / HomeKit</string>
+    <string name="isle_wifi_reprovision_title">Reconfigurer via Bluetooth</string>
+    <string name="isle_wifi_reprovision_body">Ouvre la fenêtre de configuration Bluetooth de la lampe pendant 10 minutes. Utilisez ensuite Ajouter un appareil pour lui donner un nouveau réseau Wi-Fi.</string>
+    <string name="isle_wifi_reprovision_action">Ouvrir la configuration Bluetooth</string>
+    <string name="isle_wifi_reprovision_done">La configuration Bluetooth est ouverte. Allez dans Ajouter un appareil et sélectionnez la lampe.</string>
     <string name="isle_wifi">Réseau Wi-Fi</string>
     <string name="isle_wifi_current_network">Réseau actuel</string>
     <string name="isle_wifi_unknown">Inconnu</string>

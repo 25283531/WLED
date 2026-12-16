@@ -387,6 +387,10 @@
     <string name="isle_settings_hardware">Hardware and input</string>
     <string name="isle_settings_system">System</string>
     <string name="isle_matter">Matter / 米家 / HomeKit</string>
+    <string name="isle_wifi_reprovision_title">Re-provision via Bluetooth</string>
+    <string name="isle_wifi_reprovision_body">Opens the lamp Bluetooth provisioning window for 10 minutes. Then use Add device to give it a new Wi-Fi network.</string>
+    <string name="isle_wifi_reprovision_action">Open Bluetooth provisioning</string>
+    <string name="isle_wifi_reprovision_done">Bluetooth provisioning is open. Go to Add device and select the lamp.</string>
     <string name="isle_wifi">Wi-Fi network</string>
     <string name="isle_wifi_current_network">Current network</string>
     <string name="isle_wifi_unknown">Unknown</string>

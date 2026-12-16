@@ -385,6 +385,10 @@
     <string name="isle_settings_hardware">硬件与交互</string>
     <string name="isle_settings_system">系统与支持</string>
     <string name="isle_matter">Matter / 米家 / HomeKit</string>
+    <string name="isle_wifi_reprovision_title">蓝牙重新配网</string>
+    <string name="isle_wifi_reprovision_body">让灯打开蓝牙配网窗口 10 分钟，随后在添加设备里给它换新的 Wi-Fi 网络。</string>
+    <string name="isle_wifi_reprovision_action">打开蓝牙配网</string>
+    <string name="isle_wifi_reprovision_done">蓝牙配网已打开，去添加设备里选择这台灯。</string>
     <string name="isle_wifi">Wi-Fi 网络配置</string>
     <string name="isle_wifi_current_network">当前网络</string>
     <string name="isle_wifi_unknown">未读取到</string>

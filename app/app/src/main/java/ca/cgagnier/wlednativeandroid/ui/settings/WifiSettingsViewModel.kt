@@ -2,6 +2,7 @@ package ca.cgagnier.wlednativeandroid.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import ca.cgagnier.wlednativeandroid.model.wledapi.JsonPost
 import ca.cgagnier.wlednativeandroid.model.wledapi.NetworkConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.ScannedNetwork
 import ca.cgagnier.wlednativeandroid.model.wledapi.WifiEntry
@@ -40,6 +41,8 @@ class WifiSettingsViewModel(
         val connectingSsid: String? = null,
         /** 配置已写入、设备即将重启。 */
         val rebootPending: Boolean = false,
+        /** 已请求设备打开蓝牙配网窗口。 */
+        val bleProvisionRequested: Boolean = false,
         val error: Error? = null,
     ) {
         enum class Error { SCAN, CONNECT }
@@ -119,6 +122,29 @@ class WifiSettingsViewModel(
                     connectingSsid = null,
                     rebootPending = accepted || it.rebootPending,
                     currentSsid = if (accepted) ssid else it.currentSsid,
+                    error = if (accepted) null else UiState.Error.CONNECT,
+                )
+            }
+        }
+    }
+
+    /**
+     * 重新配网入口：让设备打开蓝牙配网广播窗口，用户随后在
+     * 添加设备流程里用蓝牙给灯换网络。设备当前 Wi-Fi 不受影响，
+     * 配网成功后才切换。
+     */
+    fun requestBleProvisioning() {
+        val address = loadedAddress ?: return
+        viewModelScope.launch {
+            val accepted = try {
+                deviceApiFactory.create(address)
+                    .postJson(JsonPost(lumiProvision = true)).code in 200..299
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                false
+            }
+            _uiState.update {
+                it.copy(
+                    bleProvisionRequested = accepted,
                     error = if (accepted) null else UiState.Error.CONNECT,
                 )
             }

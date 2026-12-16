@@ -86,6 +86,40 @@ fun WifiSettingsPage(
 
             CurrentNetworkCard(ssid = uiState.currentSsid)
 
+            Spacer(Modifier.height(12.dp))
+            GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp, padding = 14.dp) {
+                Text(
+                    text = stringResource(R.string.isle_wifi_reprovision_title),
+                    color = IsleColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.isle_wifi_reprovision_body),
+                    color = IsleColors.TextMuted,
+                    fontSize = 12.5.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.isle_wifi_reprovision_action),
+                    color = IsleColors.Cyan,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clickable { viewModel.requestBleProvisioning() }
+                        .padding(vertical = 4.dp),
+                )
+                if (uiState.bleProvisionRequested) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.isle_wifi_reprovision_done),
+                        color = IsleColors.Cyan,
+                        fontSize = 12.5.sp,
+                    )
+                }
+            }
+
             if (uiState.rebootPending) {
                 NoticeCard(
                     title = stringResource(R.string.isle_wifi_connect_submitted),

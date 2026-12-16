@@ -6,6 +6,9 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class JsonPost(
     @SerialName("on") val isOn: Boolean? = null,
+
+    // "lumiProvision" 让 G01 固件重新打开蓝牙配网窗口（App 重新配网入口）。
+    @SerialName("lumiProvision") val lumiProvision: Boolean? = null,
     @SerialName("bri") val brightness: Int? = null,
 
     // "psave" 把当前状态保存成指定编号的预设；"n" 是预设名称。
