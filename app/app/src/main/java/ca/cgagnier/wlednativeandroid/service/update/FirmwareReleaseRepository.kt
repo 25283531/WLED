@@ -53,14 +53,36 @@ data class AppRelease(
     val publishedAt: String? = null,
 )
 
+/**
+ * 通道 manifest。
+ *
+ * 多型号共存：[firmwares] 数组每项一个型号，App 按设备 product 选取对应项；
+ * [firmware] 单节点保留兼容旧 App（旧版只认单节点，发布时指向 C01，
+ * 避免旧 App 把 G01 固件误判为可升级到 C01 设备上）。
+ * 旧 manifest 没有 [firmwares] 时回退到 [firmware] 单节点。
+ */
 @Serializable
 data class FirmwareManifest(
     val schema: Int = 1,
     val channel: String? = null,
     val updatedAt: String? = null,
     val firmware: FirmwareRelease? = null,
+    val firmwares: List<FirmwareRelease> = emptyList(),
     val app: AppRelease? = null,
-)
+) {
+    /**
+     * 按设备型号选取固件：优先 [firmwares] 中 model 与 [product] 不分大小写匹配的项；
+     * 数组为空（旧 manifest）时回退单节点。无匹配返回 null，调用方报型号不支持。
+     */
+    fun firmwareFor(product: String?): FirmwareRelease? {
+        val usable = firmwares.filter { it.versionCode > 0 && it.file.isNotBlank() }
+        if (usable.isNotEmpty()) {
+            if (product.isNullOrBlank()) return null
+            return usable.firstOrNull { it.model.equals(product, ignoreCase = true) }
+        }
+        return firmware?.takeIf { it.versionCode > 0 && it.file.isNotBlank() }
+    }
+}
 
 open class FirmwareChannelException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
@@ -97,9 +119,13 @@ class FirmwareReleaseRepository(
         explicitNulls = false
     }
 
-    suspend fun fetchLatestFirmware(): FirmwareRelease = withContext(ioDispatcher) {
-        fetchManifest().firmware?.takeIf { it.versionCode > 0 && it.file.isNotBlank() }
-            ?: throw FirmwareChannelException("manifest has no usable firmware entry")
+    /**
+     * 拉取与设备型号 [product] 匹配的固件。通道多型号共存时按 model 选取；
+     * 无匹配型号抛 [FirmwareChannelException]，调用方据此报型号不支持，绝不下发其他机型固件。
+     */
+    suspend fun fetchLatestFirmware(product: String?): FirmwareRelease = withContext(ioDispatcher) {
+        fetchManifest().firmwareFor(product)
+            ?: throw FirmwareChannelException("no firmware entry for model ${product ?: "unknown"}")
     }
 
     suspend fun fetchLatestApp(): AppRelease = withContext(ioDispatcher) {

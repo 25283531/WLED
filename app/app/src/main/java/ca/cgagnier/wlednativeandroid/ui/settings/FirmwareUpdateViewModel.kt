@@ -91,7 +91,7 @@ class FirmwareUpdateViewModel(
                 currentVersion = device.stateInfo?.info?.version,
             )
             try {
-                val release = repository.fetchLatestFirmware()
+                val release = repository.fetchLatestFirmware(device.stateInfo?.info?.product)
                 val deviceModel = device.stateInfo?.info?.product
                 if (
                     !release.model.isNullOrBlank() &&
@@ -119,6 +119,17 @@ class FirmwareUpdateViewModel(
                 )
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: FirmwareChannelException) {
+                _state.value = FirmwareUpdateState(
+                    phase = FirmwareUpdatePhase.Failed,
+                    failure = if (e.message?.startsWith("no firmware entry") == true) {
+                        FirmwareFailure.ModelMismatch
+                    } else {
+                        FirmwareFailure.Check
+                    },
+                    currentVersion = device.stateInfo?.info?.version,
+                    detail = e.message,
+                )
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
                 _state.value = FirmwareUpdateState(
                     phase = FirmwareUpdatePhase.Failed,
