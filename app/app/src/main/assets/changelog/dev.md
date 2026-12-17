@@ -1,3 +1,4 @@
+- Multi-lamp audio source switching now writes the source to every online lamp (each with its own microphone type), so the other lamp no longer stays in microphone mode when switching to Bluetooth or passthrough; lamps that fail are named.
 - Six new compute cylinder effects (105-110): Turing coral, fluid smoke, 3D Mobius ring, wave-equation ripples, ferrofluid spikes and gravity-well orbits.
 - Ten more cylinder effects (95-104: boba parade, cloud pet, quantum lattice, neural pulse, prism glass, jelly bounce, cat ears EQ, warp drive, holo HUD, cyber equator); effect previews now show for all cylinder effects. Firmware 0.1.106.
 - Effect library pruned: 23 duplicate or cylinder-unfriendly effects hidden (IDs reserved, presets fall back to static); custom-image effect kept for graphic casting. Firmware 0.1.105.

@@ -443,6 +443,7 @@
     <string name="isle_audio_switch_pending">Switching audio source…</string>
     <string name="isle_audio_power_cycle_hint">Microphone type changed. Power the lamp off and on again to enable it.</string>
     <string name="isle_audio_switch_failed">Could not switch the audio source</string>
+    <string name="isle_audio_sync_failed_devices">Some lamps did not switch audio source: %1$s</string>
     <string name="isle_audio_switch_failed_hint">Make sure the device is online; if a settings PIN is set, unlock it first</string>
     <string name="isle_audio_ble_unsupported">Bluetooth Low Energy is not supported</string>
     <string name="isle_audio_needs_android10">Bluetooth and passthrough need Android 10 or newer</string>

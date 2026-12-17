@@ -208,6 +208,7 @@ val appModule: Module = module {
     viewModel {
         AudioSettingsViewModel(
             deviceApiFactory = get(),
+            connectionManager = get(),
             context = androidContext(),
             sourcePreferences = get(),
         )

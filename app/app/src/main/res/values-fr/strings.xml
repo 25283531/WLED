@@ -443,6 +443,7 @@
     <string name="isle_audio_switch_pending">Source enregistrée, la lampe redémarre</string>
     <string name="isle_audio_power_cycle_hint">Type de microphone modifié. Éteignez puis rallumez la lampe pour l’activer.</string>
     <string name="isle_audio_switch_failed">Impossible de changer la source audio</string>
+    <string name="isle_audio_sync_failed_devices">Certaines lampes n\'ont pas changé de source audio : %1$s</string>
     <string name="isle_audio_switch_failed_hint">Vérifiez que l\'appareil est en ligne ; si un code PIN est défini, déverrouillez-le d\'abord</string>
     <string name="isle_audio_ble_unsupported">Bluetooth à basse consommation non pris en charge</string>
     <string name="isle_audio_needs_android10">Bluetooth et transmission directe nécessitent Android 10 ou plus récent</string>

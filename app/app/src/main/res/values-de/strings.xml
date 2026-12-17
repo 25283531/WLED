@@ -443,6 +443,7 @@
     <string name="isle_audio_switch_pending">Quelle gespeichert, die Lampe startet neu</string>
     <string name="isle_audio_power_cycle_hint">Mikrofontyp geändert. Lampe aus- und wieder einschalten, damit er aktiv wird.</string>
     <string name="isle_audio_switch_failed">Audioquelle konnte nicht gewechselt werden</string>
+    <string name="isle_audio_sync_failed_devices">Einige Lampen haben die Audioquelle nicht gewechselt: %1$s</string>
     <string name="isle_audio_switch_failed_hint">Gerät online? Falls eine Einstellungs-PIN gesetzt ist, zuerst entsperren</string>
     <string name="isle_audio_ble_unsupported">Bluetooth Low Energy wird nicht unterstützt</string>
     <string name="isle_audio_needs_android10">Bluetooth und Durchleitung erfordern Android 10 oder neuer</string>

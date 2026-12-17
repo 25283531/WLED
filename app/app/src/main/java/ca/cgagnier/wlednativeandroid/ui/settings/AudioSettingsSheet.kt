@@ -118,6 +118,16 @@ fun AudioSettingsSheet(
                     fontSize = 12.sp,
                 )
             }
+            if (uiState.syncFailureDevices.isNotEmpty()) {
+                Text(
+                    text = stringResource(
+                        R.string.isle_audio_sync_failed_devices,
+                        uiState.syncFailureDevices.joinToString("、"),
+                    ),
+                    color = IsleColors.Pink,
+                    fontSize = 12.sp,
+                )
+            }
             val issue = uiState.switchFailure ?: uiState.configIssue
             if (issue != null) {
                 Text(

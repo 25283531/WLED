@@ -11,6 +11,7 @@ import ca.cgagnier.wlednativeandroid.model.wledapi.AudioSyncConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.DigitalMicConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.UserModsConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.WledConfig
+import ca.cgagnier.wlednativeandroid.service.DeviceConnectionManager
 import ca.cgagnier.wlednativeandroid.service.api.DeviceApiFactory
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +56,7 @@ enum class AudioConfigIssue {
  */
 class AudioSettingsViewModel(
     private val deviceApiFactory: DeviceApiFactory,
+    private val connectionManager: DeviceConnectionManager,
     context: Context,
     private val sourcePreferences: AudioSourcePreferenceStore,
 ) : ViewModel() {
@@ -65,6 +67,8 @@ class AudioSettingsViewModel(
         val deviceAudioStatus: String? = null,
         val switching: Boolean = false,
         val switchFailure: AudioConfigIssue? = null,
+        /** 同步组中未能切换来源的设备名，逐台提示。 */
+        val syncFailureDevices: List<String> = emptyList(),
         val configIssue: AudioConfigIssue? = null,
         /** 配置已写入、设备正在重启。 */
         val rebootPending: Boolean = false,
@@ -142,55 +146,90 @@ class AudioSettingsViewModel(
     fun selectSource(source: DeviceAudioSource) {
         val address = _uiState.value.address ?: return
         if (_uiState.value.switching) return
-        // 接收模式下 BLE / 直通共用同一份 cfg，不必为了换传输方式重启设备
-        if (!needsConfigWrite(source)) {
-            sourcePreferences.save(address, source)
-            _uiState.update { it.copy(source = source, switchFailure = null) }
-            return
-        }
-        _uiState.update { it.copy(switching = true, switchFailure = null) }
+        _uiState.update { it.copy(switching = true, switchFailure = null, syncFailureDevices = emptyList()) }
         viewModelScope.launch {
-            val api = deviceApiFactory.create(address)
-            val responseCode = runCatching { api.postConfig(configFor(source)).code }.getOrNull()
-            val accepted = responseCode != null && responseCode in 200..299
-            val failure = when {
-                accepted -> null
-                responseCode == HTTP_UNAUTHORIZED || responseCode == HTTP_FORBIDDEN ->
-                    AudioConfigIssue.PinLocked
-                responseCode == null -> AudioConfigIssue.Unreachable
-                else -> AudioConfigIssue.Generic
+            // 多灯同步时每台都要写来源配置：只写当前设备，另一台会停留在
+            // 麦克风模式（test41 回归）。当前设备优先，其余在线设备逐台写，
+            // 每台按自己机型写麦克风类型，失败逐台提示。
+            val online = connectionManager.allDevicesWithState.value.filter { it.isOnline }
+            val targets = (online.filter { it.device.address == address } +
+                online.filter { it.device.address != address })
+                .distinctBy { it.device.macAddress }
+                .ifEmpty { emptyList() }
+            val failures = mutableListOf<String>()
+            var currentFailure: AudioConfigIssue? = null
+            var currentAccepted = false
+            if (targets.isEmpty()) {
+                val issue = writeSource(address, source, product)
+                currentAccepted = issue == null
+                currentFailure = issue
+                if (currentAccepted) sourcePreferences.save(address, source)
+            } else {
+                for (target in targets) {
+                    val targetAddress = target.device.address
+                    val targetProduct = if (targetAddress == address) {
+                        product
+                    } else {
+                        runCatching { deviceApiFactory.create(targetAddress).getInfo().body?.product }
+                            .getOrNull()
+                    }
+                    val issue = writeSource(targetAddress, source, targetProduct)
+                    if (issue == null) {
+                        sourcePreferences.save(targetAddress, source)
+                        if (targetAddress == address) currentAccepted = true
+                    } else {
+                        val name = target.device.customName.ifBlank {
+                            target.device.originalName.ifBlank { targetAddress }
+                        }
+                        failures += name
+                        if (targetAddress == address) currentFailure = issue
+                    }
+                }
             }
-            if (accepted) {
-                sourcePreferences.save(address, source)
+            if (currentAccepted) {
                 receivesNetworkAudio = source != DeviceAudioSource.DEVICE
                 if (source == DeviceAudioSource.DEVICE) currentDmType = deviceDmType()
             }
             _uiState.update {
                 it.copy(
                     switching = false,
-                    switchFailure = failure,
-                    // 写入完整音频配置成功后，之前的配置不完整提示随之消失
-                    configIssue = if (accepted) null else it.configIssue,
+                    switchFailure = currentFailure,
+                    syncFailureDevices = failures,
+                    configIssue = if (currentAccepted) null else it.configIssue,
                     rebootPending = false,
-                    source = if (accepted) source else it.source,
+                    source = if (currentAccepted) source else it.source,
                 )
             }
         }
     }
 
-    private fun needsConfigWrite(source: DeviceAudioSource): Boolean = when (source) {
-        DeviceAudioSource.DEVICE -> receivesNetworkAudio != false || currentDmType != deviceDmType()
-        DeviceAudioSource.BLE, DeviceAudioSource.PLAYBACK -> receivesNetworkAudio != true
+    /** 给单台设备写音频来源配置，成功返回 null。 */
+    private suspend fun writeSource(
+        address: String,
+        source: DeviceAudioSource,
+        targetProduct: String?,
+    ): AudioConfigIssue? {
+        val api = deviceApiFactory.create(address)
+        val responseCode = runCatching { api.postConfig(configFor(source, targetProduct)).code }.getOrNull()
+        return when {
+            responseCode != null && responseCode in 200..299 -> null
+            responseCode == HTTP_UNAUTHORIZED || responseCode == HTTP_FORBIDDEN -> AudioConfigIssue.PinLocked
+            responseCode == null -> AudioConfigIssue.Unreachable
+            else -> AudioConfigIssue.Generic
+        }
     }
 
-    private fun deviceDmType(): Int = if (product == PRODUCT_G01) DM_TYPE_ANALOG else DM_TYPE_ES7210
+    private fun deviceDmType(): Int = dmTypeFor(product)
 
-    private fun configFor(source: DeviceAudioSource): WledConfig {
+    private fun dmTypeFor(targetProduct: String?): Int =
+        if (targetProduct == PRODUCT_G01) DM_TYPE_ANALOG else DM_TYPE_ES7210
+
+    private fun configFor(source: DeviceAudioSource, targetProduct: String?): WledConfig {
         val audio = if (source == DeviceAudioSource.DEVICE) {
             AudioReactiveConfig(
                 enabled = true,
-                digitalmic = DigitalMicConfig(type = deviceDmType()),
-                analogmic = if (product == PRODUCT_G01) AnalogMicConfig(pin = G01_MIC_PIN) else null,
+                digitalmic = DigitalMicConfig(type = dmTypeFor(targetProduct)),
+                analogmic = if (targetProduct == PRODUCT_G01) AnalogMicConfig(pin = G01_MIC_PIN) else null,
                 sync = AudioSyncConfig(port = AUDIO_SYNC_PORT, mode = SYNC_MODE_SEND),
             )
         } else {
