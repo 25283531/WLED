@@ -45,6 +45,7 @@ jobs:
           fi
 
       - name: Unit tests
+        timeout-minutes: 15
         run: ./gradlew :app:testDebugUnitTest :shared:testAndroidHostTest --continue
 
       - name: Build debug APK (可直接安装)

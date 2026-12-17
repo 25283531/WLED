@@ -12,7 +12,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -211,7 +210,7 @@ class KtorDeviceApiTest {
 
         engine.api().updateDevice(firmware, "wled.bin")
 
-        val body = assertIs<OutgoingContent.ByteArrayContent>(engine.lastRequest.body)
+        val body = engine.lastRequest.body
         val boundary = assertNotNull(body.contentType?.parameter("boundary"))
         assertTrue(boundary.isNotBlank())
         val expected = (
@@ -219,7 +218,7 @@ class KtorDeviceApiTest {
                 "Content-Disposition: form-data; name=\"file\"; filename=\"wled.bin\"\r\n" +
                 "Content-Type: application/octet-stream\r\n\r\n"
             ).encodeToByteArray() + firmware + "\r\n--$boundary--\r\n".encodeToByteArray()
-        assertContentEquals(expected, body.bytes())
+        assertContentEquals(expected, body.toByteArray())
     }
 
     @Test

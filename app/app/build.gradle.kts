@@ -233,4 +233,7 @@ tasks.withType<Test>().configureEach {
     testLogging {
         events("passed", "skipped", "failed")
     }
+    // 防挂死：单个测试超过 60 秒直接失败并报出类名，避免 CI 静默卡到 job 超时
+    systemProperty("junit.jupiter.execution.timeout.default", "60s")
+    systemProperty("junit.jupiter.execution.timeout.testable.method.default", "60s")
 }
