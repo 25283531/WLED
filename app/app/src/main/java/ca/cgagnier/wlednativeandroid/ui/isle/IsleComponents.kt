@@ -296,7 +296,7 @@ fun IsleSlider(
 /**
  * 灯效封面。
  *
- * 直接播放打包在 assets 里的 GIF 动图（`assets/effect_previews/<effectId>.gif`），
+ * 直接播放打包在 assets 里的 GIF 动图（`assets/effect_previews/<effectId>.webp`），
  * 文件按**效果 id** 命名，与 `seg.fx` 一一对应，不存在"名字对、图不对"的可能。
  */
 @Composable

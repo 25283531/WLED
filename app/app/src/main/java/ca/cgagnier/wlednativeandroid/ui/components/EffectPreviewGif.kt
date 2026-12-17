@@ -34,7 +34,7 @@ private const val PREVIEW_ASSET_DIR = "effect_previews"
  * 颜色再按 S 形铺满矩阵，所以看到的是整块光栅而不是一条线。
  * 预览图与具体硬件解耦，这里只负责播放。
  *
- * @param assetName `assets/effect_previews/<assetName>.gif` 的文件名（不含扩展名）；null 时显示占位块。
+ * @param assetName `assets/effect_previews/<assetName>.webp` 的文件名（不含扩展名）；null 时显示占位块。
  */
 @Composable
 fun EffectPreviewGif(
@@ -86,7 +86,7 @@ fun EffectPreviewGif(
  * 设备页的灯体外观也要播放同一套预览动图，因此对该模块内可见。
  */
 internal fun loadPreviewDrawable(context: Context, assetName: String): Drawable? {
-    val path = "$PREVIEW_ASSET_DIR/$assetName.gif"
+    val path = "$PREVIEW_ASSET_DIR/$assetName.webp"
     return runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val source = android.graphics.ImageDecoder.createSource(context.assets, path)

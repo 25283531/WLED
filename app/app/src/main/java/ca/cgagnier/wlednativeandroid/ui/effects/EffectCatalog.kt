@@ -21,7 +21,7 @@ enum class EffectMood { AURORA, MUSIC, TEXT }
  * @property category 见 [EffectCategory]。
  * @property mood 律动胶囊的分组，见 [EffectMood]。
  * @property isPopular 是否列入「常用」。
- * @property preview 预览 GIF 的资源名（assets/effect_previews/<preview>.gif），即效果 id。
+ * @property preview 预览 GIF 的资源名（assets/effect_previews/<preview>.webp），即效果 id。
  * @property defaultSpeed 点选该灯效时下发的默认速度（0..255）。
  * @property defaultIntensity 点选该灯效时下发的默认强度（0..255）。
  * @property defaultPalette 默认调色板的固件名，运行时经 [PaletteCatalog] 反查 id。
