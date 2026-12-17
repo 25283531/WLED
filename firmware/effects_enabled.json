@@ -508,5 +508,65 @@
   "fx": "FX_MODE_AUDIOSOLUTION",
   "name": "Audio Solution",
   "fn": null
+ },
+ {
+  "idx": 85,
+  "fx": "FX_MODE_CYL_NEON_VORTEX",
+  "name": "Cyl Neon Vortex",
+  "fn": null
+ },
+ {
+  "idx": 86,
+  "fx": "FX_MODE_CYL_LAVA_LAMP",
+  "name": "Cyl Lava Lamp",
+  "fn": null
+ },
+ {
+  "idx": 87,
+  "fx": "FX_MODE_CYL_CYBER_RINGS",
+  "name": "Cyl Cyber Rings",
+  "fn": null
+ },
+ {
+  "idx": 88,
+  "fx": "FX_MODE_CYL_SUNRISE_HALO",
+  "name": "Cyl Sunrise Halo",
+  "fn": null
+ },
+ {
+  "idx": 89,
+  "fx": "FX_MODE_CYL_OCEAN_WAVE",
+  "name": "Cyl Ocean Wave",
+  "fn": null
+ },
+ {
+  "idx": 90,
+  "fx": "FX_MODE_CYL_DOUBLE_HELIX",
+  "name": "Cyl Double Helix",
+  "fn": null
+ },
+ {
+  "idx": 91,
+  "fx": "FX_MODE_CYL_HOURGLASS",
+  "name": "Cyl Hourglass",
+  "fn": null
+ },
+ {
+  "idx": 92,
+  "fx": "FX_MODE_CYL_LIGHTHOUSE",
+  "name": "Cyl Lighthouse",
+  "fn": null
+ },
+ {
+  "idx": 93,
+  "fx": "FX_MODE_CYL_NEON_RAIN",
+  "name": "Cyl Neon Rain",
+  "fn": null
+ },
+ {
+  "idx": 94,
+  "fx": "FX_MODE_CYL_SONIC_TORNADO",
+  "name": "Cyl Sonic Tornado",
+  "fn": null
  }
 ]

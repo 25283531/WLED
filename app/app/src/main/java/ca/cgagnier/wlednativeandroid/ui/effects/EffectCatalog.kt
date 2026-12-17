@@ -135,6 +135,16 @@ object EffectCatalog {
         EffectInfo(82, "Bass Lava", "低频熔岩", EffectCategory.ONE_D, EffectMood.MUSIC, 100, 160, "Colors Only", listOf(0xFFA523, 0xA50E1C, 0x1A083A), false, "82"),
         EffectInfo(83, "Spectrum Lamp", "频谱灯", EffectCategory.ONE_D, EffectMood.MUSIC, 128, 170, "Colors Only", listOf(0xFF4020, 0x20FF80, 0x4060FF), false, "83"),
         EffectInfo(84, "Audio Solution", "音律溶液", EffectCategory.ONE_D, EffectMood.MUSIC, 128, 160, "Colors Only", listOf(0x00F5FF, 0xF5A623, 0x1A083A), false, "84"),
+        EffectInfo(85, "Cyl Neon Vortex", "霓虹流光旋涡", EffectCategory.TWO_D, EffectMood.AURORA, 110, 140, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, null),
+        EffectInfo(86, "Cyl Lava Lamp", "日落熔岩灯", EffectCategory.TWO_D, EffectMood.AURORA, 70, 140, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, null),
+        EffectInfo(87, "Cyl Cyber Rings", "赛博脉冲光环", EffectCategory.TWO_D, EffectMood.MUSIC, 120, 130, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, null),
+        EffectInfo(88, "Cyl Sunrise Halo", "晨曦破晓渐变", EffectCategory.TWO_D, EffectMood.AURORA, 50, 128, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, null),
+        EffectInfo(89, "Cyl Ocean Wave", "海浪极光幕", EffectCategory.TWO_D, EffectMood.AURORA, 90, 140, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, null),
+        EffectInfo(90, "Cyl Double Helix", "双螺旋星轨", EffectCategory.TWO_D, EffectMood.AURORA, 100, 150, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, null),
+        EffectInfo(91, "Cyl Hourglass", "沙漏流金", EffectCategory.TWO_D, EffectMood.AURORA, 90, 128, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, null),
+        EffectInfo(92, "Cyl Lighthouse", "灯塔探照扫光", EffectCategory.TWO_D, EffectMood.AURORA, 85, 110, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, null),
+        EffectInfo(93, "Cyl Neon Rain", "霓虹雨瀑", EffectCategory.TWO_D, EffectMood.AURORA, 130, 150, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, null),
+        EffectInfo(94, "Cyl Sonic Tornado", "音波能量柱", EffectCategory.TWO_D, EffectMood.MUSIC, 110, 180, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, null),
     )
 
     private val byId: Map<Int, EffectInfo> = all.associateBy { it.id }

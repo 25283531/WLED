@@ -242,7 +242,18 @@ extern byte realtimeMode;           // used in getMappedPixelIndex()
 #define FX_MODE_BASSLAVA 82
 #define FX_MODE_SPECTRUMLAMP 83
 #define FX_MODE_AUDIOSOLUTION 84
-#define MODE_COUNT                     85
+// 通用圆柱专有灯效（全百分比自适应坐标系，兼容 C01 9x23 / G01 17x21 及任意圆柱矩阵，ID 85..94）
+#define FX_MODE_CYL_NEON_VORTEX          85  // 霓虹流光旋涡 (Govee 风格)
+#define FX_MODE_CYL_LAVA_LAMP            86  // 日落熔岩灯 (Govee 风格)
+#define FX_MODE_CYL_CYBER_RINGS          87  // 赛博脉冲光环 (Govee 风格 / 支持律动)
+#define FX_MODE_CYL_SUNRISE_HALO         88  // 晨曦破晓渐变 (Govee 风格)
+#define FX_MODE_CYL_OCEAN_WAVE           89  // 海浪极光幕 (Govee 风格)
+#define FX_MODE_CYL_DOUBLE_HELIX         90  // 双螺旋星轨 (原创)
+#define FX_MODE_CYL_HOURGLASS            91  // 沙漏流金 (原创)
+#define FX_MODE_CYL_LIGHTHOUSE           92  // 灯塔探照扫光 (原创)
+#define FX_MODE_CYL_NEON_RAIN            93  // 霓虹雨瀑 (原创)
+#define FX_MODE_CYL_SONIC_TORNADO        94  // 音波能量柱 (原创 / 支持律动)
+#define MODE_COUNT                     95
 
 
 #define TRANSITION_FADE            0x00  // universal

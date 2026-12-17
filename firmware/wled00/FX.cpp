@@ -5515,6 +5515,1003 @@ void mode_audiosolution(void) {
 static const char _data_FX_MODE_AUDIOSOLUTION[] PROGMEM = "Audio Solution@;;!;2";
 // AI: end
 
+// =============================================================================
+// 通用圆柱灯专有灯效套件（10 款，FX ID 85..94）
+// 适用设备：所有圆柱形 2D 矩阵灯具，包括但不限于：
+//   - G01 (ESP32-C3-MINI-1U, 17 列 × 21 行 = 357 颗 WS2812B)
+//   - C01 (ESP32-S3,          9 列 × 23 行 = 207 颗 WS2812B)
+//   - 未来任意 SEG_W × SEG_H 圆柱矩阵灯具
+//
+// 核心通用设计原则：
+//   1. 零硬编码行列数：所有高度、宽度、拖尾、水花、横梁间距均采用归一化百分比坐标系
+//      - 横向（圆周）：ux = cylAngleX(x, cols) ∈ [0..255]（对应 0%..100% 圆周，x % cols 闭环无接缝）
+//      - 纵向（高度）：posY = cylPosY(y, rows) ∈ [0..255]（0 = 物理底部 0%，255 = 物理顶部 100%）
+//   2. 窄柱防断线保护：通过 cylMinAngW(cols) 按当前列数动态保证最小角宽（>= 1 列角距），
+//      确保在 C01 (9 列) 上无闪烁断线、在 G01 (17 列) 及更密矩阵上保持细腻锐利。
+//   3. 极致轻量（ESP32-C3 / S3 通用）：100% 纯整数/定点运算（零 float/double），
+//      动态按 SEG_W 分配极小堆内存（多数灯效为 0 字节），单核 160MHz 轻松高帧率运行。
+//   4. 功耗与调色板兼容：上下端 lumiGuard() 柔光收边 + LUMI_MAXV 限幅；
+//      pal == 0 呈现专属调校配色，pal != 0 自动跟随用户所选 WLED 调色板。
+// =============================================================================
+
+// ---------- 通用圆柱百分比坐标辅助函数 ----------
+
+// 柱面水平坐标取模闭环（对任意列数 cols 无缝衔接首尾列）
+static inline uint16_t cylWrapX(int16_t x, uint16_t cols) {
+  int16_t r = x % (int16_t)cols;
+  return (uint16_t)(r < 0 ? r + (int16_t)cols : r);
+}
+
+// 将列号 x (0..cols-1) 映射为 0..255 圆周百分比方位角（0%..100% 闭环无接缝）
+static inline uint8_t cylAngleX(int16_t x, uint16_t cols) {
+  uint16_t wx = cylWrapX(x, cols);
+  return (uint8_t)(((uint32_t)wx * 256U) / cols);
+}
+
+// 将物理行号 y (0=顶 .. rows-1=底) 映射为 0..255 归一化高度百分比（0=柱底, 255=柱顶）
+static inline uint8_t cylPosY(uint16_t y, uint16_t rows) {
+  if (rows <= 1) return 128;
+  return (uint8_t)(((uint32_t)(rows - 1 - y) * 255U) / (rows - 1));
+}
+
+// 按当前列数计算最小安全角半宽，避免窄柱（如 C01 9 列）出现细线漏采样闪烁
+static inline uint8_t cylMinAngW(uint16_t cols, uint8_t desiredW) {
+  uint16_t step = (256U + cols - 1U) / cols; // 单列圆周角跨度（9 列约 29，17 列约 16）
+  uint16_t minW = step + 4U;
+  if (minW > 96U) minW = 96U;
+  return (desiredW < minW) ? (uint8_t)minW : desiredW;
+}
+
+// 统一取色：pal != 0 时跟随用户所选 WLED 调色板，否则使用专属默认色
+static inline uint32_t cylColor(uint8_t idx, uint32_t defaultRGB, uint8_t bri = 255) {
+  if (SEGMENT.palette != 0) {
+    return SEGMENT.color_from_palette(idx, false, PALETTE_SOLID_WRAP, 0, bri);
+  }
+  if (bri == 255) return defaultRGB;
+  CRGB c(defaultRGB);
+  c.nscale8(bri);
+  return ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) | c.b;
+}
+
+// 快速饱和叠加两个 CRGB
+static inline void cylAddColor(CRGB &dst, const CRGB &src) {
+  dst.r = qadd8(dst.r, src.r);
+  dst.g = qadd8(dst.g, src.g);
+  dst.b = qadd8(dst.b, src.b);
+}
+
+// =============================================================================
+// 1. 霓虹流光旋涡 (Govee Table Lamp 2 宣传页经典霓虹螺旋流光风格)
+//    ID: 85 | FX_MODE_CYL_NEON_VORTEX
+//    3 条高饱和度霓虹丝带按圆周百分比 360° 无缝螺旋上升，交叉处呈现高亮通透辉光
+// =============================================================================
+void mode_cyl_neon_vortex(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 16 + (SEGMENT.speed >> 2);
+  const uint8_t phase = (uint8_t)((now * spd) >> 9);
+  const uint8_t lift  = (uint8_t)((now * (spd + 10)) >> 10);
+  // 丝带角宽（百分比）并按当前列数保底防断线
+  const uint8_t bandW  = cylMinAngW(cols, (uint8_t)(28 + (SEGMENT.intensity >> 3)));
+  const uint8_t bandWC = cylMinAngW(cols, (uint8_t)(bandW > 6 ? bandW - 6 : bandW));
+  const uint8_t twist  = 64 + (SEGMENT.custom1 >> 1);
+
+  const uint32_t c0 = 0x00F0FF, c1 = 0xFF1E9C, c2 = 0x7A2BFF, c3 = 0xFF6B2B;
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    const uint8_t swirl = (uint8_t)(((uint16_t)posY * twist) >> 7);
+    const uint8_t cA = (uint8_t)(swirl + phase);
+    const uint8_t cB = (uint8_t)(swirl + phase + 85);
+    const uint8_t cC = (uint8_t)(swirl - (phase >> 1) + 170);
+
+    const uint8_t hueA = (uint8_t)(posY + lift);
+    const uint8_t hueB = (uint8_t)(posY + lift + 96);
+    const uint8_t hueC = (uint8_t)(255 - posY + (lift >> 1));
+
+    const uint32_t colA = cylColor(hueA, lumiRamp4(c0, c1, c2, c3, hueA));
+    const uint32_t colB = cylColor(hueB, lumiRamp4(c1, c2, c3, c0, hueB));
+    const uint32_t colC = cylColor(hueC, lumiRamp4(c2, c0, c1, c3, hueC));
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      const uint8_t dA = lumiWrapD(ax, cA);
+      const uint8_t dB = lumiWrapD(ax, cB);
+      const uint8_t dC = lumiWrapD(ax, cC);
+
+      uint8_t gA = (dA < bandW)  ? (uint8_t)(255 - ((uint16_t)dA * 255U) / bandW)  : 0;
+      uint8_t gB = (dB < bandW)  ? (uint8_t)(255 - ((uint16_t)dB * 255U) / bandW)  : 0;
+      uint8_t gC = (dC < bandWC) ? (uint8_t)(255 - ((uint16_t)dC * 255U) / bandWC) : 0;
+      gA = scale8(gA, gA);
+      gB = scale8(gB, gB);
+      gC = scale8(scale8(gC, gC), 180);
+
+      CRGB px(4, 2, 12);
+      if (gA) { CRGB t(colA); t.nscale8(gA); cylAddColor(px, t); }
+      if (gB) { CRGB t(colB); t.nscale8(gB); cylAddColor(px, t); }
+      if (gC) { CRGB t(colC); t.nscale8(gC); cylAddColor(px, t); }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_NEON_VORTEX[] PROGMEM = "Cyl Neon Vortex@Speed,Glow Width,Twist;;!;2;sx=110,ix=140,c1=128";
+
+
+// =============================================================================
+// 2. 日落熔岩灯 (Govee 圆柱灯经典暖色熔岩/液态光球风格)
+//    ID: 86 | FX_MODE_CYL_LAVA_LAMP
+//    3–5 个浮力熔岩球在归一化柱面坐标 (0..255 × 0..255) 中自然融合、升降与环绕漂移
+// =============================================================================
+void mode_cyl_lava_lamp(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 8 + (SEGMENT.speed >> 3);
+  const uint16_t t = (uint16_t)((now * spd) >> 10);
+
+  const uint8_t blobCount = 3 + (uint8_t)(((uint16_t)SEGMENT.intensity * 2U) / 255U);
+  const uint8_t warmth = SEGMENT.custom1;
+
+  uint8_t bx[5], by[5];
+  static const uint8_t kRateX[5] = { 3, 5, 2, 4, 6 };
+  static const uint8_t kRateY[5] = { 5, 3, 7, 4, 6 };
+  static const uint8_t kOffX[5]  = { 0, 52, 118, 180, 224 };
+  static const uint8_t kOffY[5]  = { 20, 95, 165, 45, 210 };
+
+  for (uint8_t i = 0; i < blobCount; i++) {
+    bx[i] = (uint8_t)((t * kRateX[i]) / 4 + kOffX[i]);
+    uint8_t s = sin8_t((uint8_t)((t * kRateY[i]) / 3 + kOffY[i]));
+    by[i] = 28 + scale8(s, 198); // 11%..89% 柱高区间内浮沉
+  }
+
+  const uint32_t cDeep = 0x2A0412;
+  const uint32_t cRed  = 0xD91A2A;
+  const uint32_t cOrg  = 0xFF5A14;
+  const uint32_t cGold = 0xFFB82E;
+  const uint32_t cCore = (warmth > 128) ? 0xFFE690 : 0xFF70B8;
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      uint16_t field = 0;
+
+      for (uint8_t i = 0; i < blobCount; i++) {
+        uint16_t dx = lumiWrapD(ax, bx[i]);
+        int16_t  dy = (int16_t)posY - (int16_t)by[i];
+        if (dy < 0) dy = -dy;
+        uint32_t d2 = (uint32_t)(dx * dx) + (uint32_t)(dy * dy);
+        field += (uint16_t)(110000UL / (d2 + 420UL));
+      }
+
+      uint8_t level = (field > 255) ? 255 : (uint8_t)field;
+      uint8_t colorIdx = (level < 48) ? (uint8_t)(level >> 1) : level;
+      uint32_t rgb = cylColor(colorIdx, lumiRamp5(cDeep, cRed, cOrg, cGold, cCore, colorIdx));
+
+      CRGB px(rgb);
+      uint8_t lum = (level < 45) ? (uint8_t)(40 + level) : qadd8(85, scale8(level - 45, 195));
+      px.nscale8(scale8(lum, guard));
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_LAVA_LAMP[] PROGMEM = "Cyl Lava Lamp@Speed,Blobs,Warmth;;!;2;sx=70,ix=140,c1=128";
+
+
+// =============================================================================
+// 3. 赛博脉冲光环 (Govee 宣传页叠层光环 + 律动脉冲风格)
+//    ID: 87 | FX_MODE_CYL_CYBER_RINGS
+//    光环位置、前沿宽度、尾焰长度及 360° 倾斜幅度全部按高度百分比计算，支持音频节拍加速
+// =============================================================================
+void mode_cyl_cyber_rings(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  struct RingState {
+    uint32_t pos[4];   // Q8.8 (280<<8 超 uint16 上限，必须 32 位) 归一化高度百分比 (0..255<<8)
+    uint8_t  hue[4];
+    uint8_t  active[4];
+    uint8_t  spawnCool;
+    uint32_t lastMs;
+  };
+  if (!SEGENV.allocateData(sizeof(RingState))) FX_FALLBACK_STATIC;
+  RingState *st = reinterpret_cast<RingState*>(SEGENV.data);
+
+  const uint32_t now = strip.now;
+  if (SEGENV.call == 0) {
+    for (uint8_t i = 0; i < 4; i++) {
+      st->pos[i] = (uint32_t)i * (64U << 8);
+      st->hue[i] = (uint8_t)(i * 64);
+      st->active[i] = 1;
+    }
+    st->spawnCool = 0;
+    st->lastMs = now;
+  }
+
+  uint16_t dt = (uint16_t)(now - st->lastMs);
+  st->lastMs = now;
+  if (dt > 50) dt = 50;
+
+  uint8_t peakHit = 0;
+  uint8_t volBoost = 0;
+  if (um_data_t *um = getAudioData()) {
+    if (um->u_data[3]) peakHit = *(uint8_t*)um->u_data[3];
+    if (um->u_data[0]) {
+      int v = (int)(*(float*)um->u_data[0]);
+      if (v > 0) volBoost = (v > 255) ? 255 : (uint8_t)v;
+    }
+  }
+
+  const uint8_t maxRings = 2 + (uint8_t)(((uint16_t)SEGMENT.intensity * 2U) / 255U);
+  const uint16_t stepY = (uint16_t)(((uint32_t)(18 + (SEGMENT.speed >> 1) + (volBoost >> 2)) * dt) >> 1);
+  const uint8_t tiltAmp = (uint8_t)(SEGMENT.custom1 >> 3); // 0..12% 柱高倾斜波幅
+  const uint8_t tiltPhase = (uint8_t)(now >> 4);
+
+  if (st->spawnCool > 0) st->spawnCool--;
+
+  for (uint8_t i = 0; i < maxRings; i++) {
+    if (st->active[i]) {
+      uint32_t np = (uint32_t)st->pos[i] + stepY;
+      if (np >= (280UL << 8)) {
+        st->pos[i] = 0;
+        st->hue[i] = (uint8_t)(st->hue[i] + 53 + prng.random8(32));
+      } else {
+        st->pos[i] = np;
+      }
+    } else if (peakHit && st->spawnCool == 0) {
+      st->active[i] = 1;
+      st->pos[i] = 0;
+      st->hue[i] = (uint8_t)(now >> 5);
+      st->spawnCool = 8;
+    }
+  }
+
+  const uint32_t c0 = 0x00D8FF, c1 = 0x8A2BE2, c2 = 0xFF1493, c3 = 0x00FFA8;
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      int16_t tilt = (((int16_t)sin8_t((uint8_t)(ax + tiltPhase)) - 128) * (int16_t)tiltAmp) >> 7;
+      int16_t effY = (int16_t)posY + tilt;
+
+      CRGB px(2, 4, 10);
+      for (uint8_t i = 0; i < maxRings; i++) {
+        if (!st->active[i]) continue;
+        int16_t ry = (int16_t)(st->pos[i] >> 8);
+        int16_t dy = ry - effY;
+
+        uint8_t bri = 0;
+        if (dy >= -14 && dy <= 0) {          // 前沿约占 5.5% 柱高
+          bri = (uint8_t)(255 - ((-dy) * 255) / 14);
+        } else if (dy > 0 && dy < 52) {      // 尾焰约占 20% 柱高
+          uint8_t k = (uint8_t)(255 - ((uint16_t)dy * 255U) / 52U);
+          bri = scale8(k, k);
+        }
+
+        if (bri > 0) {
+          uint8_t cIdx = (uint8_t)(st->hue[i] + (ax >> 3));
+          CRGB rc(cylColor(cIdx, lumiRamp4(c0, c1, c2, c3, cIdx)));
+          rc.nscale8(bri);
+          cylAddColor(px, rc);
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_CYBER_RINGS[] PROGMEM = "Cyl Cyber Rings@Speed,Ring Count,Tilt;;!;2v;sx=120,ix=130,c1=100";
+
+
+// =============================================================================
+// 4. 晨曦破晓渐变 (Govee 招牌日出/日落治愈系氛围渐层)
+//    ID: 88 | FX_MODE_CYL_SUNRISE_HALO
+//    全百分比高度渐变与 360° 环形地平线光晕，任意尺寸圆柱呈现一致的日出氛围比例
+// =============================================================================
+void mode_cyl_sunrise_halo(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 6 + (SEGMENT.speed >> 4);
+  const uint8_t tSlow = (uint8_t)((now * spd) >> 10);
+  const uint8_t tRot  = (uint8_t)((now * (spd + 4)) >> 9);
+
+  const int16_t baseHorizon = 60 + ((int16_t)SEGMENT.intensity >> 1);
+  const int16_t breath = ((int16_t)sin8_t(tSlow) - 128) >> 3;
+  const uint8_t shimmerAmp = SEGMENT.custom1 >> 3;
+
+  const uint32_t c0 = 0xFF6A1A, c1 = 0xFF9E44, c2 = 0xFFD488, c3 = 0xC86DD7, c4 = 0x1D3A8A;
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      int16_t wave = (((int16_t)sin8_t((uint8_t)(ax + tRot)) - 128) * (int16_t)(8 + shimmerAmp)) >> 7;
+      int16_t wave2 = (((int16_t)cos8_t((uint8_t)((ax << 1) - (tRot >> 1))) - 128) * (int16_t)shimmerAmp) >> 8;
+
+      int16_t relY = (int16_t)posY - (baseHorizon + breath) + 128 + wave + wave2;
+      if (relY < 0) relY = 0;
+      if (relY > 255) relY = 255;
+
+      uint32_t rgb = cylColor((uint8_t)relY, lumiRamp5(c0, c1, c2, c3, c4, (uint8_t)relY));
+      CRGB px(rgb);
+
+      int16_t distH = (int16_t)posY - (baseHorizon + breath + (wave >> 1));
+      if (distH < 0) distH = -distH;
+      if (distH < 44) { // 地平线光晕占约 17% 柱高
+        uint8_t halo = (uint8_t)(255 - ((uint16_t)distH * 255U) / 44U);
+        halo = scale8(scale8(halo, halo), 90);
+        CRGB glow(0xFFE8B0);
+        glow.nscale8(halo);
+        cylAddColor(px, glow);
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_SUNRISE_HALO[] PROGMEM = "Cyl Sunrise Halo@Speed,Horizon,Shimmer;;!;2;sx=50,ix=128,c1=120";
+
+
+// =============================================================================
+// 5. 海浪极光幕 (Govee 深海/波浪环绕宣传页风格)
+//    ID: 89 | FX_MODE_CYL_OCEAN_WAVE
+//    双层 360° 百分比海浪实时计算，无列数上限限制，适配 C01/G01 及任意宽度灯柱
+// =============================================================================
+void mode_cyl_ocean_wave(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 12 + (SEGMENT.speed >> 3);
+  const uint8_t t1 = (uint8_t)((now * spd) >> 8);
+  const uint8_t t2 = (uint8_t)((now * (spd + 7)) >> 9);
+
+  const uint8_t amp  = 24 + (SEGMENT.intensity >> 2); // 浪高占柱高 9%..34%
+  const uint8_t foam = SEGMENT.custom1;
+
+  const uint32_t cAbyss = 0x021238;
+  const uint32_t cDeep  = 0x0044AA;
+  const uint32_t cTeal  = 0x00B8C8;
+  const uint32_t cAqua  = 0x40FFD4;
+  const uint32_t cFoam  = 0xD8FFFF;
+
+  // 外层按列循环，每列只算一次浪峰高度，零固定数组上限，支持任意列数 cols
+  for (uint16_t x = 0; x < cols; x++) {
+    const uint8_t ax = cylAngleX(x, cols);
+    int16_t w1 = (((int16_t)sin8_t((uint8_t)(ax + t1)) - 128) * (int16_t)amp) >> 7;
+    int16_t w2 = (((int16_t)cos8_t((uint8_t)((ax << 1) - t2)) - 128) * (int16_t)(amp >> 1)) >> 7;
+    int16_t h1 = 132 + w1 + (w2 >> 1);
+    int16_t h2 = 104 - (w1 >> 1) + w2;
+    uint8_t c1H = (h1 < 20) ? 20 : ((h1 > 235) ? 235 : (uint8_t)h1);
+    uint8_t c2H = (h2 < 20) ? 20 : ((h2 > 235) ? 235 : (uint8_t)h2);
+    const uint8_t topH = (c1H > c2H) ? c1H : c2H;
+
+    for (uint16_t y = 0; y < rows; y++) {
+      const uint8_t posY = cylPosY(y, rows);
+      const uint8_t guard = lumiGuard(posY);
+
+      CRGB px(0, 0, 0);
+      if (posY <= topH) {
+        uint8_t depth = topH - posY;
+        uint8_t waterIdx = (depth < 160) ? (uint8_t)(255 - ((uint16_t)depth * 255U) / 160U) : 0;
+        uint8_t ripple = sin8_t((uint8_t)((ax << 1) + posY - t1)) >> 4;
+        waterIdx = qadd8(waterIdx, ripple);
+
+        uint32_t rgb = cylColor(waterIdx, lumiRamp4(cAbyss, cDeep, cTeal, cAqua, waterIdx));
+        px = CRGB(rgb);
+
+        if (depth < 20 && foam > 10) { // 浪峰泡沫带约占 8% 柱高
+          uint8_t f = (uint8_t)(255 - ((uint16_t)depth * 255U) / 20U);
+          f = scale8(scale8(f, f), foam);
+          CRGB fc(cFoam);
+          fc.nscale8(f);
+          cylAddColor(px, fc);
+        }
+      } else {
+        uint8_t above = posY - topH;
+        if (above < 56) {
+          uint8_t glow = (uint8_t)(255 - ((uint16_t)above * 255U) / 56U);
+          glow = scale8(scale8(glow, glow), 96);
+          CRGB mist(cylColor(180, cTeal));
+          mist.nscale8(glow);
+          px = mist;
+        } else {
+          px = CRGB(1, 5, 16);
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_OCEAN_WAVE[] PROGMEM = "Cyl Ocean Wave@Speed,Wave Height,Foam;;!;2;sx=90,ix=140,c1=140";
+
+
+// =============================================================================
+// 6. 双螺旋星轨 (原创圆柱专有灯效)
+//    ID: 90 | FX_MODE_CYL_DOUBLE_HELIX
+//    180° 双螺旋主链按列数自适应角宽，连接横梁按 20% 柱高百分比均匀分布
+// =============================================================================
+void mode_cyl_double_helix(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 12 + (SEGMENT.speed >> 3);
+  const uint8_t rot = (uint8_t)((now * spd) >> 8);
+  const uint8_t rungPulse = (uint8_t)((now * (spd + 6)) >> 9);
+  const uint8_t rungBri = SEGMENT.intensity;
+  const uint8_t twist = 100 + (SEGMENT.custom1 >> 1);
+  // 主链角半宽：窄柱（如 9 列）自动保底防断线
+  const uint8_t strandW = cylMinAngW(cols, 30);
+
+  const uint32_t colA    = cylColor(32,  0x00E5FF);
+  const uint32_t colB    = cylColor(192, 0xFF3CAC);
+  const uint32_t colRung = cylColor(112, 0xFFE29A);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    const uint8_t angA = (uint8_t)(((uint16_t)posY * twist) >> 7) + rot;
+    const uint8_t angB = (uint8_t)(angA + 128);
+
+    // 按柱高百分比布置 5 道连接横梁（每 20% 高度即 51 单位一道，带宽约 5.5% 高度）
+    uint8_t rungPhase = (uint8_t)((posY + (rungPulse >> 1)) % 51U);
+    uint8_t rungDist = (rungPhase < 26U) ? rungPhase : (uint8_t)(51U - rungPhase);
+    uint8_t rungGlow = 0;
+    if (rungDist < 10U && rungBri > 8) {
+      uint8_t band = (uint8_t)(255 - ((uint16_t)rungDist * 255U) / 10U);
+      uint8_t wave = sin8_t((uint8_t)((posY << 1) - rungPulse));
+      rungGlow = scale8(scale8(band, wave), scale8(rungBri, 175));
+    }
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      const uint8_t dA = lumiWrapD(ax, angA);
+      const uint8_t dB = lumiWrapD(ax, angB);
+
+      CRGB px(2, 3, 10);
+
+      if (dA < strandW) {
+        uint8_t g = (uint8_t)(255 - ((uint16_t)dA * 255U) / strandW);
+        g = scale8(g, g);
+        CRGB c(colA);
+        c.nscale8(g);
+        cylAddColor(px, c);
+      }
+
+      if (dB < strandW) {
+        uint8_t g = (uint8_t)(255 - ((uint16_t)dB * 255U) / strandW);
+        g = scale8(g, g);
+        CRGB c(colB);
+        c.nscale8(g);
+        cylAddColor(px, c);
+      }
+
+      if (rungGlow > 0) {
+        uint8_t bridge = sin8_t((uint8_t)(dA << 1));
+        uint8_t rb = scale8(rungGlow, 96 + (bridge >> 1));
+        CRGB rc(colRung);
+        rc.nscale8(rb);
+        cylAddColor(px, rc);
+      }
+
+      // 稀疏闪烁星尘（按归一化坐标哈希，不同分辨率密度一致）
+      uint8_t starHash = (uint8_t)(((ax >> 3) * 73 + (posY >> 3) * 137) ^ ((x + 3) * 29));
+      if (starHash > 240) {
+        uint8_t tw = sin8_t((uint8_t)((now >> 4) + starHash * 7));
+        if (tw > 180) {
+          uint8_t sb = (uint8_t)((tw - 180) * 3);
+          CRGB sc(200, 220, 255);
+          sc.nscale8(sb);
+          cylAddColor(px, sc);
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_DOUBLE_HELIX[] PROGMEM = "Cyl Double Helix@Speed,Rung Pulse,Twist;;!;2;sx=100,ix=150,c1=120";
+
+
+// =============================================================================
+// 7. 沙漏流金 (原创圆柱专有灯效)
+//    ID: 91 | FX_MODE_CYL_HOURGLASS
+//    上下腔比例、中腰位置与下落砂线宽度全百分比自适应，兼容 C01/G01 任意分辨率
+// =============================================================================
+void mode_cyl_hourglass(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint16_t spd = 10 + (SEGMENT.speed >> 3);
+  const uint16_t pauseLen = 128 + ((uint16_t)SEGMENT.custom1 << 1);
+  const uint16_t flipLen  = 256;
+  const uint16_t drainLen = 2048;
+  const uint16_t totalCycle = drainLen + pauseLen + flipLen;
+  const uint16_t phase = (uint16_t)(((now * spd) >> 6) % totalCycle);
+
+  uint8_t prog = 255;
+  bool flipping = false;
+  uint8_t flipProg = 0;
+  if (phase < drainLen) {
+    prog = (uint8_t)(((uint32_t)phase * 255UL) / drainLen);
+  } else if (phase < drainLen + pauseLen) {
+    prog = 255;
+  } else {
+    flipping = true;
+    flipProg = (uint8_t)(((uint32_t)(phase - drainLen - pauseLen) * 255UL) / flipLen);
+  }
+
+  const uint8_t swirlSpd = (uint8_t)((now * (12 + (SEGMENT.intensity >> 3))) >> 8);
+  const uint8_t streamW = cylMinAngW(cols, 18); // 窄柱保底，确保流沙光束不闪烁
+  const uint32_t cSandDark  = 0x9A4808;
+  const uint32_t cSandGold  = 0xFFB830;
+  const uint32_t cSandSpark = 0xFFF0B0;
+  const uint32_t cGlass     = 0x0A1828;
+
+  // 上腔 53%..97% 高度，下腔 3%..47% 高度
+  uint8_t topLevel = (uint8_t)(248 - (((uint16_t)prog * 112U) / 255U));
+  uint8_t botLevel = (uint8_t)(8 + (((uint16_t)prog * 112U) / 255U));
+
+  for (uint16_t y = 0; y < rows; y++) {
+    uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    if (flipping) {
+      uint8_t wavePos = flipProg;
+      uint8_t effY = (posY < wavePos) ? (255 - posY) : posY;
+      int16_t dWave = (int16_t)posY - (int16_t)wavePos;
+      if (dWave < 0) dWave = -dWave;
+      for (uint16_t x = 0; x < cols; x++) {
+        uint8_t ax = cylAngleX(x, cols);
+        CRGB px(cGlass);
+        if (effY > 136) {
+          uint8_t grain = sin8_t((uint8_t)((ax << 1) + effY + swirlSpd));
+          CRGB s(cylColor((uint8_t)(160 + (grain >> 2)), lumiRamp4(cSandDark, cSandGold, cSandSpark, cSandGold, grain)));
+          s.nscale8(scale8(180 + (grain >> 2), guard));
+          px = s;
+        }
+        if (dWave < 24) {
+          uint8_t f = (uint8_t)(255 - ((uint16_t)dWave * 255U) / 24U);
+          CRGB flash(cSandSpark);
+          flash.nscale8(scale8(f, 180));
+          cylAddColor(px, flash);
+        }
+        SEGMENT.setPixelColorXY(x, y, px);
+      }
+      continue;
+    }
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      int8_t rimWave = (int8_t)(((int16_t)sin8_t((uint8_t)((ax << 1) + swirlSpd)) - 128) >> 4);
+      CRGB px(cGlass);
+
+      int16_t topLim = (int16_t)topLevel + rimWave;
+      int16_t botLim = (int16_t)botLevel + (rimWave >> 1);
+      if (topLim > 255) topLim = 255;
+      if (botLim < 0) botLim = 0;
+
+      if (posY >= 134 && (int16_t)posY <= topLim) {
+        uint8_t shimmer = sin8_t((uint8_t)(ax * 3 - swirlSpd + (posY << 1)));
+        uint8_t cIdx = (uint8_t)(90 + (shimmer >> 1));
+        CRGB s(cylColor(cIdx, lumiRamp4(cSandDark, cSandGold, cSandSpark, cSandGold, shimmer)));
+        uint8_t lum = (posY < 156) ? 235 : (uint8_t)(150 + (shimmer >> 2));
+        s.nscale8(lum);
+        px = s;
+      } else if ((int16_t)posY <= botLim) {
+        uint8_t shimmer = sin8_t((uint8_t)((ax << 1) + swirlSpd - posY));
+        uint8_t distTop = (uint8_t)(botLim - (int16_t)posY);
+        uint8_t cIdx = (distTop < 18) ? 220 : (uint8_t)(80 + (shimmer >> 2));
+        CRGB s(cylColor(cIdx, lumiRamp4(cSandDark, cSandGold, cSandSpark, cSandGold, cIdx)));
+        uint8_t lum = (distTop < 16) ? 240 : (uint8_t)(135 + (shimmer >> 2));
+        s.nscale8(lum);
+        px = s;
+      } else if (posY > botLevel && posY < 138 && prog < 252) {
+        uint8_t streamA = (uint8_t)(swirlSpd >> 1);
+        uint8_t d1 = lumiWrapD(ax, streamA);
+        uint8_t d2 = lumiWrapD(ax, (uint8_t)(streamA + 85));
+        uint8_t d3 = lumiWrapD(ax, (uint8_t)(streamA + 170));
+        uint8_t dMin = d1 < d2 ? d1 : d2;
+        if (d3 < dMin) dMin = d3;
+
+        if (dMin < streamW) {
+          uint8_t drop = sin8_t((uint8_t)(posY * 6 + (now >> 2)));
+          uint8_t g = (uint8_t)(255 - ((uint16_t)dMin * 255U) / streamW);
+          g = scale8(g, 110 + (drop >> 1));
+          CRGB s(cylColor(200, cSandSpark));
+          s.nscale8(g);
+          cylAddColor(px, s);
+        }
+      }
+
+      // 沙漏中腰微光带（47%..55% 高度）
+      int16_t waist = (int16_t)posY - 130;
+      if (waist < 0) waist = -waist;
+      if (waist < 10) {
+        uint8_t wg = (uint8_t)(60 - waist * 6);
+        cylAddColor(px, CRGB(wg, wg, scale8(wg, 220)));
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_HOURGLASS[] PROGMEM = "Cyl Hourglass@Flow Speed,Swirl,Pause;;!;2;sx=90,ix=128,c1=100";
+
+
+// =============================================================================
+// 8. 灯塔探照扫光 (原创圆柱专有灯效)
+//    ID: 92 | FX_MODE_CYL_LIGHTHOUSE
+//    全百分比角宽与透镜剖面，柱底海平面微光按底部 11% 高度渐变，支持单/双光束
+// =============================================================================
+void mode_cyl_lighthouse(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 10 + (SEGMENT.speed >> 2);
+  const uint8_t beamAngle = (uint8_t)((now * spd) >> 8);
+  const uint8_t baseWidth = cylMinAngW(cols, (uint8_t)(22 + (SEGMENT.intensity >> 2)));
+  const bool dualBeam = (SEGMENT.custom1 >= 128);
+
+  const uint32_t cNight = 0x040C24;
+  const uint32_t cHalo  = cylColor(96,  0xFF9E2C);
+  const uint32_t cCore  = cylColor(210, 0xFFF3D0);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    int16_t dy = (int16_t)posY - 128;
+    if (dy < 0) dy = -dy;
+    uint8_t lensBoost = (uint8_t)(255 - ((uint16_t)dy * 135U) / 128U);
+    uint8_t rowWidth = qadd8(baseWidth, (uint8_t)(dy >> 3));
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      uint8_t d = lumiWrapD(ax, beamAngle);
+      if (dualBeam) {
+        uint8_t d2 = lumiWrapD(ax, (uint8_t)(beamAngle + 128));
+        if (d2 < d) d = d2;
+      }
+
+      CRGB px(cNight);
+      if (d < rowWidth) {
+        uint8_t k = (uint8_t)(255 - ((uint16_t)d * 255U) / rowWidth);
+        uint8_t k2 = scale8(k, k);
+        uint8_t coreK = scale8(k2, k);
+
+        CRGB halo(cHalo);
+        halo.nscale8(scale8(k2, lensBoost));
+        cylAddColor(px, halo);
+
+        CRGB core(cCore);
+        core.nscale8(scale8(coreK, scale8(lensBoost, LUMI_MAXV)));
+        cylAddColor(px, core);
+      }
+
+      // 柱底 11% 高度区间柔和海平面微光（不写死行数）
+      if (posY < 28) {
+        uint8_t sea = (uint8_t)(48 - ((uint16_t)posY * 48U) / 28U);
+        cylAddColor(px, CRGB(0, sea >> 1, sea));
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_LIGHTHOUSE[] PROGMEM = "Cyl Lighthouse@Rotation,Beam Width,Dual Beam;;!;2;sx=85,ix=110,c1=0";
+
+
+// =============================================================================
+// 9. 霓虹雨瀑 (原创圆柱专有灯效 — 100% 百分比自适应版)
+//    ID: 93 | FX_MODE_CYL_NEON_RAIN
+//    按实际 SEG_W 动态分配列状态，雨滴位置/尾长/柱底水花全部基于 0..255 高度百分比；
+//    触底时向 (x ± 1) % cols 环形相邻列溅射水花涟漪
+// =============================================================================
+void mode_cyl_neon_rain(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  struct RainCol {
+    int32_t  posPct;  // Q8.8 (255<<8 超 int16 上限，必须 32 位) 归一化下落进度：0=顶部(posY=255), 255<<8=底部(posY=0), <0=等待发射
+    uint8_t  speed;
+    uint8_t  hue;
+    uint8_t  splash;
+  };
+  struct RainHeader {
+    uint32_t lastMs;
+    uint16_t allocCols;
+  };
+
+  // 按实际列数动态分配（C01 9列仅占 62B，G01 17列占 110B，支持任意宽度灯柱）
+  const uint16_t activeCols = (cols <= 64) ? cols : 64;
+  const size_t needBytes = sizeof(RainHeader) + (size_t)activeCols * sizeof(RainCol);
+  if (!SEGENV.allocateData(needBytes)) FX_FALLBACK_STATIC;
+
+  RainHeader *hdr = reinterpret_cast<RainHeader*>(SEGENV.data);
+  RainCol *rc = reinterpret_cast<RainCol*>(SEGENV.data + sizeof(RainHeader));
+
+  const uint32_t now = strip.now;
+  if (SEGENV.call == 0 || hdr->allocCols != activeCols) {
+    hdr->lastMs = now;
+    hdr->allocCols = activeCols;
+    for (uint16_t x = 0; x < activeCols; x++) {
+      rc[x].posPct = -((int32_t)prng.random8(200) << 8);
+      rc[x].speed  = 90 + prng.random8(110);
+      rc[x].hue    = (uint8_t)(cylAngleX(x, activeCols) + prng.random8(32));
+      rc[x].splash = 0;
+    }
+  }
+
+  uint16_t dt = (uint16_t)(now - hdr->lastMs);
+  hdr->lastMs = now;
+  if (dt > 50) dt = 50;
+
+  // 下落速度、头长、尾长均以柱高百分比 (0..255) 表示，与实际行数完全解耦
+  const uint16_t baseSpd    = 28 + (SEGMENT.speed >> 1);
+  const uint8_t  density    = SEGMENT.intensity;
+  const uint8_t  splashGain = SEGMENT.custom1;
+  const int16_t  tailPct    = 52 + (int16_t)(density >> 2); // 拖尾占 20%..45% 柱高
+  const int16_t  headPct    = 18;                           // 彗星亮头占 ~7% 柱高
+
+  for (uint16_t x = 0; x < activeCols; x++) {
+    if (rc[x].splash > 14) rc[x].splash -= 14;
+    else rc[x].splash = 0;
+
+    // 每帧推进百分比步长 (Q8.8)
+    int16_t dPct = (int16_t)(((uint32_t)baseSpd * rc[x].speed * dt) >> 8);
+    if (dPct < 64) dPct = 64;
+    int32_t prevPos = rc[x].posPct;
+    rc[x].posPct += dPct;
+
+    // 刚好触底 (255<<8)：向 (x ± 1) % activeCols 注入 360° 环形水花
+    const int32_t hitPos = 255 << 8;
+    if (rc[x].posPct >= hitPos && prevPos < hitPos) {
+      if (splashGain > 16) {
+        rc[x].splash = qadd8(rc[x].splash, splashGain);
+        uint16_t lx = cylWrapX((int16_t)x - 1, activeCols);
+        uint16_t rx = cylWrapX((int16_t)x + 1, activeCols);
+        rc[lx].splash = qadd8(rc[lx].splash, splashGain >> 1);
+        rc[rx].splash = qadd8(rc[rx].splash, splashGain >> 1);
+      }
+    }
+
+    // 尾迹完全离开底部后重生
+    if (rc[x].posPct > ((255 + tailPct) << 8)) {
+      uint8_t maxWait = (uint8_t)(24 + ((255 - density) >> 1));
+      rc[x].posPct = -((int32_t)prng.random8(maxWait) << 8);
+      rc[x].speed  = 85 + prng.random8(120);
+      rc[x].hue    = (uint8_t)(rc[x].hue + 29 + prng.random8(48));
+    }
+  }
+
+  const uint32_t c0 = 0x00F5D4, c1 = 0x00BBF9, c2 = 0x9B5DE5, c3 = 0xF15BB5;
+
+  for (uint16_t x = 0; x < cols; x++) {
+    const uint16_t cx = cylWrapX((int16_t)x, activeCols);
+    const int16_t headDown = rc[cx].posPct >> 8; // 0=顶 .. 255=底
+    const uint32_t dropCol = cylColor(rc[cx].hue, lumiRamp4(c0, c1, c2, c3, rc[cx].hue));
+    const uint8_t sp = rc[cx].splash;
+
+    for (uint16_t y = 0; y < rows; y++) {
+      const uint8_t posY = cylPosY(y, rows);       // 255=顶 .. 0=底
+      const int16_t pixDown = 255 - (int16_t)posY; // 0=顶 .. 255=底
+      CRGB px(1, 3, 8);
+
+      // dist >= 0 表示像素位于雨滴头上方（拖尾区）
+      int16_t dist = headDown - pixDown;
+      if (dist >= -(headPct >> 1) && dist < headPct) {
+        CRGB headCol(color_blend(dropCol, 0xE8FFFF, 140));
+        uint8_t hb = (dist < 0) ? (uint8_t)(255 + (dist * 255) / (headPct >> 1)) : 255;
+        headCol.nscale8(scale8(hb, LUMI_MAXV));
+        cylAddColor(px, headCol);
+      } else if (dist >= headPct && dist <= tailPct) {
+        uint8_t k = (uint8_t)(255 - ((uint16_t)(dist - headPct) * 255U) / (uint16_t)(tailPct - headPct + 1));
+        k = scale8(k, k);
+        CRGB tc(dropCol);
+        tc.nscale8(k);
+        cylAddColor(px, tc);
+      }
+
+      // 柱底 12% 高度区间叠加 360° 环形水花溅射光晕（不写死行数）
+      if (sp > 0 && posY < 32) {
+        uint8_t sb = scale8(sp, (uint8_t)(255 - ((uint16_t)posY * 255U) / 32U));
+        CRGB sc(color_blend(dropCol, 0xD0FFFF, 100));
+        sc.nscale8(sb);
+        cylAddColor(px, sc);
+      }
+
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_NEON_RAIN[] PROGMEM = "Cyl Neon Rain@Fall Speed,Density,Splash;;!;2;sx=130,ix=150,c1=160";
+
+
+// =============================================================================
+// 10. 音波能量柱 (原创圆柱 360° 音频龙卷风，通用百分比自适应版)
+//     ID: 94 | FX_MODE_CYL_SONIC_TORNADO
+//     低频柱底 30% 冲击环 + 中频螺旋能量带（窄柱自动保底角宽）+ 高频柱顶 25% 电光冠冕
+// =============================================================================
+void mode_cyl_sonic_tornado(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  struct SonicState {
+    uint8_t  bassEnv;
+    uint8_t  midEnv;
+    uint8_t  highEnv;
+    uint16_t spinAcc;
+    uint32_t lastMs;
+  };
+  if (!SEGENV.allocateData(sizeof(SonicState))) FX_FALLBACK_STATIC;
+  SonicState *st = reinterpret_cast<SonicState*>(SEGENV.data);
+
+  const uint32_t now = strip.now;
+  if (SEGENV.call == 0) {
+    st->bassEnv = 40;
+    st->midEnv  = 40;
+    st->highEnv = 20;
+    st->spinAcc = 0;
+    st->lastMs  = now;
+  }
+
+  uint16_t dt = (uint16_t)(now - st->lastMs);
+  st->lastMs = now;
+  if (dt > 50) dt = 50;
+
+  uint8_t rawBass = 0, rawMid = 0, rawHigh = 0;
+  bool hasAudio = false;
+  if (um_data_t *um = getAudioData()) {
+    uint8_t *fft = (uint8_t*)um->u_data[2];
+    if (fft) {
+      for (uint8_t i = 0; i < 3; i++)  if (fft[i] > rawBass) rawBass = fft[i];
+      for (uint8_t i = 3; i < 8; i++)  if (fft[i] > rawMid)  rawMid  = fft[i];
+      for (uint8_t i = 8; i < 16; i++) if (fft[i] > rawHigh) rawHigh = fft[i];
+      if ((rawBass | rawMid | rawHigh) > 6) hasAudio = true;
+    }
+  }
+
+  if (!hasAudio) {
+    rawBass = 60 + (sin8_t((uint8_t)(now >> 4)) >> 2);
+    rawMid  = 70 + (sin8_t((uint8_t)((now >> 4) + 85)) >> 2);
+    rawHigh = 40 + (sin8_t((uint8_t)((now >> 3) + 170)) >> 3);
+  }
+
+  const uint8_t sens = 128 + (SEGMENT.intensity >> 1);
+  rawBass = qadd8(scale8(rawBass, sens), rawBass >> 3);
+  rawMid  = qadd8(scale8(rawMid,  sens), rawMid  >> 3);
+  rawHigh = qadd8(scale8(rawHigh, sens), rawHigh >> 3);
+
+  st->bassEnv = (rawBass > st->bassEnv) ? rawBass : (uint8_t)((st->bassEnv * 13 + rawBass * 3) >> 4);
+  st->midEnv  = (rawMid  > st->midEnv)  ? rawMid  : (uint8_t)((st->midEnv  * 13 + rawMid  * 3) >> 4);
+  st->highEnv = (rawHigh > st->highEnv) ? rawHigh : (uint8_t)((st->highEnv * 12 + rawHigh * 4) >> 4);
+
+  uint16_t spinStep = (uint16_t)(((uint32_t)(16 + (SEGMENT.speed >> 2) + (st->midEnv >> 2)) * dt) >> 3);
+  st->spinAcc += spinStep;
+  const uint8_t spin = (uint8_t)(st->spinAcc >> 4);
+  const uint8_t twist = 80 + (SEGMENT.custom1 >> 1);
+
+  const uint8_t vortexTop = (uint8_t)(72 + scale8(qadd8(st->bassEnv >> 1, st->midEnv >> 1), 183));
+
+  const uint32_t cBass = cylColor(16,  0xFF3320);
+  const uint32_t cMidA = cylColor(96,  0x00F0FF);
+  const uint32_t cMidB = cylColor(176, 0x9B28FF);
+  const uint32_t cHigh = cylColor(232, 0xD8F8FF);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    uint8_t hMask = 255;
+    if (posY > vortexTop) {
+      uint8_t over = posY - vortexTop;
+      hMask = (over < 48) ? (uint8_t)(255 - ((uint16_t)over * 255U) / 48U) : 0;
+    }
+
+    const uint8_t swirl = (uint8_t)(((uint16_t)posY * twist) >> 7);
+    const uint8_t ang1 = (uint8_t)(swirl + spin);
+    const uint8_t ang2 = (uint8_t)(swirl + spin + 128);
+    // 顶部收束同时通过 cylMinAngW 保底，确保窄柱（C01 9列）不出现断线
+    const uint8_t ribbonW = cylMinAngW(cols, (uint8_t)(52 - (posY >> 3)));
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      CRGB px(2, 2, 8);
+
+      if (hMask > 0) {
+        uint8_t d1 = lumiWrapD(ax, ang1);
+        uint8_t d2 = lumiWrapD(ax, ang2);
+        if (d1 < ribbonW) {
+          uint8_t g = (uint8_t)(255 - ((uint16_t)d1 * 255U) / ribbonW);
+          g = scale8(scale8(g, g), hMask);
+          CRGB c(color_blend(cBass, cMidA, posY));
+          c.nscale8(g);
+          cylAddColor(px, c);
+        }
+        if (d2 < ribbonW) {
+          uint8_t g = (uint8_t)(255 - ((uint16_t)d2 * 255U) / ribbonW);
+          g = scale8(scale8(g, g), scale8(hMask, 210));
+          CRGB c(color_blend(cBass, cMidB, posY));
+          c.nscale8(g);
+          cylAddColor(px, c);
+        }
+      }
+
+      if (posY < 76) { // 底 30% 柱高冲击波光环
+        uint8_t baseFall = (uint8_t)(255 - ((uint16_t)posY * 255U) / 76U);
+        uint8_t ringPulse = scale8(scale8(baseFall, baseFall), st->bassEnv);
+        CRGB bc(cBass);
+        bc.nscale8(ringPulse);
+        cylAddColor(px, bc);
+      }
+
+      if (posY > 192 && st->highEnv > 45) { // 顶 25% 柱高电光冠冕
+        uint8_t topFall = (uint8_t)(((uint16_t)(posY - 192) * 255U) / 63U);
+        uint8_t spark = sin8_t((uint8_t)(ax * 3 - (spin << 1) + posY));
+        if (spark > 150) {
+          uint8_t hb = scale8(scale8(topFall, (uint8_t)((spark - 150) * 2)), st->highEnv);
+          CRGB hc(cHigh);
+          hc.nscale8(scale8(hb, LUMI_MAXV));
+          cylAddColor(px, hc);
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_SONIC_TORNADO[] PROGMEM = "Cyl Sonic Tornado@Swirl Speed,Sensitivity,Twist;;!;2f;sx=110,ix=180,c1=140";
+
+
 
 // Black hole
 void mode_2DBlackHole(void) {            // By: Stepko https://editor.soulmatelights.com/gallery/1012 , Modified by: Andrew Tuline
@@ -9988,6 +10985,17 @@ void WS2812FX::setupEffectData() {
   addEffect(FX_MODE_BASSLAVA, &mode_basslava, _data_FX_MODE_BASSLAVA);
   addEffect(FX_MODE_SPECTRUMLAMP, &mode_spectrumlamp, _data_FX_MODE_SPECTRUMLAMP); // audio
   addEffect(FX_MODE_AUDIOSOLUTION, &mode_audiosolution, _data_FX_MODE_AUDIOSOLUTION); // audio
+  // 通用圆柱专有灯效套件（10 款，全百分比坐标自适应，兼容 G01/C01 等任意圆柱矩阵，ID 85..94）
+  addEffect(FX_MODE_CYL_NEON_VORTEX,   &mode_cyl_neon_vortex,   _data_FX_MODE_CYL_NEON_VORTEX);
+  addEffect(FX_MODE_CYL_LAVA_LAMP,     &mode_cyl_lava_lamp,     _data_FX_MODE_CYL_LAVA_LAMP);
+  addEffect(FX_MODE_CYL_CYBER_RINGS,   &mode_cyl_cyber_rings,   _data_FX_MODE_CYL_CYBER_RINGS); // audio
+  addEffect(FX_MODE_CYL_SUNRISE_HALO,  &mode_cyl_sunrise_halo,  _data_FX_MODE_CYL_SUNRISE_HALO);
+  addEffect(FX_MODE_CYL_OCEAN_WAVE,    &mode_cyl_ocean_wave,    _data_FX_MODE_CYL_OCEAN_WAVE);
+  addEffect(FX_MODE_CYL_DOUBLE_HELIX,  &mode_cyl_double_helix,  _data_FX_MODE_CYL_DOUBLE_HELIX);
+  addEffect(FX_MODE_CYL_HOURGLASS,     &mode_cyl_hourglass,     _data_FX_MODE_CYL_HOURGLASS);
+  addEffect(FX_MODE_CYL_LIGHTHOUSE,    &mode_cyl_lighthouse,    _data_FX_MODE_CYL_LIGHTHOUSE);
+  addEffect(FX_MODE_CYL_NEON_RAIN,     &mode_cyl_neon_rain,     _data_FX_MODE_CYL_NEON_RAIN);
+  addEffect(FX_MODE_CYL_SONIC_TORNADO, &mode_cyl_sonic_tornado, _data_FX_MODE_CYL_SONIC_TORNADO); // audio
   addEffect(FX_MODE_2DNOISE, &mode_2Dnoise, _data_FX_MODE_2DNOISE);
 
   //non audio

@@ -56,6 +56,7 @@ MUSIC_IDS = {
     "FX_MODE_STAGELIGHT", "FX_MODE_TRIBREATH", "FX_MODE_AUDIOSPIRAL",
     "FX_MODE_SONICPULSE", "FX_MODE_BASSLAVA", "FX_MODE_SPECTRUMLAMP",
     "FX_MODE_AUDIOSOLUTION",
+    "FX_MODE_CYL_CYBER_RINGS", "FX_MODE_CYL_SONIC_TORNADO",
     # WLED 传统音频效果中，画面主体仍由声音驱动的部分
     "FX_MODE_NOISEFIRE", "FX_MODE_PUDDLES", "FX_MODE_WATERFALL",
     "FX_MODE_NOISEMOVE", "FX_MODE_BLURZ", "FX_MODE_ROCKTAVES",
@@ -64,7 +65,7 @@ MUSIC_IDS = {
     "FX_MODE_2DFUNKYPLANK", "FX_MODE_2DWAVERLY",
 }
 
-# 中文显示名：只收录当前固件实际启用的 85 个灯效。
+# 中文显示名：只收录当前固件实际启用的 95 个灯效。
 # 命名原则是「一眼能想到画面」优先，再兼顾一点意境，避免直译造成的生硬感。
 NAME_ZH = {
     # ── 基础与 1D ──────────────────────────────────────────────
@@ -155,6 +156,17 @@ NAME_ZH = {
     "FX_MODE_BASSLAVA": "低频熔岩",
     "FX_MODE_SPECTRUMLAMP": "频谱灯",
     "FX_MODE_AUDIOSOLUTION": "音律溶液",
+    # ── 圆柱专有（Gemini 套件，百分比自适应） ──
+    "FX_MODE_CYL_NEON_VORTEX": "霓虹流光旋涡",
+    "FX_MODE_CYL_LAVA_LAMP": "日落熔岩灯",
+    "FX_MODE_CYL_CYBER_RINGS": "赛博脉冲光环",
+    "FX_MODE_CYL_SUNRISE_HALO": "晨曦破晓渐变",
+    "FX_MODE_CYL_OCEAN_WAVE": "海浪极光幕",
+    "FX_MODE_CYL_DOUBLE_HELIX": "双螺旋星轨",
+    "FX_MODE_CYL_HOURGLASS": "沙漏流金",
+    "FX_MODE_CYL_LIGHTHOUSE": "灯塔探照扫光",
+    "FX_MODE_CYL_NEON_RAIN": "霓虹雨瀑",
+    "FX_MODE_CYL_SONIC_TORNADO": "音波能量柱",
 }
 
 # 每个灯效点开时的默认观感。用户手动调过之后不再跟随设备当前值，
@@ -248,6 +260,16 @@ DEFAULTS = {
     "Bass Lava": (100, 160, "Colors Only", [0xFFA523, 0xA50E1C, 0x1A083A]),
     "Spectrum Lamp": (128, 170, "Colors Only", [0xFF4020, 0x20FF80, 0x4060FF]),
     "Audio Solution": (128, 160, "Colors Only", [0x00F5FF, 0xF5A623, 0x1A083A]),
+    "Cyl Neon Vortex": (110, 140, "Default"),
+    "Cyl Lava Lamp": (70, 140, "Default"),
+    "Cyl Cyber Rings": (120, 130, "Default"),
+    "Cyl Sunrise Halo": (50, 128, "Default"),
+    "Cyl Ocean Wave": (90, 140, "Default"),
+    "Cyl Double Helix": (100, 150, "Default"),
+    "Cyl Hourglass": (90, 128, "Default"),
+    "Cyl Lighthouse": (85, 110, "Default"),
+    "Cyl Neon Rain": (130, 150, "Default"),
+    "Cyl Sonic Tornado": (110, 180, "Default"),
 }
 
 
@@ -276,7 +298,7 @@ def categorize(entry: dict) -> str:
         return "ART"
     # FX_MODE_LUMI_AURORA 是自定义命名的 2D 效果，用 setPixelColorXY 逐点绘制，
     # 宏名不带 2D 前缀，只能靠白名单识别。LUMI 系列同理。
-    if fx.startswith("FX_MODE_LUMI"):
+    if fx.startswith(("FX_MODE_LUMI", "FX_MODE_CYL")):
         return "TWO_D"
     if fx.startswith(("FX_MODE_2D", "FX_MODE_PARTICLE", "FX_MODE_PS")):
         return "TWO_D"
@@ -374,9 +396,9 @@ def main() -> int:
         idx = entry["idx"]
         category = categorize(entry)
         popular = "true" if name in POPULAR_NAMES else "false"
-        # 预览图以效果 id 命名，与固件 fx 值一一对应，杜绝「名字对、图不对」
-        # 预览图以效果 id 命名，与固件 fx 值一一对应，杜绝「名字对、图不对」
-        preview_literal = kotlin_string(str(idx))
+        # 预览图以效果 id 命名；资产不存在时输出 null，App 显示占位块
+        preview_path = os.path.join(ROOT, "app", "app", "src", "main", "assets", "effect_previews", f"{idx}.gif")
+        preview_literal = kotlin_string(str(idx)) if os.path.exists(preview_path) else "null"
         zh = NAME_ZH.get(entry["fx"], name)
         hidden_literal = ", hidden = true" if name in HIDDEN_NAMES else ""
         speed, intensity, palette_name, colors = default_of(entry)

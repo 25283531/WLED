@@ -1,3 +1,4 @@
+- Ten new cylinder-only effects (85-94: neon vortex, lava lamp, cyber rings, sunrise halo, ocean wave, double helix, hourglass, lighthouse, neon rain, sonic tornado) wrap seamlessly around the lamp and adapt to both G01 17x21 and C01 9x23; firmware 0.1.104.
 - Custom graphics are now rendered at each lamp's own matrix size in a multi-lamp setup, so a 9x23 lamp no longer shows the 17x21 picture garbled; large text no longer gets bolder, keeping letters like m readable.
 - Custom graphics are now sent to every online lamp in a multi-lamp setup, with per-lamp progress and failure details.
 - G01 device microphone no longer fades to silence after a few seconds; audio source status now shows the device microphone as running.
