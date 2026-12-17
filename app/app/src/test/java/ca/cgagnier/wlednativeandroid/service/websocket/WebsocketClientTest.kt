@@ -331,8 +331,9 @@ class WebsocketClientTest {
 
         assertEquals(WebsocketStatus.DISCONNECTED, client.status.value)
 
-        // Advance 2600ms for backoff attempt 0 (base delay 2000ms +- 25% = 1500-2500ms)
-        localScope.advanceTimeBy(2600L)
+        // Advance 700ms for backoff attempt 0 (base delay 500ms +- 25% = 375-625ms);
+        // advancing further would trigger more reconnect attempts and break the count
+        localScope.advanceTimeBy(700L)
         localScope.runCurrent()
 
         assertEquals(2, connectionAttempts.get())
@@ -376,7 +377,7 @@ class WebsocketClientTest {
 
         assertEquals(WebsocketStatus.DISCONNECTED, client.status.value)
 
-        // Advance only 100ms (far before the 1500-2500ms backoff window)
+        // Advance only 100ms (far before the 375-625ms backoff window)
         localScope.advanceTimeBy(100L)
         localScope.runCurrent()
         assertEquals(1, connectionAttempts.get(), "Must still be sleeping in backoff delay")
