@@ -149,7 +149,7 @@ bool WLEDAdcManager::_initContinuousADC() {
   if (_ctx->handle) return true; // already initialized
   size_t frameBytes = (size_t)_ctx->samplesPerFrame * sizeof(adc_digi_output_data_t);
   adc_continuous_handle_cfg_t hcfg = {
-    .max_store_buf_size = frameBytes + frameBytes/2, // hold one and a half frames in buffer, caller needs to drain it fast enough to avoid data loss (can increase to avoid data loss but still need to drain fast enough at one point)
+    .max_store_buf_size = frameBytes * 4, // hold four frames: single-core C3 FFT task can hiccup >35ms (WiFi/BLE/LED), 1.5 frames overflowed and mic went silent
     .conv_frame_size    = ADCMANAGER_DMA_BLOCKSIZE, // use fixed DMA buffer size of 256 bytes (ADC driver creates 5 DMA descriptors with one buffer each, at 20kHz this means an interrupt every 1.4ms
     .flags = { .flush_pool = false }, // do not flush the store buffer on overrun but discard new samples (true means discard oldest, is much slower and can cause issues, do not set true)
   };

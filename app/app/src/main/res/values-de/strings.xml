@@ -432,6 +432,7 @@
     <string name="isle_audio_source_passthrough">Durchleitung</string>
     <string name="isle_audio_status">Status</string>
     <string name="isle_audio_status_idle">Inaktiv</string>
+    <string name="isle_audio_status_mic_running">Gerätemikrofon aktiv</string>
     <string name="isle_audio_status_ble">Wird über Bluetooth gesendet</string>
     <string name="isle_audio_status_passthrough">Wird über WLAN gesendet (Durchleitung)</string>
     <string name="isle_audio_status_failed">Senden beendet</string>

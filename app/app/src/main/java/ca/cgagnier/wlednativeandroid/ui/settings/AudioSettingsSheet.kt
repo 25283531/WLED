@@ -146,6 +146,7 @@ fun AudioSettingsSheet(
             }
 
             AudioStatusCard(
+                source = uiState.source,
                 streamState = streamState,
                 deviceAudioStatus = uiState.deviceAudioStatus,
                 modifier = Modifier.padding(top = 4.dp),
@@ -256,6 +257,7 @@ private fun AudioSourceRow(
 
 @Composable
 private fun AudioStatusCard(
+    source: DeviceAudioSource?,
     streamState: AudioStreamState,
     deviceAudioStatus: String?,
     modifier: Modifier = Modifier,
@@ -269,10 +271,11 @@ private fun AudioStatusCard(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = statusText(streamState),
+                text = statusText(source, streamState),
                 color = when {
                     streamState is AudioStreamState.Active && streamState.deviceUnreachable -> IsleColors.Pink
                     streamState is AudioStreamState.Active -> IsleColors.Online
+                    source == DeviceAudioSource.DEVICE -> IsleColors.Online
                     else -> IsleColors.TextPrimary
                 },
                 fontSize = 13.sp,
@@ -293,8 +296,13 @@ private fun AudioStatusCard(
 }
 
 @Composable
-private fun statusText(state: AudioStreamState): String = when (state) {
-    AudioStreamState.Idle -> stringResource(R.string.isle_audio_status_idle)
+private fun statusText(source: DeviceAudioSource?, state: AudioStreamState): String = when (state) {
+    // Device mic runs on the lamp itself; the phone stream is idle by design.
+    AudioStreamState.Idle -> if (source == DeviceAudioSource.DEVICE) {
+        stringResource(R.string.isle_audio_status_mic_running)
+    } else {
+        stringResource(R.string.isle_audio_status_idle)
+    }
     is AudioStreamState.Active -> when {
         state.deviceUnreachable -> stringResource(R.string.isle_audio_status_unreachable)
         state.transport == AudioTransportType.BLE -> stringResource(R.string.isle_audio_status_ble)

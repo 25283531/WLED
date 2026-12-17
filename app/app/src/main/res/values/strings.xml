@@ -432,6 +432,7 @@
     <string name="isle_audio_source_passthrough">Passthrough</string>
     <string name="isle_audio_status">Status</string>
     <string name="isle_audio_status_idle">Not running</string>
+    <string name="isle_audio_status_mic_running">Device microphone running</string>
     <string name="isle_audio_status_ble">Sending over Bluetooth</string>
     <string name="isle_audio_status_passthrough">Sending over Wi-Fi (passthrough)</string>
     <string name="isle_audio_status_failed">Sending stopped</string>

@@ -1,3 +1,4 @@
+- G01 device microphone no longer fades to silence after a few seconds; audio source status now shows the device microphone as running.
 ### Settings without the web page
 
 - Alexa can now be switched on or off and renamed right in the app, instead of only showing instructions.

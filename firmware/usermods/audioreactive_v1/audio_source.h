@@ -963,7 +963,18 @@ class AdcContinuousSource : public AudioSource {
     void getSamples(FFTsampleType *buffer, uint16_t num_samples) {
       if (_initialized && num_samples > 0) {
         int16_t rawBuf[num_samples];
-        uint16_t samplesRead = WLEDAdcManager::instance().readSamples(rawBuf, num_samples, 5);
+        // One FFT frame is 512 samples @22.05kHz = 23ms, but a single
+        // readSamples() call waits at most 9ms (mutex lock cap). Loop in
+        // chunks until the frame is full or 30ms elapse; a single 5ms
+        // call returned partial frames on C3 and the mic faded to silence.
+        uint16_t samplesRead = 0;
+        const uint32_t deadline = millis() + 30;
+        while (samplesRead < num_samples && (int32_t)(millis() - deadline) < 0) {
+          uint16_t got = WLEDAdcManager::instance().readSamples(
+              rawBuf + samplesRead, num_samples - samplesRead, 9);
+          if (got == 0) break;
+          samplesRead += got;
+        }
         if (samplesRead != num_samples) {
           memset(buffer, 0, num_samples * sizeof(FFTsampleType)); // clear the buffer, it contains FFT data from last round
           DEBUGSR_PRINTF("AR partial ADC read (requested %d, got %d)\n", num_samples, samplesRead);

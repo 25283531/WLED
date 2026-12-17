@@ -430,6 +430,7 @@
     <string name="isle_audio_source_passthrough">直通</string>
     <string name="isle_audio_status">运行状态</string>
     <string name="isle_audio_status_idle">未开始</string>
+    <string name="isle_audio_status_mic_running">设备麦克风运行中</string>
     <string name="isle_audio_status_ble">正在通过蓝牙发送</string>
     <string name="isle_audio_status_passthrough">正在通过 Wi-Fi 发送（直通）</string>
     <string name="isle_audio_status_failed">发送已中断</string>

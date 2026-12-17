@@ -432,6 +432,7 @@
     <string name="isle_audio_source_passthrough">Transmission directe</string>
     <string name="isle_audio_status">État</string>
     <string name="isle_audio_status_idle">Arrêté</string>
+    <string name="isle_audio_status_mic_running">Microphone de la lampe actif</string>
     <string name="isle_audio_status_ble">Envoi via Bluetooth</string>
     <string name="isle_audio_status_passthrough">Envoi via Wi-Fi (transmission directe)</string>
     <string name="isle_audio_status_failed">Envoi interrompu</string>

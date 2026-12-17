@@ -1916,9 +1916,9 @@ class AudioReactive : public Usermod {
         static unsigned long lastAudioLog = 0;
         if (millis() - lastAudioLog > 5000) {
           lastAudioLog = millis();
-          Serial.printf("[LumiAudio] source=%s dmType=%u pin=%d syncMode=%u peak5s=%.1f vol=%.1f\n",
+          Serial.printf("[LumiAudio] source=%s dmType=%u pin=%d syncMode=%u peak5s=%.1f vol=%.1f micPeak=%.0f squelch=%u\n",
             (audioSyncEnabled & 0x02) ? "network" : "mic", dmType, audioPin,
-            audioSyncEnabled, (double)maxSample5sec, (double)volumeSmth);
+            audioSyncEnabled, (double)maxSample5sec, (double)volumeSmth, (double)micDataReal, soundSquelch);
         }
       }
     #endif
@@ -2397,6 +2397,11 @@ class AudioReactive : public Usermod {
       configComplete &= getJsonValue(top[FPSTR(_digitalmic)]["pin"][3], mclkPin);
 
       configComplete &= getJsonValue(top[FPSTR(_config)][F("squelch")], soundSquelch);
+    #ifdef LUMI_G01
+      // Analog MEMS amplitude is far below ES7210 digital levels; the
+      // default squelch=10 gated ambient sound out after a few seconds.
+      if (soundSquelch > 4) soundSquelch = 4;
+    #endif
       configComplete &= getJsonValue(top[FPSTR(_config)][F("gain")],    sampleGain);
       configComplete &= getJsonValue(top[FPSTR(_config)][F("AGC")],     soundAgc);
 
