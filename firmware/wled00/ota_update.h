@@ -82,7 +82,7 @@ void otaHousekeeping();
  * otaChunkWrite() also reports the device-side written offset so the
  * client can resync after a lost ack instead of restarting.
  */
-String otaChunkBegin(size_t totalSize);
+String otaChunkBegin(size_t totalSize, bool skipValidation = false);
 String otaChunkWrite(size_t offset, const uint8_t* data, size_t len, size_t* writtenOut);
 String otaChunkEnd();
 String otaChunkAbort();

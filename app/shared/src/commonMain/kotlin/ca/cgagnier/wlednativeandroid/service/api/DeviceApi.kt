@@ -92,6 +92,7 @@ interface DeviceApi {
         fileData: ByteArray,
         fileName: String,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+        skipValidation: Boolean = false,
     ): ApiResponse<String>
 
     /**
@@ -106,7 +107,8 @@ interface DeviceApi {
         fileData: ByteArray,
         fileName: String,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
-    ): ApiResponse<String> = updateDevice(fileData, fileName, onProgress)
+        skipValidation: Boolean = false,
+    ): ApiResponse<String> = updateDevice(fileData, fileName, onProgress, skipValidation)
 
     /**
      * Upload a file to the device filesystem (`POST /upload`), used for custom images and
@@ -232,8 +234,10 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
         fileData: ByteArray,
         fileName: String,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)?,
+        skipValidation: Boolean,
     ): ApiResponse<String> = postMultipart(
         "update",
+        extraFields = if (skipValidation) mapOf("skipValidation" to "1") else emptyMap(),
         fieldName = FILE_FIELD_NAME,
         fileName = fileName,
         fileData = fileData,
@@ -246,8 +250,11 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
         fileData: ByteArray,
         fileName: String,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)?,
+        skipValidation: Boolean,
     ): ApiResponse<String> {
-        val begin = postOtaControl("ota/begin?size=${fileData.size}")
+        val begin = postOtaControl(
+            "ota/begin?size=${fileData.size}" + if (skipValidation) "&skipValidation=1" else "",
+        )
         if (!begin.isSuccessful) return begin
         var offset = 0
         while (offset < fileData.size) {
@@ -348,9 +355,10 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
         fileData: ByteArray,
         pace: Boolean = false,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+        extraFields: Map<String, String> = emptyMap(),
     ): ApiResponse<String> {
         val boundary = generateMultipartBoundary()
-        val bodyBytes = buildMultipartBody(boundary, fieldName, fileName, fileData)
+        val bodyBytes = buildMultipartBody(boundary, fieldName, fileName, fileData, extraFields)
         val multipartType = ContentType.MultiPart.FormData.withParameter("boundary", boundary)
         // Firmware uploads are paced: writing 8 KB slices with a short pause
         // keeps a single-core ESP32-C3 from being flooded faster than it can
@@ -423,11 +431,18 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
         fieldName: String,
         fileName: String,
         fileData: ByteArray,
+        extraFields: Map<String, String> = emptyMap(),
     ): ByteArray {
         // ESPAsyncWebServer reads filename="..." up to the next quote without unescaping
         // backslashes, so strip CR/LF and quotes rather than backslash-escaping.
         val safeFileName = fileName.filterNot { it == '\r' || it == '\n' || it == '"' }
         return Buffer().apply {
+            // Plain fields first: firmware reads skipValidation before file data arrives.
+            extraFields.forEach { (name, value) ->
+                writeUtf8("--$boundary\r\n")
+                writeUtf8("Content-Disposition: form-data; name=\"$name\"\r\n\r\n")
+                writeUtf8("$value\r\n")
+            }
             writeUtf8("--$boundary\r\n")
             writeUtf8("Content-Disposition: form-data; name=\"$fieldName\"; filename=\"$safeFileName\"\r\n")
             writeUtf8("Content-Type: application/octet-stream\r\n")

@@ -137,7 +137,8 @@ static inline String bufToString(const char (&buf)[len]) {
   char sbuf[len+1];
   size_t real_len = strnlen(buf, len);
   memcpy(sbuf, buf, real_len);
-  sbuf[len] = '\0';
+  sbuf[real_len] = '\0'; // was sbuf[len]: short names picked up stack garbage
+  // (e.g. 'ColorLamp-C3-G01' + version suffix) and OTA validation always failed
   return sbuf;
 }
 

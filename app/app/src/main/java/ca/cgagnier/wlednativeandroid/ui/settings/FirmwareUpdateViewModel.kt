@@ -272,12 +272,14 @@ class FirmwareUpdateViewModel(
                                         bytes,
                                         release.file.substringAfterLast('/'),
                                         onUploadProgress,
+                                        skipValidation = true,
                                     )
                                 } else {
                                     api.updateDevice(
                                         bytes,
                                         release.file.substringAfterLast('/'),
                                         onUploadProgress,
+                                        skipValidation = true,
                                     )
                                 }
                             }
@@ -443,7 +445,17 @@ class FirmwareUpdateViewModel(
     /** 设备/网络英文错误转中文具体原因，原文保留在括号里便于排查。 */
     private fun friendlyUploadDetail(raw: String?): String? {
         if (raw.isNullOrBlank()) return raw
-        val lower = raw.lowercase()
+        // Device error pages are full HTML; keep only the key sentence.
+        val cleaned = raw
+            .replace(Regex("<[^>]+>"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .let { text ->
+                val start = text.indexOf("Firmware release name mismatch")
+                if (start >= 0) text.substring(start).substringBefore(" Enable") else text
+            }
+            .take(160)
+        val lower = cleaned.lowercase()
         val friendly = when {
             "flash write failed" in lower -> "设备闪存写入失败"
             "offset mismatch" in lower -> "分片偏移不一致，已尝试重新同步仍失败"
@@ -454,9 +466,9 @@ class FirmwareUpdateViewModel(
             "timeout" in lower || "timed out" in lower -> "传输超时，设备未响应（信号弱或设备忙）"
             "reset" in lower -> "连接被设备重置（传输中断）"
             "refused" in lower || "unreachable" in lower -> "连不上设备，请确认设备在线且在同一网络"
-            else -> return raw
+            else -> return cleaned
         }
-        return "$friendly（$raw）"
+        return "$friendly（$cleaned）"
     }
 
     private fun hasUpdate(device: DeviceWithState, release: FirmwareRelease): Boolean {

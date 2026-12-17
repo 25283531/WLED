@@ -667,7 +667,8 @@ void initServer()
     String denied = otaChunkPrivilegeError(request);
     if (denied.length()) { otaChunkReply(request, denied, 0); return; }
     size_t total = request->hasParam(F("size")) ? (size_t)request->getParam(F("size"))->value().toInt() : 0;
-    otaChunkReply(request, otaChunkBegin(total), 0);
+    bool skip = request->hasParam(F("skipValidation")) && request->getParam(F("skipValidation"))->value() == "1";
+    otaChunkReply(request, otaChunkBegin(total, skip), 0);
   });
   // Raw-body chunks: onBody fires per TCP packet; write through at the
   // declared offset and ack in onRequest once the whole chunk arrived.

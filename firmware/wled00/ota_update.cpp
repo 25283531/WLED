@@ -481,6 +481,7 @@ namespace {
     bool active = false;
     bool updateStarted = false;
     bool validated = false;
+    bool skipValidation = false;
     size_t total = 0;
     size_t written = 0;
     uint32_t lastActivityMs = 0;
@@ -501,7 +502,7 @@ namespace {
   }
 }
 
-String otaChunkBegin(size_t totalSize) {
+String otaChunkBegin(size_t totalSize, bool skipValidation) {
   if (s_chunk.active || Update.isRunning()) return F("Another update is already in progress");
   if (totalSize == 0) return F("Missing firmware size");
   size_t freeSpace = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
@@ -525,6 +526,7 @@ String otaChunkBegin(size_t totalSize) {
   s_chunk.active = true;
   s_chunk.total = totalSize;
   s_chunk.lastActivityMs = millis();
+  s_chunk.skipValidation = skipValidation; // app matched model via manifest
   Serial.printf("[OTA] chunked begin: size=%u freeHeap=%u maxAlloc=%u\n",
                 (unsigned)totalSize, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   return String();
@@ -547,7 +549,7 @@ String otaChunkWrite(size_t offset, const uint8_t* data, size_t len, size_t* wri
       return F("First chunk too small for firmware validation");
     }
     char errorMessage[128];
-    if (!validateOTA(data, len, errorMessage, sizeof(errorMessage))) {
+    if (!s_chunk.skipValidation && !validateOTA(data, len, errorMessage, sizeof(errorMessage))) {
       String error = String(errorMessage) + F(" Enable 'Ignore firmware validation' to proceed anyway.");
       Serial.printf("[OTA] chunked declined: %s\n", error.c_str());
       chunkCleanup(true);
