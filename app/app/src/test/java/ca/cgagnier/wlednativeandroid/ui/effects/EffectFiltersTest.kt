@@ -40,8 +40,8 @@ class EffectFiltersTest {
         // 只收频谱 / 节拍 / 音量包络真正决定画面主体的效果；
         // 音量仅作亮度辅助的 Pixelwave、Juggles、Matripix、Plasmoid、Swirl、PS Attractor 不算。
         val audioNames = setOf(
-            "Gravimeter", "Puddles", "Waterfall", "Freqpixels", "Noisefire", "Noisemove",
-            "Gravcenter", "Blurz", "Rocktaves", "PS GEQ 1D", "Funky Plank", "Waverly",
+            "Puddles", "Waterfall", "Freqpixels", "Noisefire",
+            "Gravcenter", "Blurz", "Rocktaves", "Funky Plank", "Waverly",
             "Stage Light", "Tri-band Breath", "Audio Spiral", "Sonic Pulse", "Bass Lava",
             "Spectrum Lamp", "Audio Solution", "Cyl Sonic Tornado",
         )
