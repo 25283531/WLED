@@ -60,6 +60,8 @@ MUSIC_IDS = {
     "FX_MODE_CYL_JELLY_BOUNCE", "FX_MODE_CYL_CAT_EQ",
     "FX_MODE_CYL_WARP_DRIVE", "FX_MODE_CYL_HOLO_HUD",
     "FX_MODE_CYL_CYBER_EQUATOR",
+    "FX_MODE_CYL_WAVE_PDE", "FX_MODE_CYL_FERROFLUID",
+    "FX_MODE_CYL_GRAVITY_WELL",
     # WLED 传统音频效果中，画面主体仍由声音驱动的部分
     "FX_MODE_NOISEFIRE", "FX_MODE_PUDDLES", "FX_MODE_WATERFALL",
     "FX_MODE_NOISEMOVE", "FX_MODE_BLURZ", "FX_MODE_ROCKTAVES",
@@ -180,6 +182,12 @@ NAME_ZH = {
     "FX_MODE_CYL_WARP_DRIVE": "曲率跃迁引擎",
     "FX_MODE_CYL_HOLO_HUD": "全息雷达扫描",
     "FX_MODE_CYL_CYBER_EQUATOR": "超导赤道共振",
+    "FX_MODE_CYL_TURING_CORAL": "反应扩散珊瑚",
+    "FX_MODE_CYL_FLUID_SMOKE": "旋涡星云流体",
+    "FX_MODE_CYL_3D_MOBIUS": "3D 莫比乌斯星环",
+    "FX_MODE_CYL_WAVE_PDE": "实时波动方程涟漪",
+    "FX_MODE_CYL_FERROFLUID": "音频磁流体尖峰",
+    "FX_MODE_CYL_GRAVITY_WELL": "星际引力井轨道",
 }
 
 # 每个灯效点开时的默认观感。用户手动调过之后不再跟随设备当前值，
@@ -293,6 +301,12 @@ DEFAULTS = {
     "Cyl Warp Drive": (125, 180, "Default"),
     "Cyl Holo HUD": (115, 180, "Default"),
     "Cyl Cyber Equator": (120, 185, "Default"),
+    "Cyl Turing Coral": (128, 140, "Default"),
+    "Cyl Fluid Smoke": (120, 170, "Default"),
+    "Cyl 3D Mobius": (105, 140, "Default"),
+    "Cyl Wave PDE": (120, 185, "Default"),
+    "Cyl Ferrofluid": (115, 185, "Default"),
+    "Cyl Gravity Well": (120, 180, "Default"),
 }
 
 

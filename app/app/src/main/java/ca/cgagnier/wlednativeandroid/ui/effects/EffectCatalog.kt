@@ -132,6 +132,12 @@ object EffectCatalog {
         EffectInfo(102, "Cyl Warp Drive", "曲率跃迁引擎", EffectCategory.TWO_D, EffectMood.MUSIC, 125, 180, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "102"),
         EffectInfo(103, "Cyl Holo HUD", "全息雷达扫描", EffectCategory.TWO_D, EffectMood.MUSIC, 115, 180, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "103"),
         EffectInfo(104, "Cyl Cyber Equator", "超导赤道共振", EffectCategory.TWO_D, EffectMood.MUSIC, 120, 185, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "104"),
+        EffectInfo(105, "Cyl Turing Coral", "反应扩散珊瑚", EffectCategory.TWO_D, EffectMood.AURORA, 128, 140, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "105"),
+        EffectInfo(106, "Cyl Fluid Smoke", "旋涡星云流体", EffectCategory.TWO_D, EffectMood.AURORA, 120, 170, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "106"),
+        EffectInfo(107, "Cyl 3D Mobius", "3D 莫比乌斯星环", EffectCategory.TWO_D, EffectMood.AURORA, 105, 140, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "107"),
+        EffectInfo(108, "Cyl Wave PDE", "实时波动方程涟漪", EffectCategory.TWO_D, EffectMood.MUSIC, 120, 185, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "108"),
+        EffectInfo(109, "Cyl Ferrofluid", "音频磁流体尖峰", EffectCategory.TWO_D, EffectMood.MUSIC, 115, 185, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "109"),
+        EffectInfo(110, "Cyl Gravity Well", "星际引力井轨道", EffectCategory.TWO_D, EffectMood.MUSIC, 120, 180, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "110"),
     )
 
     private val byId: Map<Int, EffectInfo> = all.associateBy { it.id }

@@ -513,5 +513,41 @@
   "fx": "FX_MODE_CYL_CYBER_EQUATOR",
   "name": "Cyl Cyber Equator",
   "fn": null
+ },
+ {
+  "idx": 105,
+  "fx": "FX_MODE_CYL_TURING_CORAL",
+  "name": "Cyl Turing Coral",
+  "fn": null
+ },
+ {
+  "idx": 106,
+  "fx": "FX_MODE_CYL_FLUID_SMOKE",
+  "name": "Cyl Fluid Smoke",
+  "fn": null
+ },
+ {
+  "idx": 107,
+  "fx": "FX_MODE_CYL_3D_MOBIUS",
+  "name": "Cyl 3D Mobius",
+  "fn": null
+ },
+ {
+  "idx": 108,
+  "fx": "FX_MODE_CYL_WAVE_PDE",
+  "name": "Cyl Wave PDE",
+  "fn": null
+ },
+ {
+  "idx": 109,
+  "fx": "FX_MODE_CYL_FERROFLUID",
+  "name": "Cyl Ferrofluid",
+  "fn": null
+ },
+ {
+  "idx": 110,
+  "fx": "FX_MODE_CYL_GRAVITY_WELL",
+  "name": "Cyl Gravity Well",
+  "fn": null
  }
 ]

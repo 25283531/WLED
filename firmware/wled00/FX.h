@@ -264,7 +264,13 @@ extern byte realtimeMode;           // used in getMappedPixelIndex()
 #define FX_MODE_CYL_WARP_DRIVE          102  // 曲率跃迁引擎 (律动·科幻)
 #define FX_MODE_CYL_HOLO_HUD            103  // 全息雷达扫描 (律动·科幻)
 #define FX_MODE_CYL_CYBER_EQUATOR       104  // 超导赤道共振 (律动·现代)
-#define MODE_COUNT                     105
+#define FX_MODE_CYL_TURING_CORAL        105  // 反应扩散珊瑚 (算力幻彩)
+#define FX_MODE_CYL_FLUID_SMOKE         106  // 旋涡星云流体 (算力幻彩)
+#define FX_MODE_CYL_3D_MOBIUS           107  // 3D 莫比乌斯星环 (算力幻彩)
+#define FX_MODE_CYL_WAVE_PDE            108  // 实时波动方程涟漪 (算力律动)
+#define FX_MODE_CYL_FERROFLUID          109  // 音频磁流体尖峰 (算力律动)
+#define FX_MODE_CYL_GRAVITY_WELL        110  // 星际引力井轨道 (算力律动)
+#define MODE_COUNT                     111
 
 
 #define TRANSITION_FADE            0x00  // universal
