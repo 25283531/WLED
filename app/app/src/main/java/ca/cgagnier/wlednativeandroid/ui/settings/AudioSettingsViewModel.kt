@@ -53,6 +53,8 @@ class AudioSettingsViewModel(
         /** 配置已写入、设备正在重启。 */
         val rebootPending: Boolean = false,
         val bleSupported: Boolean = false,
+        /** G01 firmware has no BLE audio sync (C01 only); hide/disable there. */
+        val bleDeviceSupported: Boolean = true,
         val playbackSupported: Boolean = false,
     )
 
@@ -97,6 +99,7 @@ class AudioSettingsViewModel(
             val stored = sourcePreferences.sourceFor(address)
             _uiState.update {
                 it.copy(
+                    bleDeviceSupported = product != PRODUCT_G01,
                     source = when {
                         config == null -> null
                         receives != true -> DeviceAudioSource.DEVICE

@@ -442,7 +442,7 @@
     <string name="isle_audio_switch_pending">Source enregistrée, la lampe redémarre</string>
     <string name="isle_audio_power_cycle_hint">Type de microphone modifié. Éteignez puis rallumez la lampe pour l’activer.</string>
     <string name="isle_audio_switch_failed">Impossible de changer la source audio</string>
-    <string name="isle_audio_switch_failed_hint">Vérifiez que la lampe est en ligne puis réessayez</string>
+    <string name="isle_audio_switch_failed_hint">Vérifiez que l\'appareil est en ligne ; si un code PIN est défini, déverrouillez-le d\'abord</string>
     <string name="isle_audio_ble_unsupported">Bluetooth à basse consommation non pris en charge</string>
     <string name="isle_audio_needs_android10">Bluetooth et transmission directe nécessitent Android 10 ou plus récent</string>
     <string name="isle_audio_ble_permission_denied">L\'autorisation Bluetooth a été refusée</string>
@@ -610,4 +610,5 @@
     <string name="add_device_error_http">L\'adresse répond mais ce n\'est pas une lampe (erreur HTTP). Vérifiez l\'IP.</string>
     <string name="add_device_error_no_mac">L\'appareil répond sans identité. Ce n\'est peut-être pas une lampe ; vérifiez l\'IP.</string>
     <string name="isle_fw_awaiting_confirm">Étape 2 sur 3 · 100 % envoyé, en attente de confirmation et de redémarrage…</string>
+    <string name="isle_audio_ble_g01_unsupported">L\'audio Bluetooth n\'est pas pris en charge sur G01 ; utilisez le passage direct</string>
 </resources>

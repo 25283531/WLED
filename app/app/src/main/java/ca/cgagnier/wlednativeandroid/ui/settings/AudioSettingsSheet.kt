@@ -85,12 +85,13 @@ fun AudioSettingsSheet(
             AudioSourceRow(
                 label = stringResource(R.string.isle_audio_source_ble),
                 description = when {
+                    !uiState.bleDeviceSupported -> stringResource(R.string.isle_audio_ble_g01_unsupported)
                     uiState.bleSupported -> null
                     android10Missing -> stringResource(R.string.isle_audio_needs_android10)
                     else -> stringResource(R.string.isle_audio_ble_unsupported)
                 },
                 selected = uiState.source == DeviceAudioSource.BLE,
-                enabled = uiState.bleSupported && !uiState.switching,
+                enabled = uiState.bleSupported && uiState.bleDeviceSupported && !uiState.switching,
                 onClick = { onSelectSource(DeviceAudioSource.BLE) },
             )
             AudioSourceRow(
@@ -138,7 +139,7 @@ fun AudioSettingsSheet(
             )
 
             val canStream = when (uiState.source) {
-                DeviceAudioSource.BLE -> uiState.bleSupported
+                DeviceAudioSource.BLE -> uiState.bleSupported && uiState.bleDeviceSupported && uiState.bleDeviceSupported
                 DeviceAudioSource.PLAYBACK -> uiState.playbackSupported
                 else -> false
             } && !uiState.switching && !uiState.rebootPending

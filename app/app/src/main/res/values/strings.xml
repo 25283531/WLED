@@ -442,7 +442,7 @@
     <string name="isle_audio_switch_pending">Switching audio source…</string>
     <string name="isle_audio_power_cycle_hint">Microphone type changed. Power the lamp off and on again to enable it.</string>
     <string name="isle_audio_switch_failed">Could not switch the audio source</string>
-    <string name="isle_audio_switch_failed_hint">Make sure the device is online and try again</string>
+    <string name="isle_audio_switch_failed_hint">Make sure the device is online; if a settings PIN is set, unlock it first</string>
     <string name="isle_audio_ble_unsupported">Bluetooth Low Energy is not supported</string>
     <string name="isle_audio_needs_android10">Bluetooth and passthrough need Android 10 or newer</string>
     <string name="isle_audio_ble_permission_denied">Bluetooth permission was denied</string>
@@ -610,4 +610,5 @@
     <string name="add_device_error_http">The address answered but is not a lamp (HTTP error). Check the IP.</string>
     <string name="add_device_error_no_mac">The device answered without an identity. It may not be a lamp; check the IP.</string>
     <string name="isle_fw_awaiting_confirm">Step 2 of 3 · Sent 100%, waiting for the device to confirm and restart…</string>
+    <string name="isle_audio_ble_g01_unsupported">Bluetooth audio is not supported on G01; use passthrough instead</string>
 </resources>

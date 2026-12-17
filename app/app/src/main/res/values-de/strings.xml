@@ -442,7 +442,7 @@
     <string name="isle_audio_switch_pending">Quelle gespeichert, die Lampe startet neu</string>
     <string name="isle_audio_power_cycle_hint">Mikrofontyp geändert. Lampe aus- und wieder einschalten, damit er aktiv wird.</string>
     <string name="isle_audio_switch_failed">Audioquelle konnte nicht gewechselt werden</string>
-    <string name="isle_audio_switch_failed_hint">Prüfe, ob die Lampe online ist, und versuche es erneut</string>
+    <string name="isle_audio_switch_failed_hint">Gerät online? Falls eine Einstellungs-PIN gesetzt ist, zuerst entsperren</string>
     <string name="isle_audio_ble_unsupported">Bluetooth Low Energy wird nicht unterstützt</string>
     <string name="isle_audio_needs_android10">Bluetooth und Durchleitung erfordern Android 10 oder neuer</string>
     <string name="isle_audio_ble_permission_denied">Bluetooth-Berechtigung wurde abgelehnt</string>
@@ -610,4 +610,5 @@
     <string name="add_device_error_http">Die Adresse antwortet, ist aber keine Lampe (HTTP-Fehler). IP prüfen.</string>
     <string name="add_device_error_no_mac">Gerät antwortet ohne Identität. Eventuell keine Lampe; IP prüfen.</string>
     <string name="isle_fw_awaiting_confirm">Schritt 2 von 3 · 100 % gesendet, warte auf Bestätigung und Neustart…</string>
+    <string name="isle_audio_ble_g01_unsupported">Bluetooth-Audio wird auf G01 nicht unterstützt; bitte Durchleitung nutzen</string>
 </resources>
