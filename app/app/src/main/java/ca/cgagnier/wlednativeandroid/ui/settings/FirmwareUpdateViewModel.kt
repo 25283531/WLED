@@ -271,15 +271,15 @@ class FirmwareUpdateViewModel(
                                     api.updateDeviceChunked(
                                         bytes,
                                         release.file.substringAfterLast('/'),
-                                        onUploadProgress,
                                         skipValidation = true,
+                                        onProgress = onUploadProgress,
                                     )
                                 } else {
                                     api.updateDevice(
                                         bytes,
                                         release.file.substringAfterLast('/'),
-                                        onUploadProgress,
                                         skipValidation = true,
+                                        onProgress = onUploadProgress,
                                     )
                                 }
                             }
