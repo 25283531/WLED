@@ -91,8 +91,8 @@ interface DeviceApi {
     suspend fun updateDevice(
         fileData: ByteArray,
         fileName: String,
-        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
         skipValidation: Boolean = false,
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): ApiResponse<String>
 
     /**
@@ -106,9 +106,9 @@ interface DeviceApi {
     suspend fun updateDeviceChunked(
         fileData: ByteArray,
         fileName: String,
-        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
         skipValidation: Boolean = false,
-    ): ApiResponse<String> = updateDevice(fileData, fileName, onProgress, skipValidation)
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+    ): ApiResponse<String> = updateDevice(fileData, fileName, skipValidation, onProgress)
 
     /**
      * Upload a file to the device filesystem (`POST /upload`), used for custom images and
@@ -233,8 +233,8 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
     override suspend fun updateDevice(
         fileData: ByteArray,
         fileName: String,
-        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)?,
         skipValidation: Boolean,
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)?,
     ): ApiResponse<String> = postMultipart(
         "update",
         extraFields = if (skipValidation) mapOf("skipValidation" to "1") else emptyMap(),
@@ -249,8 +249,8 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
     override suspend fun updateDeviceChunked(
         fileData: ByteArray,
         fileName: String,
-        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)?,
         skipValidation: Boolean,
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)?,
     ): ApiResponse<String> {
         val begin = postOtaControl(
             "ota/begin?size=${fileData.size}" + if (skipValidation) "&skipValidation=1" else "",
