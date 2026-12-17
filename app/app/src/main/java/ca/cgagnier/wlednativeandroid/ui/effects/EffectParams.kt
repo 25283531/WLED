@@ -85,12 +85,12 @@ object EffectParams {
         102 to listOf("巡航速度", "灵敏度", "反应堆强度", "", "", "", "", ""), // Cyl Warp Drive
         103 to listOf("扫描速度", "灵敏度", "雷达配色", "", "", "", "", ""), // Cyl Holo HUD
         104 to listOf("流沙速度", "灵敏度", "主题配色", "", "", "", "", ""), // Cyl Cyber Equator
-        105 to listOf("演化速度", "斑图形态", "珊瑚色域", "", "", "", "", ""), // Cyl Turing Coral
-        106 to listOf("流速", "涡旋强度", "烟雾留存", "", "", "", "", ""), // Cyl Fluid Smoke
-        107 to listOf("3D 自旋速度", "星环带宽", "双环交错", "", "", "", "", ""), // Cyl 3D Mobius
-        108 to listOf("雨滴频率", "灵敏度", "余波阻尼", "", "", "", "", ""), // Cyl Wave PDE
-        109 to listOf("磁场自旋", "灵敏度", "金属材质", "", "", "", "", ""), // Cyl Ferrofluid
-        110 to listOf("轨道速度", "引力强度", "星轨尾迹", "", "", "", "", ""), // Cyl Gravity Well
+        105 to listOf("演化速度", "纹理", "珊瑚类型", "", "", "", "", ""), // Cyl Turing Coral
+        106 to listOf("流沙速度", "旋涡强度", "残留时长", "", "", "", "", ""), // Cyl Fluid Smoke
+        107 to listOf("旋转速度", "光带宽度", "双环", "", "", "", "", ""), // Cyl 3D Mobius
+        108 to listOf("滴落频率", "灵敏度", "共振强度", "", "", "", "", ""), // Cyl Wave PDE
+        109 to listOf("磁场旋转", "灵敏度", "金属质感", "", "", "", "", ""), // Cyl Ferrofluid
+        110 to listOf("轨道速度", "引力强度", "拖尾", "", "", "", "", ""), // Cyl Gravity Well
     )
     fun label(effectId: Int?, index: Int): String = effectId?.let { labels[it]?.getOrNull(index) }.orEmpty()
 }
