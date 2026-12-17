@@ -453,14 +453,20 @@ object GraphicComposer {
             (layer.color shr 8) and 0xFF,
             layer.color and 0xFF,
         )
-        val size = baseHeight * (layer.sizePercent.coerceIn(10, 100) / 100f) * 0.9f
+        // 字号只决定字高，不随字号加粗：100% 时留边距并用常规字重，
+        // 否则笔画占 2–3 颗灯珠，m 这类多竖画字母在低分辨率矩阵上糊成一团。
+        val size = baseHeight * (layer.sizePercent.coerceIn(10, 100) / 100f) * 0.82f
         return Paint().apply {
             // 1× 栅格化时关掉抗锯齿，避免边缘半亮像素把笔画撑成 2–3 颗灯珠
             isAntiAlias = cell > 1
+            isFakeBoldText = false
+            style = Paint.Style.FILL
+            hinting = Paint.HINTING_ON
+            letterSpacing = 0.03f
             this.color = color
             textSize = size.coerceAtLeast(cell.toFloat()) // 至少 1 颗灯珠高（8× 时 8px）
             textAlign = Paint.Align.LEFT
-            typeface = Typeface.DEFAULT // 交给系统字体回退，中文与 Emoji 都能出字形
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
         }
     }
 

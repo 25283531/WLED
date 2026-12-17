@@ -368,29 +368,42 @@ class CreateViewModel(
             // 因此投送到所有在线设备（当前设备优先），逐台上传并切换效果。
             val targets = (listOf(device) + devices.value.filter { it.isOnline })
                 .distinctBy { it.device.macAddress }
-            val rendered = runCatching {
-                val bytes = withContext(Dispatchers.Default) {
-                    val frames = GraphicComposer.renderFrames(
-                        context = context,
-                        cols = _gridCols.value,
-                        rows = _gridRows.value,
-                        layers = _layers.value,
-                        options = graphicOptions(),
-                    )
-                    require(frames.any { frame -> frame.colors.any { it != 0 } }) { "内容还没有点亮任何灯珠" }
-                    buildGif(frames, _gridCols.value, _gridRows.value)
-                }
-                bytes to customGraphicFileName(bytes)
-            }
-            val payload = rendered.getOrNull()
-            if (payload == null) {
-                _busy.value = false
-                _status.value = CreateStatus(uploadErrorMessage(rendered.exceptionOrNull()), isError = true)
-                return@launch
-            }
-            val (bytes, fileName) = payload
+            // 每台设备矩阵尺寸不同（G01 17×21、C01 9×23），必须按各自
+            // 行列分别渲染；同一份 GIF 发给不同尺寸的灯会错位跳动。
+            // 相同尺寸的设备共用一份渲染结果。
+            val payloads = mutableMapOf<Pair<Int, Int>, Pair<ByteArray, String>>()
             val failures = mutableListOf<String>()
             targets.forEachIndexed { index, target ->
+                val leds = target.stateInfo?.info?.leds
+                val cols = (leds?.width ?: _gridCols.value).coerceIn(4, MAX_GRID_SIDE)
+                val rows = (leds?.height ?: _gridRows.value).coerceIn(4, MAX_GRID_SIDE)
+                val rendered = runCatching {
+                    payloads.getOrPut(cols to rows) {
+                        val bytes = withContext(Dispatchers.Default) {
+                            val frames = GraphicComposer.renderFrames(
+                                context = context,
+                                cols = cols,
+                                rows = rows,
+                                layers = _layers.value,
+                                options = graphicOptions(),
+                            )
+                            require(frames.any { frame -> frame.colors.any { it != 0 } }) {
+                                "内容还没有点亮任何灯珠"
+                            }
+                            buildGif(frames, cols, rows)
+                        }
+                        bytes to customGraphicFileName(bytes)
+                    }
+                }
+                val payload = rendered.getOrNull()
+                if (payload == null) {
+                    val name = target.device.customName.ifBlank {
+                        target.device.originalName.ifBlank { target.device.address }
+                    }
+                    failures += "$name：${uploadErrorMessage(rendered.exceptionOrNull())}"
+                    return@forEachIndexed
+                }
+                val (bytes, fileName) = payload
                 val name = target.device.customName.ifBlank {
                     target.device.originalName.ifBlank { target.device.address }
                 }

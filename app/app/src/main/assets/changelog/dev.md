@@ -1,3 +1,4 @@
+- Custom graphics are now rendered at each lamp's own matrix size in a multi-lamp setup, so a 9x23 lamp no longer shows the 17x21 picture garbled; large text no longer gets bolder, keeping letters like m readable.
 - Custom graphics are now sent to every online lamp in a multi-lamp setup, with per-lamp progress and failure details.
 - G01 device microphone no longer fades to silence after a few seconds; audio source status now shows the device microphone as running.
 ### Settings without the web page
