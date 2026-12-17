@@ -7435,6 +7435,16 @@ static const char _data_FX_MODE_CYL_CYBER_EQUATOR[] PROGMEM = "Cyl Cyber Equator
 // ---------- 辅助：快速整型有符号 sin/cos (-127..+127) ----------
 static inline int16_t cylSinS8(uint8_t a) { return (int16_t)sin8_t(a) - 128; }
 static inline int16_t cylCosS8(uint8_t a) { return (int16_t)cos8_t(a) - 128; }
+// AI: compute effects must never starve WiFi/WS on the single-core C3: when the
+// heap runs low (e.g. app polling + BLE audio + WS together), fall back to
+// static instead of allocating solver buffers and risking a reboot loop.
+static inline bool cylComputeHeapOk() {
+#if defined(ARDUINO_ARCH_ESP32) && !defined(BOARD_HAS_PSRAM)
+  return ESP.getFreeHeap() > 24576;
+#else
+  return true;
+#endif
+}
 
 // =============================================================================
 // 【算力幻彩 · 1】105. 反应扩散珊瑚 (Cyl Turing Coral)
@@ -7442,7 +7452,7 @@ static inline int16_t cylCosS8(uint8_t a) { return (int16_t)cos8_t(a) - 128; }
 //  有机珊瑚斑纹持续生长、分裂、绕柱流动，永不重复
 // =============================================================================
 void mode_cyl_turing_coral(void) {
-  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  if (!strip.isMatrix || !SEGMENT.is2D() || !cylComputeHeapOk()) FX_FALLBACK_STATIC;
   const uint16_t cols = SEG_W;
   const uint16_t rows = SEG_H;
   if (cols < 2 || rows < 2) return;
@@ -7488,7 +7498,7 @@ void mode_cyl_turing_coral(void) {
     }
     // 初始撒下 5 颗绕柱分布的生物珊瑚菌种
     for (uint8_t k = 0; k < 5; k++) {
-      seedCluster((uint16_t)((k * cols) / 5), (uint16_t)(2 + prng.random8((uint8_t)(rows > 4 ? rows - 4 : 1))));
+      seedCluster((uint16_t)((k * cols) / 5), (rows > 4) ? (uint16_t)(2 + prng.random8((uint8_t)(rows - 4))) : (uint16_t)(rows / 2));
     }
   }
 
@@ -7496,7 +7506,11 @@ void mode_cyl_turing_coral(void) {
   // intensity 微调形态（从孤立斑点过渡到迷宫珊瑚条纹）
   const int32_t F = 128 + ((int32_t)SEGMENT.intensity >> 2);   // ~0.031..0.047
   const int32_t K = 242 + ((int32_t)SEGMENT.custom1 >> 4);     // ~0.059..0.063
+#ifdef LUMI_G01
+  const uint8_t subSteps = 1 + (SEGMENT.speed >> 7);           // C3 单核: 每帧迭代 1..2 步 PDE, 给 WiFi/WS 留时间
+#else
   const uint8_t subSteps = 1 + (SEGMENT.speed >> 6);           // 每帧迭代 1..4 步 PDE
+#endif
 
   uint32_t totalV = 0;
   for (uint8_t s = 0; s < subSteps; s++) {
@@ -7579,7 +7593,7 @@ static const char _data_FX_MODE_CYL_TURING_CORAL[] PROGMEM = "Cyl Turing Coral@E
 //  呈现真正带物理惯性与卷吸拖尾的赛博烟雾
 // =============================================================================
 void mode_cyl_fluid_smoke(void) {
-  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  if (!strip.isMatrix || !SEGMENT.is2D() || !cylComputeHeapOk()) FX_FALLBACK_STATIC;
   const uint16_t cols = SEG_W;
   const uint16_t rows = SEG_H;
   if (cols < 2 || rows < 2) return;
@@ -7800,7 +7814,7 @@ static const char _data_FX_MODE_CYL_3D_MOBIUS[] PROGMEM = "Cyl 3D Mobius@3D Spin
 //  低音鼓点在随机柱面点“投入石子”，水波绕圆柱 360° 传播、在背面碰撞叠加形成真实干涉条纹
 // =============================================================================
 void mode_cyl_wave_pde(void) {
-  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  if (!strip.isMatrix || !SEGMENT.is2D() || !cylComputeHeapOk()) FX_FALLBACK_STATIC;
   const uint16_t cols = SEG_W;
   const uint16_t rows = SEG_H;
   if (cols < 2 || rows < 2) return;
@@ -7855,7 +7869,7 @@ void mode_cyl_wave_pde(void) {
 
   if (triggerDrop) {
     uint16_t dx = prng.random8((uint8_t)cols);
-    uint16_t dy = (uint16_t)(2 + prng.random8((uint8_t)(rows > 4 ? rows - 4 : 1)));
+    uint16_t dy = (rows > 4) ? (uint16_t)(2 + prng.random8((uint8_t)(rows - 4))) : (uint16_t)(rows / 2);
     curr[(uint32_t)dy * cols + dx] = dropAmp;
     // 十字微扩让 9 列窄柱也有圆润波源
     curr[(uint32_t)dy * cols + cylWrapX((int16_t)dx - 1, cols)] = dropAmp >> 1;
@@ -7928,7 +7942,7 @@ static const char _data_FX_MODE_CYL_WAVE_PDE[] PROGMEM = "Cyl Wave PDE@Drop Rate
 //  低中频脉冲激发出银黑液态金属质感尖峰与镜面蓝青边缘反光
 // =============================================================================
 void mode_cyl_ferrofluid(void) {
-  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  if (!strip.isMatrix || !SEGMENT.is2D() || !cylComputeHeapOk()) FX_FALLBACK_STATIC;
   const uint16_t cols = SEG_W;
   const uint16_t rows = SEG_H;
   if (cols < 2 || rows < 2) return;
@@ -8049,7 +8063,7 @@ static const char _data_FX_MODE_CYL_FERROFLUID[] PROGMEM = "Cyl Ferrofluid@Magne
 //  双引力奇点在圆柱面游弋，低音鼓点触发引力反转弹射，粒子拖出 360° 流星轨道
 // =============================================================================
 void mode_cyl_gravity_well(void) {
-  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  if (!strip.isMatrix || !SEGMENT.is2D() || !cylComputeHeapOk()) FX_FALLBACK_STATIC;
   const uint16_t cols = SEG_W;
   const uint16_t rows = SEG_H;
   if (cols < 2 || rows < 2) return;

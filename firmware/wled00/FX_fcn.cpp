@@ -168,7 +168,9 @@ bool Segment::allocateData(size_t len) {
 
   if (data) {
     d_free(data); // free data and try to allocate again (segment buffer may be blocking contiguous heap)
+    data = nullptr;
     Segment::addUsedSegmentData(-_dataLen); // subtract buffer size
+    _dataLen = 0; // AI: keep accounting consistent if the allocation below fails
   }
 
   data = static_cast<byte*>(allocate_buffer(len, BFRALLOC_PREFER_DRAM | BFRALLOC_CLEAR)); // prefer DRAM over PSRAM for speed
