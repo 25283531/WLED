@@ -231,9 +231,11 @@ tasks.withType<Test>().configureEach {
     )
     // Optional: Improve console output for parallel tests
     testLogging {
-        events("passed", "skipped", "failed")
+        events("started", "passed", "skipped", "failed")
     }
     // 防挂死：单个测试超过 60 秒直接失败并报出类名，避免 CI 静默卡到 job 超时
     systemProperty("junit.jupiter.execution.timeout.default", "60s")
     systemProperty("junit.jupiter.execution.timeout.testable.method.default", "60s")
+    // 独立线程执行超时：CPU 死循环不响应 interrupt，同线程模式救不回来
+    systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "separate_thread")
 }
