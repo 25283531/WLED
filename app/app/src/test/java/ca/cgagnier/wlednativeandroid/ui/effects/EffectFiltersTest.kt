@@ -43,7 +43,7 @@ class EffectFiltersTest {
             "Gravimeter", "Puddles", "Waterfall", "Freqpixels", "Noisefire", "Noisemove",
             "Gravcenter", "Blurz", "Rocktaves", "PS GEQ 1D", "Funky Plank", "Waverly",
             "Stage Light", "Tri-band Breath", "Audio Spiral", "Sonic Pulse", "Bass Lava",
-            "Spectrum Lamp", "Audio Solution",
+            "Spectrum Lamp", "Audio Solution", "Cyl Sonic Tornado",
         )
         val music = filterEffects(all, EffectFilter.MUSIC, "")
         assertEquals(audioNames, music.map { it.name }.toSet())
