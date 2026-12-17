@@ -29,12 +29,7 @@
   "name": "Rainbow",
   "fn": null
  },
- {
-  "idx": 5,
-  "fx": "FX_MODE_THEATER_CHASE",
-  "name": "Theater",
-  "fn": null
- },
+ null,
  {
   "idx": 6,
   "fx": "FX_MODE_RUNNING_LIGHTS",
@@ -47,24 +42,14 @@
   "name": "Dissolve",
   "fn": null
  },
- {
-  "idx": 8,
-  "fx": "FX_MODE_MULTI_STROBE",
-  "name": "Strobe Mega",
-  "fn": null
- },
+ null,
  {
   "idx": 9,
   "fx": "FX_MODE_CHASE_COLOR",
   "name": "Chase",
   "fn": null
  },
- {
-  "idx": 10,
-  "fx": "FX_MODE_CHASE_FLASH_RANDOM",
-  "name": "Chase Flash Rnd",
-  "fn": null
- },
+ null,
  {
   "idx": 11,
   "fx": "FX_MODE_COLORFUL",
@@ -113,18 +98,8 @@
   "name": "Colorwaves",
   "fn": null
  },
- {
-  "idx": 19,
-  "fx": "FX_MODE_NOISE16_4",
-  "name": "Noise 4",
-  "fn": null
- },
- {
-  "idx": 20,
-  "fx": "FX_MODE_COLORTWINKLE",
-  "name": "Colortwinkles",
-  "fn": null
- },
+ null,
+ null,
  {
   "idx": 21,
   "fx": "FX_MODE_METEOR",
@@ -149,18 +124,8 @@
   "name": "Glitter",
   "fn": null
  },
- {
-  "idx": 25,
-  "fx": "FX_MODE_STARBURST",
-  "name": "Fireworks Starburst",
-  "fn": null
- },
- {
-  "idx": 26,
-  "fx": "FX_MODE_SUNRISE",
-  "name": "Sunrise",
-  "fn": null
- },
+ null,
+ null,
  {
   "idx": 27,
   "fx": "FX_MODE_2DCRAZYBEES",
@@ -173,12 +138,7 @@
   "name": "Ghost Rider",
   "fn": null
  },
- {
-  "idx": 29,
-  "fx": "FX_MODE_2DBLOBS",
-  "name": "Blobs",
-  "fn": null
- },
+ null,
  {
   "idx": 30,
   "fx": "FX_MODE_2DSCROLLTEXT",
@@ -215,24 +175,9 @@
   "name": "Pixelwave",
   "fn": null
  },
- {
-  "idx": 36,
-  "fx": "FX_MODE_JUGGLES",
-  "name": "Juggles",
-  "fn": null
- },
- {
-  "idx": 37,
-  "fx": "FX_MODE_MATRIPIX",
-  "name": "Matripix",
-  "fn": null
- },
- {
-  "idx": 38,
-  "fx": "FX_MODE_GRAVIMETER",
-  "name": "Gravimeter",
-  "fn": null
- },
+ null,
+ null,
+ null,
  {
   "idx": 39,
   "fx": "FX_MODE_PLASMOID",
@@ -263,24 +208,14 @@
   "name": "Noisefire",
   "fn": null
  },
- {
-  "idx": 44,
-  "fx": "FX_MODE_NOISEMOVE",
-  "name": "Noisemove",
-  "fn": null
- },
+ null,
  {
   "idx": 45,
   "fx": "FX_MODE_2DNOISE",
   "name": "Noise2D",
   "fn": null
  },
- {
-  "idx": 46,
-  "fx": "FX_MODE_2DDNA",
-  "name": "DNA",
-  "fn": null
- },
+ null,
  {
   "idx": 47,
   "fx": "FX_MODE_2DMATRIX",
@@ -347,36 +282,16 @@
   "name": "Julia",
   "fn": null
  },
- {
-  "idx": 58,
-  "fx": "FX_MODE_2DGAMEOFLIFE",
-  "name": "Game Of Life",
-  "fn": null
- },
- {
-  "idx": 59,
-  "fx": "FX_MODE_2DTARTAN",
-  "name": "Tartan",
-  "fn": null
- },
- {
-  "idx": 60,
-  "fx": "FX_MODE_2DPOLARLIGHTS",
-  "name": "Polar Lights",
-  "fn": null
- },
+ null,
+ null,
+ null,
  {
   "idx": 61,
   "fx": "FX_MODE_2DSWIRL",
   "name": "Swirl",
   "fn": null
  },
- {
-  "idx": 62,
-  "fx": "FX_MODE_2DLISSAJOUS",
-  "name": "Lissajous",
-  "fn": null
- },
+ null,
  {
   "idx": 63,
   "fx": "FX_MODE_2DFRIZZLES",
@@ -389,18 +304,8 @@
   "name": "Flow Stripe",
   "fn": null
  },
- {
-  "idx": 65,
-  "fx": "FX_MODE_2DHIPHOTIC",
-  "name": "Hiphotic",
-  "fn": null
- },
- {
-  "idx": 66,
-  "fx": "FX_MODE_2DSINDOTS",
-  "name": "Sindots",
-  "fn": null
- },
+ null,
+ null,
  {
   "idx": 67,
   "fx": "FX_MODE_2DDNASPIRAL",
@@ -419,30 +324,10 @@
   "name": "Rocktaves",
   "fn": null
  },
- {
-  "idx": 70,
-  "fx": "FX_MODE_PARTICLEPERLIN",
-  "name": "PS Fuzzy Noise",
-  "fn": null
- },
- {
-  "idx": 71,
-  "fx": "FX_MODE_PARTICLEBOX",
-  "name": "PS Box",
-  "fn": null
- },
- {
-  "idx": 72,
-  "fx": "FX_MODE_PARTICLEATTRACTOR",
-  "name": "PS Attractor",
-  "fn": null
- },
- {
-  "idx": 73,
-  "fx": "FX_MODE_PS1DGEQ",
-  "name": "PS GEQ 1D",
-  "fn": null
- },
+ null,
+ null,
+ null,
+ null,
  {
   "idx": 74,
   "fx": "FX_MODE_COLORCLOUDS",
@@ -567,6 +452,66 @@
   "idx": 94,
   "fx": "FX_MODE_CYL_SONIC_TORNADO",
   "name": "Cyl Sonic Tornado",
+  "fn": null
+ },
+ {
+  "idx": 95,
+  "fx": "FX_MODE_CYL_BOBA_PARADE",
+  "name": "Cyl Boba Parade",
+  "fn": null
+ },
+ {
+  "idx": 96,
+  "fx": "FX_MODE_CYL_CLOUD_PET",
+  "name": "Cyl Cloud Pet",
+  "fn": null
+ },
+ {
+  "idx": 97,
+  "fx": "FX_MODE_CYL_QUANTUM_LATTICE",
+  "name": "Cyl Quantum Lattice",
+  "fn": null
+ },
+ {
+  "idx": 98,
+  "fx": "FX_MODE_CYL_NEURAL_PULSE",
+  "name": "Cyl Neural Pulse",
+  "fn": null
+ },
+ {
+  "idx": 99,
+  "fx": "FX_MODE_CYL_PRISM_GLASS",
+  "name": "Cyl Prism Glass",
+  "fn": null
+ },
+ {
+  "idx": 100,
+  "fx": "FX_MODE_CYL_JELLY_BOUNCE",
+  "name": "Cyl Jelly Bounce",
+  "fn": null
+ },
+ {
+  "idx": 101,
+  "fx": "FX_MODE_CYL_CAT_EQ",
+  "name": "Cyl Cat Ears EQ",
+  "fn": null
+ },
+ {
+  "idx": 102,
+  "fx": "FX_MODE_CYL_WARP_DRIVE",
+  "name": "Cyl Warp Drive",
+  "fn": null
+ },
+ {
+  "idx": 103,
+  "fx": "FX_MODE_CYL_HOLO_HUD",
+  "name": "Cyl Holo HUD",
+  "fn": null
+ },
+ {
+  "idx": 104,
+  "fx": "FX_MODE_CYL_CYBER_EQUATOR",
+  "name": "Cyl Cyber Equator",
   "fn": null
  }
 ]

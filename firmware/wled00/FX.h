@@ -242,7 +242,7 @@ extern byte realtimeMode;           // used in getMappedPixelIndex()
 #define FX_MODE_BASSLAVA 82
 #define FX_MODE_SPECTRUMLAMP 83
 #define FX_MODE_AUDIOSOLUTION 84
-// 通用圆柱专有灯效（全百分比自适应坐标系，兼容 C01 9x23 / G01 17x21 及任意圆柱矩阵，ID 85..94）
+// 通用圆柱专有灯效（全百分比自适应坐标系，兼容 C01 9x23 / G01 17x21 及任意圆柱矩阵，ID 85..104）
 #define FX_MODE_CYL_NEON_VORTEX          85  // 霓虹流光旋涡 (Govee 风格)
 #define FX_MODE_CYL_LAVA_LAMP            86  // 日落熔岩灯 (Govee 风格)
 #define FX_MODE_CYL_CYBER_RINGS          87  // 赛博脉冲光环 (Govee 风格 / 支持律动)
@@ -253,7 +253,18 @@ extern byte realtimeMode;           // used in getMappedPixelIndex()
 #define FX_MODE_CYL_LIGHTHOUSE           92  // 灯塔探照扫光 (原创)
 #define FX_MODE_CYL_NEON_RAIN            93  // 霓虹雨瀑 (原创)
 #define FX_MODE_CYL_SONIC_TORNADO        94  // 音波能量柱 (原创 / 支持律动)
-#define MODE_COUNT                     95
+// 新一代圆柱专有灯效（5 幻彩 + 5 音乐律动，ID 95..104）
+#define FX_MODE_CYL_BOBA_PARADE          95  // 啵啵奶茶派对 (幻彩·可爱)
+#define FX_MODE_CYL_CLOUD_PET            96  // 云朵小萌宠 (幻彩·可爱)
+#define FX_MODE_CYL_QUANTUM_LATTICE      97  // 量子晶格场 (幻彩·科幻)
+#define FX_MODE_CYL_NEURAL_PULSE         98  // 神经网络突触 (幻彩·科幻)
+#define FX_MODE_CYL_PRISM_GLASS          99  // 液态全息棱镜 (幻彩·现代)
+#define FX_MODE_CYL_JELLY_BOUNCE        100  // 果冻蹦蹦糖 (律动·可爱)
+#define FX_MODE_CYL_CAT_EQ              101  // 猫耳音浪舞 (律动·可爱)
+#define FX_MODE_CYL_WARP_DRIVE          102  // 曲率跃迁引擎 (律动·科幻)
+#define FX_MODE_CYL_HOLO_HUD            103  // 全息雷达扫描 (律动·科幻)
+#define FX_MODE_CYL_CYBER_EQUATOR       104  // 超导赤道共振 (律动·现代)
+#define MODE_COUNT                     105
 
 
 #define TRANSITION_FADE            0x00  // universal

@@ -57,6 +57,9 @@ MUSIC_IDS = {
     "FX_MODE_SONICPULSE", "FX_MODE_BASSLAVA", "FX_MODE_SPECTRUMLAMP",
     "FX_MODE_AUDIOSOLUTION",
     "FX_MODE_CYL_SONIC_TORNADO",
+    "FX_MODE_CYL_JELLY_BOUNCE", "FX_MODE_CYL_CAT_EQ",
+    "FX_MODE_CYL_WARP_DRIVE", "FX_MODE_CYL_HOLO_HUD",
+    "FX_MODE_CYL_CYBER_EQUATOR",
     # WLED 传统音频效果中，画面主体仍由声音驱动的部分
     "FX_MODE_NOISEFIRE", "FX_MODE_PUDDLES", "FX_MODE_WATERFALL",
     "FX_MODE_NOISEMOVE", "FX_MODE_BLURZ", "FX_MODE_ROCKTAVES",
@@ -167,6 +170,16 @@ NAME_ZH = {
     "FX_MODE_CYL_LIGHTHOUSE": "灯塔探照扫光",
     "FX_MODE_CYL_NEON_RAIN": "霓虹雨瀑",
     "FX_MODE_CYL_SONIC_TORNADO": "音波能量柱",
+    "FX_MODE_CYL_BOBA_PARADE": "啵啵奶茶派对",
+    "FX_MODE_CYL_CLOUD_PET": "云朵小萌宠",
+    "FX_MODE_CYL_QUANTUM_LATTICE": "量子晶格场",
+    "FX_MODE_CYL_NEURAL_PULSE": "神经网络突触",
+    "FX_MODE_CYL_PRISM_GLASS": "液态全息棱镜",
+    "FX_MODE_CYL_JELLY_BOUNCE": "果冻蹦蹦糖",
+    "FX_MODE_CYL_CAT_EQ": "猫耳音浪舞",
+    "FX_MODE_CYL_WARP_DRIVE": "曲率跃迁引擎",
+    "FX_MODE_CYL_HOLO_HUD": "全息雷达扫描",
+    "FX_MODE_CYL_CYBER_EQUATOR": "超导赤道共振",
 }
 
 # 每个灯效点开时的默认观感。用户手动调过之后不再跟随设备当前值，
@@ -270,6 +283,16 @@ DEFAULTS = {
     "Cyl Lighthouse": (85, 110, "Default"),
     "Cyl Neon Rain": (130, 150, "Default"),
     "Cyl Sonic Tornado": (110, 180, "Default"),
+    "Cyl Boba Parade": (100, 180, "Default"),
+    "Cyl Cloud Pet": (90, 180, "Default"),
+    "Cyl Quantum Lattice": (110, 180, "Default"),
+    "Cyl Neural Pulse": (125, 180, "Default"),
+    "Cyl Prism Glass": (85, 190, "Default"),
+    "Cyl Jelly Bounce": (130, 180, "Default"),
+    "Cyl Cat Ears EQ": (110, 180, "Default"),
+    "Cyl Warp Drive": (125, 180, "Default"),
+    "Cyl Holo HUD": (115, 180, "Default"),
+    "Cyl Cyber Equator": (120, 185, "Default"),
 }
 
 
@@ -360,7 +383,7 @@ def main() -> int:
         " * @property category 见 [EffectCategory]。",
         " * @property mood 律动胶囊的分组，见 [EffectMood]。",
         " * @property isPopular 是否列入「常用」。",
-        " * @property preview 预览 GIF 的资源名（assets/effect_previews/<preview>.gif），即效果 id。",
+        " * @property preview 预览 GIF 的资源名（assets/effect_previews/<preview>.webp），即效果 id。",
         " * @property defaultSpeed 点选该灯效时下发的默认速度（0..255）。",
         " * @property defaultIntensity 点选该灯效时下发的默认强度（0..255）。",
         " * @property defaultPalette 默认调色板的固件名，运行时经 [PaletteCatalog] 反查 id。",
@@ -397,7 +420,7 @@ def main() -> int:
         category = categorize(entry)
         popular = "true" if name in POPULAR_NAMES else "false"
         # 预览图以效果 id 命名；资产不存在时输出 null，App 显示占位块
-        preview_path = os.path.join(ROOT, "app", "app", "src", "main", "assets", "effect_previews", f"{idx}.gif")
+        preview_path = os.path.join(ROOT, "app", "app", "src", "main", "assets", "effect_previews", f"{idx}.webp")
         preview_literal = kotlin_string(str(idx)) if os.path.exists(preview_path) else "null"
         zh = NAME_ZH.get(entry["fx"], name)
         hidden_literal = ", hidden = true" if name in HIDDEN_NAMES else ""

@@ -6511,6 +6511,913 @@ void mode_cyl_sonic_tornado(void) {
 }
 static const char _data_FX_MODE_CYL_SONIC_TORNADO[] PROGMEM = "Cyl Sonic Tornado@Swirl Speed,Sensitivity,Twist;;!;2f;sx=110,ix=180,c1=140";
 
+// =============================================================================
+// 通用圆柱灯「新一代」专有灯效套件（10 款，FX ID 95..104）
+// 分类：5 款幻彩（可爱 + 科幻 + 现代光学） + 5 款音乐律动（可爱 + 科幻 + 现代声学）
+// 兼容：G01 (ESP32-C3, 17×21)、C01 (ESP32-S3, 9×23) 及任意 SEG_W × SEG_H 圆柱矩阵
+//
+// 技术约定：
+//   - 100% 归一化百分比坐标：cylAngleX(x, SEG_W) ∈ [0..255], cylPosY(y, SEG_H) ∈ [0..255]
+//   - 窄柱防断线保底：cylMinAngW(cols, w)
+//   - 100% 纯整数/定点运算（零 float/double），ESP32-C3 单核 160MHz 轻松高帧率
+//   - 所有音乐律动灯效均内置静音/无音频自主呼吸兜底，不开麦也有灵动观感
+//   - 依赖 cylindrical_fx.h 中的 cylWrapX / cylAngleX / cylPosY / cylMinAngW / cylColor / cylAddColor
+// =============================================================================
+
+// ---------- 辅助：快速读取三频 FFT 与节拍包络（无音频时安全返回 false） ----------
+static inline bool cylReadAudio3(uint8_t &bass, uint8_t &mid, uint8_t &high, uint8_t &peak) {
+  bass = mid = high = peak = 0;
+  um_data_t *um = getAudioData();
+  if (!um) return false;
+  if (um->u_data[3]) peak = *(uint8_t*)um->u_data[3];
+  uint8_t *fft = (uint8_t*)um->u_data[2];
+  if (!fft) return false;
+  for (uint8_t i = 0; i < 3; i++)  if (fft[i] > bass) bass = fft[i];
+  for (uint8_t i = 3; i < 8; i++)  if (fft[i] > mid)  mid  = fft[i];
+  for (uint8_t i = 8; i < 16; i++) if (fft[i] > high) high = fft[i];
+  return ((bass | mid | high) > 6) || (peak > 0);
+}
+
+// =============================================================================
+// 【幻彩 · 可爱】95. 啵啵奶茶派对 (Cyl Boba Parade)
+//  三色马卡龙奶盖液面柔和晃动 + 6 颗 Q 弹发光珍珠/果冻气泡绕 360° 柱面浮动
+// =============================================================================
+void mode_cyl_boba_parade(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 10 + (SEGMENT.speed >> 3);
+  const uint8_t t = (uint8_t)((now * spd) >> 8);
+  const uint8_t bubbleCount = 3 + (uint8_t)(((uint16_t)SEGMENT.intensity * 3U) / 255U); // 3..6
+  const bool altTheme = (SEGMENT.custom1 >= 128);
+
+  // 马卡龙双主题：草莓芋泥奶昔 vs 薄荷抹茶奶盖
+  const uint32_t cBot   = altTheme ? 0x26C690 : 0xB86BFF;
+  const uint32_t cMid   = altTheme ? 0xA8F5C8 : 0xFF77B7;
+  const uint32_t cCream = altTheme ? 0xFFF6D6 : 0xFFE8CC;
+  const uint32_t cSky   = altTheme ? 0x102838 : 0x1E1236;
+  const uint32_t cBobA  = altTheme ? 0xFF9EB5 : 0xFFD966;
+  const uint32_t cBobB  = altTheme ? 0x7CE8FF : 0x7BF1FF;
+
+  // 预计算 6 颗 Q 弹气泡的归一化位置 (0..255 × 0..255)
+  uint8_t bx[6], by[6], br[6];
+  static const uint8_t kSpdY[6] = { 13, 17, 11, 19, 15, 21 };
+  static const uint8_t kOffX[6] = { 18, 72, 128, 176, 215, 44 };
+  static const uint8_t kOffY[6] = { 0, 50, 110, 160, 210, 85 };
+  for (uint8_t i = 0; i < bubbleCount; i++) {
+    uint8_t p = (uint8_t)(((uint16_t)t * kSpdY[i]) / 12U + kOffY[i]);
+    by[i] = p; // 0(柱底) -> 255(柱顶) 循环上升
+    int8_t sway = (int8_t)(((int16_t)sin8_t((uint8_t)(p * 2 + i * 51)) - 128) >> 3);
+    bx[i] = (uint8_t)(kOffX[i] + sway);
+    // 随呼吸轻微 Q 弹缩放
+    uint8_t pulse = sin8_t((uint8_t)(t * 3 + i * 43));
+    br[i] = (uint8_t)(22 + (pulse >> 4));
+  }
+  const uint8_t bMinW = cylMinAngW(cols, 24);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      // 柔和晃动的 360° 奶盖波浪线（约 48% 柱高）
+      int16_t wave = (((int16_t)sin8_t((uint8_t)(ax + t)) - 128) * 14) >> 7;
+      int16_t foamLine = 122 + wave;
+
+      CRGB px(cylColor(20, cSky));
+      if ((int16_t)posY <= foamLine) {
+        // 下半部奶昔分层渐变
+        uint8_t f = (uint8_t)(((uint16_t)posY * 255U) / (uint16_t)(foamLine > 1 ? foamLine : 1));
+        uint32_t col = (f < 160) ? color_blend(cBot, cMid, (uint8_t)((f * 255U) / 160U))
+                                 : color_blend(cMid, cCream, (uint8_t)(((f - 160) * 255U) / 95U));
+        px = CRGB(cylColor(f, col));
+        // 顶部奶盖厚边高光
+        if (foamLine - (int16_t)posY < 22) {
+          uint8_t mg = (uint8_t)(255 - ((uint16_t)(foamLine - (int16_t)posY) * 255U) / 22U);
+          CRGB cr(cCream);
+          cr.nscale8(scale8(mg, 130));
+          cylAddColor(px, cr);
+        }
+      } else {
+        // 上半部轻盈果冻微雾
+        uint8_t d = (uint8_t)((int16_t)posY - foamLine);
+        if (d < 42) {
+          uint8_t glow = (uint8_t)(255 - ((uint16_t)d * 255U) / 42U);
+          CRGB mist(cylColor(180, cMid));
+          mist.nscale8(scale8(scale8(glow, glow), 68));
+          cylAddColor(px, mist);
+        }
+      }
+
+      // 叠加圆润 Q 弹珍珠/果冻气泡（带左上角小白高光点）
+      for (uint8_t i = 0; i < bubbleCount; i++) {
+        uint8_t dx = lumiWrapD(ax, bx[i]);
+        int16_t dy = (int16_t)posY - (int16_t)by[i];
+        if (dy < 0) dy = -dy;
+        uint8_t rad = (br[i] < bMinW) ? bMinW : br[i];
+        uint32_t d2 = (uint32_t)dx * dx + (uint32_t)dy * dy;
+        uint32_t r2 = (uint32_t)rad * rad;
+        if (d2 < r2) {
+          uint8_t core = (uint8_t)(255 - (d2 * 255U) / r2);
+          CRGB bc(cylColor((uint8_t)(i * 42 + 64), (i & 1) ? cBobB : cBobA));
+          bc.nscale8(scale8(core, 220));
+          cylAddColor(px, bc);
+          if (d2 < (r2 >> 2)) {
+            CRGB hi(255, 250, 240);
+            hi.nscale8(scale8(core, 120));
+            cylAddColor(px, hi);
+          }
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_BOBA_PARADE[] PROGMEM = "Cyl Boba Parade@Speed,Bubbles,Theme;;!;2;sx=100,ix=180,c1=40";
+
+
+// =============================================================================
+// 【幻彩 · 可爱】96. 云朵小萌宠 (Cyl Cloud Pet)
+//  柔和棉花糖云朵 + 绕柱好奇张望的发光萌系大眼睛（自动眨眼 + 粉嫩害羞腮红）
+// =============================================================================
+void mode_cyl_cloud_pet(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 8 + (SEGMENT.speed >> 3);
+  const uint8_t t = (uint8_t)((now * spd) >> 9);
+
+  // 视线左右轻柔环绕游弋（约 ±35° 圆周范围）
+  const uint8_t gazeCenter = (uint8_t)(128 + (((int16_t)sin8_t(t) - 128) >> 2));
+  const uint8_t gazeY = (uint8_t)(138 + (((int16_t)cos8_t((uint8_t)(t * 2)) - 128) >> 4));
+
+  // 自动眨眼节拍（约 90% 睁眼，10% 轻柔闭合）
+  uint8_t blinkPhase = (uint8_t)((now * (10 + (SEGMENT.speed >> 4))) >> 9);
+  uint8_t eyeOpen = 255;
+  if (blinkPhase > 228) {
+    uint8_t b = (uint8_t)(blinkPhase - 228); // 0..27
+    int16_t v = (b < 14) ? (255 - b * 18) : ((b - 14) * 18);
+    eyeOpen = (v < 28) ? 28 : (v > 255 ? 255 : (uint8_t)v);
+  }
+  const uint8_t mood = SEGMENT.custom1; // <100 圆眼眨眼，100-180 开心弯眼，>180 慵懒眯眼
+  if (mood > 180) eyeOpen = scale8(eyeOpen, 130);
+
+  const uint8_t blushGain = SEGMENT.intensity;
+  const uint8_t eyeW = cylMinAngW(cols, 18);
+  const uint8_t eyeSep = (cols <= 10) ? 44 : 36; // 窄柱略拉开双眼角距更可爱
+
+  const uint32_t cTop = 0x5CE1E6;
+  const uint32_t cMid = 0xB892FF;
+  const uint32_t cBot = 0xFF9EBB;
+  const uint32_t cEye = 0xFFF9E6;
+  const uint32_t cBlush = 0xFF4D8D;
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+    uint32_t bgRgb = (posY < 128) ? color_blend(cBot, cMid, (uint8_t)(posY << 1))
+                                  : color_blend(cMid, cTop, (uint8_t)((posY - 128) << 1));
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      // 柔和呼吸云朵底光
+      uint8_t cloudWave = sin8_t((uint8_t)(ax + t + (posY >> 1)));
+      CRGB px(cylColor(posY, bgRgb));
+      px.nscale8(72 + (cloudWave >> 2));
+
+      // 左右双眼
+      uint8_t dL = lumiWrapD(ax, (uint8_t)(gazeCenter - eyeSep));
+      uint8_t dR = lumiWrapD(ax, (uint8_t)(gazeCenter + eyeSep));
+      uint8_t dEye = (dL < dR) ? dL : dR;
+
+      int16_t targetEyeY = (int16_t)gazeY;
+      // 开心弯眼模式：靠近眼角略微下弯成微笑弧线
+      if (mood >= 100 && mood <= 180 && dEye < eyeW) {
+        targetEyeY += (int16_t)((eyeW - dEye) >> 1);
+      }
+      int16_t dyEye = (int16_t)posY - targetEyeY;
+      if (dyEye < 0) dyEye = -dyEye;
+      int16_t eyeH = 8 + (int16_t)scale8(eyeOpen, 22);
+      if (dEye < eyeW && dyEye < eyeH) {
+        uint8_t gx = (uint8_t)(255 - ((uint16_t)dEye * 255U) / eyeW);
+        uint8_t gy = (uint8_t)(255 - ((uint16_t)dyEye * 255U) / (uint16_t)eyeH);
+        uint8_t eBri = scale8(gx, gy);
+        CRGB ec(cEye);
+        ec.nscale8(scale8(eBri, LUMI_MAXV + 40));
+        cylAddColor(px, ec);
+      }
+
+      // 粉嫩害羞腮红（位于双眼外下方）
+      uint8_t dbL = lumiWrapD(ax, (uint8_t)(gazeCenter - eyeSep - 22));
+      uint8_t dbR = lumiWrapD(ax, (uint8_t)(gazeCenter + eyeSep + 22));
+      uint8_t dBlush = (dbL < dbR) ? dbL : dbR;
+      int16_t dyB = (int16_t)posY - (int16_t)(gazeY - 38);
+      if (dyB < 0) dyB = -dyB;
+      if (dBlush < 28 && dyB < 26 && blushGain > 10) {
+        uint8_t bx = (uint8_t)(255 - ((uint16_t)dBlush * 255U) / 28U);
+        uint8_t by = (uint8_t)(255 - ((uint16_t)dyB * 255U) / 26U);
+        uint8_t bb = scale8(scale8(bx, by), blushGain);
+        CRGB bc(cBlush);
+        bc.nscale8(bb);
+        cylAddColor(px, bc);
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_CLOUD_PET[] PROGMEM = "Cyl Cloud Pet@Play Speed,Blush,Mood;;!;2;sx=90,ix=180,c1=130";
+
+
+// =============================================================================
+// 【幻彩 · 科幻】97. 量子晶格场 (Cyl Quantum Lattice)
+//  360° 干涉晶格 + 量子态跃迁节点，致敬超导量子计算与全息光学装置
+// =============================================================================
+void mode_cyl_quantum_lattice(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 12 + (SEGMENT.speed >> 3);
+  const uint8_t t = (uint8_t)((now * spd) >> 8);
+  const uint8_t sharpness = SEGMENT.intensity;
+  const uint8_t freq = 2 + (SEGMENT.custom1 >> 6); // 2..5 晶格周期
+
+  const uint32_t cVoid   = 0x030618;
+  const uint32_t cGrid   = 0x00A8FF;
+  const uint32_t cViolet = 0x8A3FFC;
+  const uint32_t cNode   = 0x9EF9FF;
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      // 柱面双正交螺旋驻波干涉（无缝闭环）
+      uint8_t w1 = sin8_t((uint8_t)(ax * freq + posY * 2 + t));
+      uint8_t w2 = cos8_t((uint8_t)(ax * freq - posY * 2 - (t >> 1)));
+      uint8_t w3 = sin8_t((uint8_t)(posY * 3 - t));
+
+      uint8_t inter = (uint8_t)(((uint16_t)w1 * w2) >> 8);
+      // 锐化能量脊线，制造精密激光晶格质感
+      if (sharpness > 100) {
+        inter = scale8(inter, qadd8(inter, (uint8_t)(sharpness >> 2)));
+      }
+
+      CRGB px(cVoid);
+      uint32_t lineCol = cylColor((uint8_t)(posY + (w3 >> 1)), color_blend(cViolet, cGrid, w3));
+      CRGB lc(lineCol);
+      lc.nscale8(qadd8(24, inter));
+      cylAddColor(px, lc);
+
+      // 交叉量子节点跃迁闪光
+      if (w1 > 205 && w2 > 205) {
+        uint8_t node = scale8((uint8_t)((w1 - 205) * 5), (uint8_t)((w2 - 205) * 5));
+        CRGB nc(cylColor(220, cNode));
+        nc.nscale8(scale8(node, LUMI_MAXV + 30));
+        cylAddColor(px, nc);
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_QUANTUM_LATTICE[] PROGMEM = "Cyl Quantum Lattice@Phase,Sharpness,Density;;!;2;sx=110,ix=180,c1=128";
+
+
+// =============================================================================
+// 【幻彩 · 科幻】98. 神经网络突触 (Cyl Neural Pulse)
+//  AI 大模型/脑机接口脉冲美学：多层信号光包沿 360° 螺旋神经通路接力攀升并点亮节点
+// =============================================================================
+void mode_cyl_neural_pulse(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 14 + (SEGMENT.speed >> 2);
+  const uint8_t t = (uint8_t)((now * spd) >> 8);
+  const uint8_t pulses = 3 + (uint8_t)(((uint16_t)SEGMENT.intensity * 3U) / 255U); // 3..6
+  const bool bioTheme = (SEGMENT.custom1 >= 128);
+  const uint8_t minW = cylMinAngW(cols, 20);
+
+  const uint32_t cBase   = bioTheme ? 0x031814 : 0x040A20;
+  const uint32_t cPath   = bioTheme ? 0x00C896 : 0x1A6DFF;
+  const uint32_t cPulse  = bioTheme ? 0xFFD166 : 0xC86BFF;
+  const uint32_t cSpark  = bioTheme ? 0xFFF4CC : 0x9EF9FF;
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    // 4 层神经网络环带（约 20%, 45%, 70%, 92% 柱高）
+    uint8_t layerGlow = 0;
+    uint8_t dL = 255;
+    static const uint8_t kLayers[4] = { 48, 112, 176, 232 };
+    for (uint8_t l = 0; l < 4; l++) {
+      uint8_t dl = (posY > kLayers[l]) ? (posY - kLayers[l]) : (kLayers[l] - posY);
+      if (dl < dL) dL = dl;
+    }
+    if (dL < 16) layerGlow = (uint8_t)(255 - ((uint16_t)dL * 255U) / 16U);
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      CRGB px(cBase);
+
+      // 微弱的背景神经层级连线
+      if (layerGlow > 0) {
+        CRGB lc(cylColor(100, cPath));
+        lc.nscale8(scale8(layerGlow, 72));
+        cylAddColor(px, lc);
+      }
+
+      // 沿 360° 螺旋神经通路飞速传输的脉冲光包
+      for (uint8_t i = 0; i < pulses; i++) {
+        uint8_t pY = (uint8_t)(t + i * (256U / pulses));
+        uint8_t pX = (uint8_t)(i * 67 + (((uint16_t)pY * 140U) >> 8) + ((i & 1) ? 0 : 90));
+        uint8_t dx = lumiWrapD(ax, pX);
+        int16_t dy = (int16_t)posY - (int16_t)pY;
+
+        // 细长突触拖尾（dy <= 0 表示信号包后方）
+        if (dx < minW && dy <= 16 && dy >= -64) {
+          uint8_t fx = (uint8_t)(255 - ((uint16_t)dx * 255U) / minW);
+          uint8_t fy = (dy >= 0) ? (uint8_t)(255 - ((uint16_t)dy * 255U) / 16U)
+                                 : (uint8_t)(255 - ((uint16_t)(-dy) * 255U) / 64U);
+          uint8_t b = scale8(fx, scale8(fy, fy));
+          CRGB pc(cylColor((uint8_t)(i * 45 + pY), color_blend(cPath, cPulse, fx)));
+          pc.nscale8(b);
+          cylAddColor(px, pc);
+
+          // 脉冲穿过神经元层时激发出高亮白芯闪光
+          if (layerGlow > 120 && dy > -14) {
+            CRGB sc(cSpark);
+            sc.nscale8(scale8(scale8(b, layerGlow), LUMI_MAXV));
+            cylAddColor(px, sc);
+          }
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_NEURAL_PULSE[] PROGMEM = "Cyl Neural Pulse@Signal Speed,Synapses,Theme;;!;2;sx=125,ix=180,c1=40";
+
+
+// =============================================================================
+// 【幻彩 · 现代光学】99. 液态全息棱镜 (Cyl Prism Glass)
+//  Liquid Glass 极简美学：珍珠银白液态底光 + 绕柱折射的薄膜干涉虹彩高光带
+// =============================================================================
+void mode_cyl_prism_glass(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 8 + (SEGMENT.speed >> 3);
+  const uint8_t t = (uint8_t)((now * spd) >> 8);
+  const uint8_t iridSat = SEGMENT.intensity;
+  const bool warmGlass = (SEGMENT.custom1 >= 128);
+
+  const uint32_t cGlass = warmGlass ? 0xFFF3E4 : 0xE6F2FF;
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      // 两道缓慢交叉的曲面折射相位
+      uint8_t waveA = sin8_t((uint8_t)(ax + (posY >> 1) - t));
+      uint8_t waveB = cos8_t((uint8_t)((ax << 1) - posY + (t >> 1)));
+      uint8_t sheen = (uint8_t)(((uint16_t)waveA + waveB) >> 1);
+
+      // 柔和的液态玻璃基底
+      CRGB px(cGlass);
+      px.nscale8(72 + (sheen >> 2));
+
+      // 薄膜干涉虹彩高光带（纯色相环查表）
+      uint8_t prismIdx = (uint8_t)(ax + posY + (waveA >> 2) + t);
+      uint32_t iridRgb = cylColor(prismIdx, lumiRamp5(0x70E8FF, 0xA89BFF, 0xFF9EE4, 0xFFE69A, 0x7CFFCB, prismIdx));
+      CRGB ic(iridRgb);
+      uint8_t icAmt = scale8(scale8(sheen, sheen), iridSat);
+      ic.nscale8(icAmt);
+      cylAddColor(px, ic);
+
+      // 锐利玻璃镜面细高光
+      if (waveA > 218 && waveB > 180) {
+        uint8_t sp = scale8((uint8_t)((waveA - 218) * 6), (uint8_t)((waveB - 180) * 3));
+        CRGB sc(255, 255, 255);
+        sc.nscale8(scale8(sp, 140));
+        cylAddColor(px, sc);
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_PRISM_GLASS[] PROGMEM = "Cyl Prism Glass@Flow Speed,Iridescence,Warmth;;!;2;sx=85,ix=190,c1=60";
+
+
+// =============================================================================
+// 【音乐律动 · 可爱】100. 果冻蹦蹦糖 (Cyl Jelly Bounce)
+//  Q 弹果冻柱随低音鼓点挤压回弹 + 高音触发绕柱飞舞的彩色糖果碎屑 (Sprinkles)
+// =============================================================================
+void mode_cyl_jelly_bounce(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  struct JellyState {
+    uint8_t envBass;
+    uint8_t envHigh;
+    uint8_t squash;   // 节拍瞬态回弹能量
+    uint32_t lastMs;
+  };
+  if (!SEGENV.allocateData(sizeof(JellyState))) FX_FALLBACK_STATIC;
+  JellyState *st = reinterpret_cast<JellyState*>(SEGENV.data);
+
+  const uint32_t now = strip.now;
+  if (SEGENV.call == 0) {
+    st->envBass = 70;
+    st->envHigh = 40;
+    st->squash = 0;
+    st->lastMs = now;
+  }
+
+  uint8_t bass, mid, high, peak;
+  bool hasAudio = cylReadAudio3(bass, mid, high, peak);
+  if (!hasAudio) {
+    bass = 72 + (sin8_t((uint8_t)(now >> 3)) >> 2);
+    mid  = 64 + (cos8_t((uint8_t)(now >> 4)) >> 2);
+    high = 52 + (sin8_t((uint8_t)(now >> 2)) >> 3);
+  }
+  const uint8_t sens = 128 + (SEGMENT.intensity >> 1);
+  bass = qadd8(scale8(bass, sens), bass >> 4);
+  high = qadd8(scale8(high, sens), high >> 4);
+
+  st->envBass = (bass > st->envBass) ? bass : (uint8_t)((st->envBass * 12 + bass * 4) >> 4);
+  st->envHigh = (high > st->envHigh) ? high : (uint8_t)((st->envHigh * 11 + high * 5) >> 4);
+  if (peak) st->squash = 255;
+  else if (st->squash > 18) st->squash -= 18;
+  else st->squash = 0;
+
+  const uint8_t t = (uint8_t)((now * (14 + (SEGMENT.speed >> 3))) >> 8);
+  const bool altCol = (SEGMENT.custom1 >= 128);
+  const uint32_t cJellyBot = altCol ? 0x2CEAA3 : 0xFF5DA2;
+  const uint32_t cJellyTop = altCol ? 0xA2F5FF : 0xFFE26A;
+  const uint32_t cBg       = altCol ? 0x0A1C24 : 0x1A0B24;
+
+  // 果冻主体高度随低音弹跳（40%..92% 柱高）
+  const uint8_t jellyH = (uint8_t)(102 + scale8(st->envBass, 132));
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      // 果冻顶面呈双峰 Q 弹晃动波浪
+      int16_t wobble = (((int16_t)sin8_t((uint8_t)((ax << 1) + t)) - 128) * (int16_t)(10 + (st->squash >> 3))) >> 7;
+      int16_t topY = (int16_t)jellyH + wobble;
+      if (topY < 48) topY = 48;
+      if (topY > 246) topY = 246;
+
+      CRGB px(cBg);
+      if ((int16_t)posY <= topY) {
+        uint8_t f = (uint8_t)(((uint16_t)posY * 255U) / (uint16_t)topY);
+        CRGB jc(cylColor(f, color_blend(cJellyBot, cJellyTop, f)));
+        // 果冻顶端 Q 弹高光边缘
+        if (topY - (int16_t)posY < 20) {
+          uint8_t rim = (uint8_t)(255 - ((uint16_t)(topY - (int16_t)posY) * 255U) / 20U);
+          cylAddColor(jc, CRGB(scale8(rim, 140), scale8(rim, 140), scale8(rim, 120)));
+        }
+        px = jc;
+      } else if (st->envHigh > 36) {
+        // 顶部跳跃的彩色糖果碎屑（Sprinkles）
+        uint8_t h = (uint8_t)(((ax >> 3) * 53 + (posY >> 3) * 97 + (t >> 2)) ^ 0x5A);
+        if (h > 224) {
+          uint8_t sb = scale8((uint8_t)((h - 224) * 8), st->envHigh);
+          CRGB sc(cylColor(h, lumiRamp4(0xFF6B6B, 0xFFE66D, 0x4ECDC4, 0xC77DFF, h)));
+          sc.nscale8(sb);
+          cylAddColor(px, sc);
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_JELLY_BOUNCE[] PROGMEM = "Cyl Jelly Bounce@Bounce Speed,Sensitivity,Candy;;!;2f;sx=130,ix=180,c1=40";
+
+
+// =============================================================================
+// 【音乐律动 · 可爱】101. 猫耳音浪舞 (Cyl Cat Ears EQ)
+//  360° 对称猫耳频谱随中低频俏皮抖动 + 中部粉嫩腮红呼吸环 + 顶部闪烁星光
+// =============================================================================
+void mode_cyl_cat_eq(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  struct CatState {
+    uint8_t bassEnv;
+    uint8_t midEnv;
+    uint8_t highEnv;
+  };
+  if (!SEGENV.allocateData(sizeof(CatState))) FX_FALLBACK_STATIC;
+  CatState *st = reinterpret_cast<CatState*>(SEGENV.data);
+
+  const uint32_t now = strip.now;
+  uint8_t bass, mid, high, peak;
+  bool hasAudio = cylReadAudio3(bass, mid, high, peak);
+  if (!hasAudio) {
+    bass = 68 + (sin8_t((uint8_t)(now >> 3)) >> 2);
+    mid  = 78 + (sin8_t((uint8_t)((now >> 4) + 64)) >> 2);
+    high = 50 + (cos8_t((uint8_t)(now >> 3)) >> 3);
+  }
+  const uint8_t sens = 128 + (SEGMENT.intensity >> 1);
+  bass = qadd8(scale8(bass, sens), bass >> 4);
+  mid  = qadd8(scale8(mid,  sens), mid  >> 4);
+  high = qadd8(scale8(high, sens), high >> 4);
+
+  st->bassEnv = (bass > st->bassEnv) ? bass : (uint8_t)((st->bassEnv * 12 + bass * 4) >> 4);
+  st->midEnv  = (mid  > st->midEnv)  ? mid  : (uint8_t)((st->midEnv  * 12 + mid  * 4) >> 4);
+  st->highEnv = (high > st->highEnv) ? high : (uint8_t)((st->highEnv * 11 + high * 5) >> 4);
+
+  const uint8_t t = (uint8_t)((now * (10 + (SEGMENT.speed >> 3))) >> 8);
+  const bool mint = (SEGMENT.custom1 >= 128);
+  const uint32_t cEar   = mint ? 0x56F2C5 : 0xFF6BB5;
+  const uint32_t cInner = mint ? 0xFFF3B0 : 0xFFD4EC;
+  const uint32_t cBand  = mint ? 0x5CE1E6 : 0x8F7BFF;
+  const uint32_t cBg    = mint ? 0x081A1C : 0x160924;
+
+  // 双猫耳随音乐微微摇摆，在柱面 360° 呈对称布局
+  const uint8_t earCenter = (uint8_t)(128 + (((int16_t)sin8_t(t) - 128) >> 3));
+  const uint8_t earSep = 54;
+  const uint8_t earH = (uint8_t)(108 + scale8(qadd8(st->bassEnv >> 1, st->midEnv >> 1), 132));
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      CRGB px(cBg);
+
+      // 底部软萌腮红呼吸基座（底部 35% 柱高）
+      if (posY < 90) {
+        uint8_t bf = (uint8_t)(255 - ((uint16_t)posY * 255U) / 90U);
+        CRGB bc(cylColor(160, cBand));
+        bc.nscale8(scale8(scale8(bf, bf), qadd8(60, st->bassEnv)));
+        cylAddColor(px, bc);
+      }
+
+      // 两只尖尖的三角猫耳轮廓（随中低频长高闪烁）
+      uint8_t d1 = lumiWrapD(ax, (uint8_t)(earCenter - earSep));
+      uint8_t d2 = lumiWrapD(ax, (uint8_t)(earCenter + earSep));
+      uint8_t dEar = (d1 < d2) ? d1 : d2;
+      if (dEar < 44 && posY >= 64) {
+        int16_t peakH = (int16_t)earH - (int16_t)dEar * 2;
+        if ((int16_t)posY <= peakH) {
+          uint8_t edgeDist = (uint8_t)(peakH - (int16_t)posY);
+          CRGB ec(cylColor((uint8_t)(posY + 40), (edgeDist < 22) ? cEar : cInner));
+          uint8_t eb = (edgeDist < 22) ? 245 : 155;
+          ec.nscale8(scale8(eb, qadd8(90, st->midEnv)));
+          cylAddColor(px, ec);
+        }
+      }
+
+      // 高频头顶小星星点缀
+      if (posY > 195 && st->highEnv > 42) {
+        uint8_t sp = sin8_t((uint8_t)(ax * 4 + t * 3 + posY));
+        if (sp > 205) {
+          CRGB sc(255, 248, 210);
+          sc.nscale8(scale8((uint8_t)((sp - 205) * 5), st->highEnv));
+          cylAddColor(px, sc);
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_CAT_EQ[] PROGMEM = "Cyl Cat Ears EQ@Sway Speed,Sensitivity,Theme;;!;2f;sx=110,ix=180,c1=40";
+
+
+// =============================================================================
+// 【音乐律动 · 科幻】102. 曲率跃迁引擎 (Cyl Warp Drive)
+//  低音触发柱心向两极喷射 360° 超光速能量环，高频激发出纵向拉伸星轨
+// =============================================================================
+void mode_cyl_warp_drive(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  struct WarpState {
+    uint16_t ringPos[3]; // Q8.8 从赤道(0)向两极(140)扩散的距离
+    uint8_t  ringBri[3];
+    uint8_t  nextIdx;
+    uint8_t  bassEnv;
+    uint8_t  highEnv;
+    uint32_t lastMs;
+  };
+  if (!SEGENV.allocateData(sizeof(WarpState))) FX_FALLBACK_STATIC;
+  WarpState *st = reinterpret_cast<WarpState*>(SEGENV.data);
+
+  const uint32_t now = strip.now;
+  if (SEGENV.call == 0) {
+    for (uint8_t i = 0; i < 3; i++) {
+      st->ringPos[i] = (uint16_t)i * (46U << 8);
+      st->ringBri[i] = 190;
+    }
+    st->nextIdx = 0;
+    st->bassEnv = 60;
+    st->highEnv = 40;
+    st->lastMs = now;
+  }
+
+  uint16_t dt = (uint16_t)(now - st->lastMs);
+  st->lastMs = now;
+  if (dt > 50) dt = 50;
+
+  uint8_t bass, mid, high, peak;
+  bool hasAudio = cylReadAudio3(bass, mid, high, peak);
+  if (!hasAudio) {
+    bass = 64 + (sin8_t((uint8_t)(now >> 3)) >> 2);
+    high = 56 + (cos8_t((uint8_t)(now >> 2)) >> 3);
+  }
+  const uint8_t sens = 128 + (SEGMENT.intensity >> 1);
+  bass = qadd8(scale8(bass, sens), bass >> 4);
+  high = qadd8(scale8(high, sens), high >> 4);
+
+  st->bassEnv = (bass > st->bassEnv) ? bass : (uint8_t)((st->bassEnv * 12 + bass * 4) >> 4);
+  st->highEnv = (high > st->highEnv) ? high : (uint8_t)((st->highEnv * 11 + high * 5) >> 4);
+
+  uint16_t step = (uint16_t)(((uint32_t)(24 + (SEGMENT.speed >> 1) + (st->bassEnv >> 1)) * dt) >> 1);
+  for (uint8_t i = 0; i < 3; i++) {
+    uint32_t np = (uint32_t)st->ringPos[i] + step;
+    if (np >= (148UL << 8)) {
+      st->ringPos[i] = 0;
+      st->ringBri[i] = qadd8(110, st->bassEnv >> 1);
+    } else {
+      st->ringPos[i] = (uint16_t)np;
+    }
+  }
+  if (peak) {
+    st->ringPos[st->nextIdx] = 0;
+    st->ringBri[st->nextIdx] = 255;
+    st->nextIdx = (uint8_t)((st->nextIdx + 1) % 3);
+  }
+
+  const bool antiMatter = (SEGMENT.custom1 >= 128);
+  const uint32_t cCore = antiMatter ? 0xFFF0D4 : 0xD8FFFF;
+  const uint32_t cRing = antiMatter ? 0xB838FF : 0x00A8FF;
+  const uint32_t cGlow = antiMatter ? 0xFF4D6D : 0x0055FF;
+
+  const uint8_t spin = (uint8_t)(now >> 4);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+    int16_t distEq = (int16_t)posY - 128;
+    if (distEq < 0) distEq = -distEq; // 0(赤道) .. 128(两极)
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      CRGB px(1, 3, 12);
+
+      // 赤道核心曲率引擎反应堆
+      if (distEq < 28) {
+        uint8_t core = (uint8_t)(255 - ((uint16_t)distEq * 255U) / 28U);
+        CRGB cc(cylColor(200, color_blend(cRing, cCore, core)));
+        cc.nscale8(scale8(core, qadd8(90, st->bassEnv >> 1)));
+        cylAddColor(px, cc);
+      }
+
+      // 3 道从赤道向两极喷射的超光速脉冲环
+      for (uint8_t i = 0; i < 3; i++) {
+        int16_t rDist = (int16_t)(st->ringPos[i] >> 8);
+        int16_t d = distEq - rDist;
+        if (d < 0) d = -d;
+        if (d < 20) {
+          uint8_t k = (uint8_t)(255 - ((uint16_t)d * 255U) / 20U);
+          k = scale8(scale8(k, k), st->ringBri[i]);
+          CRGB rc(cylColor((uint8_t)(rDist * 2), color_blend(cGlow, cCore, k)));
+          rc.nscale8(k);
+          cylAddColor(px, rc);
+        }
+      }
+
+      // 高频超空间拉伸星轨
+      if (st->highEnv > 40) {
+        uint8_t streak = sin8_t((uint8_t)(ax * 5 + spin));
+        if (streak > 210 && distEq > 24) {
+          uint8_t sb = scale8((uint8_t)((streak - 210) * 5), st->highEnv);
+          CRGB sc(cCore);
+          sc.nscale8(scale8(sb, 170));
+          cylAddColor(px, sc);
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_WARP_DRIVE[] PROGMEM = "Cyl Warp Drive@Cruise Speed,Sensitivity,Reactor;;!;2f;sx=125,ix=180,c1=40";
+
+
+// =============================================================================
+// 【音乐律动 · 科幻】103. 全息雷达扫描 (Cyl Holo HUD)
+//  360° 环形雷达指针持续扫描，扫描线留下的余辉与目标点随音频频段明暗跃动
+// =============================================================================
+void mode_cyl_holo_hud(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  const uint32_t now = strip.now;
+  const uint8_t spd = 12 + (SEGMENT.speed >> 2);
+  const uint8_t sweepAngle = (uint8_t)((now * spd) >> 8);
+  const uint8_t beamW = cylMinAngW(cols, 18);
+
+  uint8_t bass, mid, high, peak;
+  bool hasAudio = cylReadAudio3(bass, mid, high, peak);
+  if (!hasAudio) {
+    bass = 70 + (sin8_t((uint8_t)(now >> 3)) >> 2);
+    mid  = 80 + (sin8_t((uint8_t)((now >> 4) + 90)) >> 2);
+    high = 55 + (cos8_t((uint8_t)(now >> 3)) >> 3);
+  }
+  const uint8_t sens = 128 + (SEGMENT.intensity >> 1);
+  bass = qadd8(scale8(bass, sens), bass >> 4);
+  mid  = qadd8(scale8(mid,  sens), mid  >> 4);
+  high = qadd8(scale8(high, sens), high >> 4);
+
+  const bool amber = (SEGMENT.custom1 >= 128);
+  const uint32_t cHud   = amber ? 0xFF9F1C : 0x00F5D4;
+  const uint32_t cWarn  = amber ? 0xFF3355 : 0x00BBF9;
+  const uint32_t cBase  = amber ? 0x160C02 : 0x021210;
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t posY = cylPosY(y, rows);
+    const uint8_t guard = lumiGuard(posY);
+    // 3 道全息水平刻度线（25%, 50%, 75% 柱高）
+    bool isTick = (abs((int)posY - 64) < 6) || (abs((int)posY - 128) < 6) || (abs((int)posY - 192) < 6);
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ax = cylAngleX(x, cols);
+      // 雷达指针逆时针余辉角距（0..255）
+      uint8_t trail = (uint8_t)(sweepAngle - ax);
+      CRGB px(cBase);
+
+      // 锐利主扫描线
+      if (lumiWrapD(ax, sweepAngle) < beamW) {
+        uint8_t b = (uint8_t)(255 - ((uint16_t)lumiWrapD(ax, sweepAngle) * 255U) / beamW);
+        CRGB sc(cylColor(180, cHud));
+        sc.nscale8(scale8(b, 220));
+        cylAddColor(px, sc);
+      } else if (trail < 120) {
+        // 扇形余辉区：按音频中频能量点亮刻度与扫描尾光
+        uint8_t tf = (uint8_t)(255 - ((uint16_t)trail * 255U) / 120U);
+        tf = scale8(tf, tf);
+        uint8_t tickBoost = isTick ? 190 : 72;
+        CRGB tc(cylColor(120, cHud));
+        tc.nscale8(scale8(scale8(tf, tickBoost), qadd8(80, mid >> 1)));
+        cylAddColor(px, tc);
+      }
+
+      // 底部能量蓄力条（随低频升降，占底部 0..38% 柱高）
+      uint8_t barH = scale8(bass, 98);
+      if (posY < barH) {
+        CRGB bc(cylColor(60, cWarn));
+        bc.nscale8(150);
+        cylAddColor(px, bc);
+      }
+
+      // 顶部高频微光战术警示环
+      if (posY > 218 && high > 50) {
+        uint8_t top = (uint8_t)(((uint16_t)(posY - 218) * 255U) / 37U);
+        CRGB hc(cWarn);
+        hc.nscale8(scale8(top, high));
+        cylAddColor(px, hc);
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_HOLO_HUD[] PROGMEM = "Cyl Holo HUD@Scan Speed,Sensitivity,HUD Color;;!;2f;sx=115,ix=180,c1=40";
+
+
+// =============================================================================
+// 【音乐律动 · 现代声学】104. 超导赤道共振 (Cyl Cyber Equator)
+//  以 50% 中腰为对称镜面：低频推动双面等离子浪潮向两极炸裂，高频激发赤道电弧
+// =============================================================================
+void mode_cyl_cyber_equator(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols < 2 || rows < 2) return;
+
+  struct EqState {
+    uint8_t bassEnv;
+    uint8_t midEnv;
+    uint8_t highEnv;
+  };
+  if (!SEGENV.allocateData(sizeof(EqState))) FX_FALLBACK_STATIC;
+  EqState *st = reinterpret_cast<EqState*>(SEGENV.data);
+
+  const uint32_t now = strip.now;
+  uint8_t bass, mid, high, peak;
+  bool hasAudio = cylReadAudio3(bass, mid, high, peak);
+  if (!hasAudio) {
+    bass = 72 + (sin8_t((uint8_t)(now >> 3)) >> 2);
+    mid  = 80 + (cos8_t((uint8_t)(now >> 4)) >> 2);
+    high = 60 + (sin8_t((uint8_t)(now >> 2)) >> 3);
+  }
+  const uint8_t sens = 128 + (SEGMENT.intensity >> 1);
+  bass = qadd8(scale8(bass, sens), bass >> 4);
+  mid  = qadd8(scale8(mid,  sens), mid  >> 4);
+  high = qadd8(scale8(high, sens), high >> 4);
+
+  st->bassEnv = (bass > st->bassEnv) ? bass : (uint8_t)((st->bassEnv * 12 + bass * 4) >> 4);
+  st->midEnv  = (mid  > st->midEnv)  ? mid  : (uint8_t)((st->midEnv  * 12 + mid  * 4) >> 4);
+  st->highEnv = (high > st->highEnv) ? high : (uint8_t)((st->highEnv * 10 + high * 6) >> 4);
+
+  const uint8_t t = (uint8_t)((now * (14 + (SEGMENT.speed >> 3))) >> 8);
+  const bool goldTheme = (SEGMENT.custom1 >= 128);
+  const uint32_t cCore = goldTheme ? 0xFFF3C4 : 0xE0FFFF;
+  const uint32_t cMid  = goldTheme ? 0xFF9F1C : 0x00F5D4;
+  const uint32_t cEdge = goldTheme ? 0x9B28FF : 0x7A2BFF;
+
+  for (uint16_t x = 0; x < cols; x++) {
+    const uint8_t ax = cylAngleX(x, cols);
+    // 每一列的 360° 流体波浪半高
+    uint8_t wave = sin8_t((uint8_t)((ax << 1) + t));
+    uint8_t wave2 = cos8_t((uint8_t)(ax * 3 - (t >> 1)));
+    uint8_t reach = (uint8_t)(24 + scale8(st->bassEnv, 82) + scale8(wave, st->midEnv >> 3) + (wave2 >> 4));
+    if (reach > 124) reach = 124;
+
+    for (uint16_t y = 0; y < rows; y++) {
+      const uint8_t posY = cylPosY(y, rows);
+      const uint8_t guard = lumiGuard(posY);
+      uint8_t dEq = (posY > 128) ? (posY - 128) : (128 - posY);
+
+      CRGB px(2, 4, 14);
+      if (dEq <= reach) {
+        uint8_t norm = (uint8_t)(((uint16_t)dEq * 255U) / (uint16_t)(reach > 1 ? reach : 1));
+        uint32_t col = (norm < 120) ? color_blend(cCore, cMid, (uint8_t)((norm * 255U) / 120U))
+                                    : color_blend(cMid, cEdge, (uint8_t)(((norm - 120) * 255U) / 135U));
+        CRGB pc(cylColor(norm, col));
+        pc.nscale8(255 - (norm >> 2));
+        cylAddColor(px, pc);
+      }
+
+      // 高频赤道共振电弧
+      if (dEq < 18 && st->highEnv > 40) {
+        uint8_t arc = sin8_t((uint8_t)(ax * 4 - (t << 1)));
+        if (arc > 140) {
+          uint8_t ab = scale8((uint8_t)(255 - ((uint16_t)dEq * 255U) / 18U), st->highEnv);
+          CRGB ac(cCore);
+          ac.nscale8(scale8(ab, LUMI_MAXV));
+          cylAddColor(px, ac);
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_CYBER_EQUATOR[] PROGMEM = "Cyl Cyber Equator@Flow Speed,Sensitivity,Theme;;!;2f;sx=120,ix=185,c1=40";
+
+
 
 
 // Black hole
@@ -10996,6 +11903,16 @@ void WS2812FX::setupEffectData() {
   addEffect(FX_MODE_CYL_LIGHTHOUSE,    &mode_cyl_lighthouse,    _data_FX_MODE_CYL_LIGHTHOUSE);
   addEffect(FX_MODE_CYL_NEON_RAIN,     &mode_cyl_neon_rain,     _data_FX_MODE_CYL_NEON_RAIN);
   addEffect(FX_MODE_CYL_SONIC_TORNADO, &mode_cyl_sonic_tornado, _data_FX_MODE_CYL_SONIC_TORNADO); // audio
+  addEffect(FX_MODE_CYL_BOBA_PARADE,     &mode_cyl_boba_parade,     _data_FX_MODE_CYL_BOBA_PARADE);
+  addEffect(FX_MODE_CYL_CLOUD_PET,       &mode_cyl_cloud_pet,       _data_FX_MODE_CYL_CLOUD_PET);
+  addEffect(FX_MODE_CYL_QUANTUM_LATTICE, &mode_cyl_quantum_lattice, _data_FX_MODE_CYL_QUANTUM_LATTICE);
+  addEffect(FX_MODE_CYL_NEURAL_PULSE,    &mode_cyl_neural_pulse,    _data_FX_MODE_CYL_NEURAL_PULSE);
+  addEffect(FX_MODE_CYL_PRISM_GLASS,     &mode_cyl_prism_glass,     _data_FX_MODE_CYL_PRISM_GLASS);
+  addEffect(FX_MODE_CYL_JELLY_BOUNCE,    &mode_cyl_jelly_bounce,    _data_FX_MODE_CYL_JELLY_BOUNCE); // audio
+  addEffect(FX_MODE_CYL_CAT_EQ,          &mode_cyl_cat_eq,          _data_FX_MODE_CYL_CAT_EQ); // audio
+  addEffect(FX_MODE_CYL_WARP_DRIVE,      &mode_cyl_warp_drive,      _data_FX_MODE_CYL_WARP_DRIVE); // audio
+  addEffect(FX_MODE_CYL_HOLO_HUD,        &mode_cyl_holo_hud,        _data_FX_MODE_CYL_HOLO_HUD); // audio
+  addEffect(FX_MODE_CYL_CYBER_EQUATOR,   &mode_cyl_cyber_equator,   _data_FX_MODE_CYL_CYBER_EQUATOR); // audio
   addEffect(FX_MODE_2DNOISE, &mode_2Dnoise, _data_FX_MODE_2DNOISE);
 
   //non audio
