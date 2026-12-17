@@ -1007,6 +1007,23 @@ class AdcContinuousSource : public AudioSource {
       int finalSample = (int(rawSample) - 2048);  // center at 0 TODO: the original ESP32 adc driver scales down to 10bits but that makes MAX9814 mic very insensitive, I see no noise using all bits (we got squelch if its an issue)
 
       finalSample = (3 * finalSample + _lastADCsample) >> 2;  // apply low-pass filter (2-tap FIR) gets rid of high freqency noise and aliasing
+#ifdef LUMI_G01
+      // G01 analog MEMS has no preamp: at ADC_ATTEN_DB_12 (widest range)
+      // normal speech is only tens of counts, so even inputLevel=255 was
+      // too quiet vs C01's ES7210 with 24dB PGA. Apply 8x software
+      // pre-gain with soft clipping above ~512 counts to avoid harsh
+      // saturation on loud sounds.
+      {
+        int32_t boosted = (int32_t)finalSample * 8;
+        const int32_t knee = 4096;
+        if (boosted > knee)       boosted = knee + (boosted - knee) / 4;
+        else if (boosted < -knee) boosted = -knee + (boosted + knee) / 4;
+        if (boosted > 16000)  boosted = 16000;
+        if (boosted < -16000) boosted = -16000;
+        _lastADCsample = finalSample;  // filter state stays unboosted
+        return (int16_t)boosted;
+      }
+#endif
       //finalSample = (finalSample + _lastADCsample) >> 1;      // apply stronger low-pass filter (2-tap FIR)
       // TODO: IDF V5 ADC sampling supports doing on-the-fly IIR filtering while sampling, the minimum filter may already be too strong though
 
