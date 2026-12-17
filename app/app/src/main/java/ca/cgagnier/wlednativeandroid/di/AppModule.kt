@@ -220,6 +220,7 @@ val appModule: Module = module {
             deviceApiFactory = get(),
             appContext = androidContext(),
             ioDispatcher = get(IO_DISPATCHER),
+            connectionManager = get(),
         )
     }
     // APP 自更新：复用同一 manifest（app 节点），下载 APK 后交系统安装器

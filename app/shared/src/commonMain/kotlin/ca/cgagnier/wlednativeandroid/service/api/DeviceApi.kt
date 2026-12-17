@@ -11,10 +11,12 @@ import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.onUpload
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.ByteWriteChannel
@@ -148,7 +150,13 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
 
     @Throws(Exception::class)
     override suspend fun getInfo(): ApiResponse<Info> {
-        val response = httpClient.get(normalizeUrl("json/info"))
+        // 设备重启前后 info 必须现查：禁止共用客户端的缓存应答，
+        // 也不复用重启前池子里的旧连接（对端已消失时会在死连接上耗满读超时，
+        // OTA 第 3 步探活因此迟迟看不到新版本）。
+        val response = httpClient.get(normalizeUrl("json/info")) {
+            header(HttpHeaders.CacheControl, "no-cache")
+            header(HttpHeaders.Connection, "close")
+        }
         return if (response.status.isSuccess()) {
             ApiResponse(code = response.status.value, body = response.body<Info>())
         } else {

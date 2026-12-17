@@ -3,6 +3,7 @@ package ca.cgagnier.wlednativeandroid.service.api
 import ca.cgagnier.wlednativeandroid.model.wledapi.JsonPost
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
@@ -34,6 +35,16 @@ class KtorDeviceApiTest {
 
         assertEquals(HttpMethod.Get, engine.lastRequest.method)
         assertEquals("http://10.0.0.100/json/info", engine.lastRequest.url.toString())
+    }
+
+    @Test
+    fun getInfoSendsNoCacheAndCloseHeaders() = runTest {
+        val engine = respondingWith(SAMPLE_INFO_JSON)
+
+        engine.api().getInfo()
+
+        assertEquals(listOf("no-cache"), engine.lastRequest.headers.getAll(HttpHeaders.CacheControl))
+        assertEquals(listOf("close"), engine.lastRequest.headers.getAll(HttpHeaders.Connection))
     }
 
     @Test

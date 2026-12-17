@@ -8,6 +8,8 @@
 
 ### Other Improvements & Fixes
 
+- Firmware update step 3 now notices the lamp coming back almost immediately: probes overlap instead of waiting out each timeout in series, the WebSocket reconnect counts as a back-online signal, a changed IP address after restart is followed, and the two-minute cap is real time instead of stretching past five minutes.
+
 - Audio source switching is now hot: the lamp initializes its microphone and UDP receive at boot, switching only flips the processing path (receive mode skips microphone FFT), and the power-cycle prompt is gone. Firmware version now carries its build suffix.
 - Manual IP add no longer spins for minutes: first contact times out in seconds, shows the attempt count, can be cancelled, and failures say why (timeout, unreachable, or not a lamp) with the same-Wi-Fi check.
 - Firmware writing at 100% now says it is waiting for the lamp to confirm and restart, and the app polls for the new version in parallel, so a reply lost during restart moves straight to the restart stage instead of waiting out the upload timeout.

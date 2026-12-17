@@ -3,6 +3,8 @@ package ca.cgagnier.wlednativeandroid.ui.settings
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import ca.cgagnier.wlednativeandroid.model.wledapi.Info
+import ca.cgagnier.wlednativeandroid.service.DeviceConnectionManager
 import ca.cgagnier.wlednativeandroid.service.api.DeviceApiFactory
 import ca.cgagnier.wlednativeandroid.service.update.FirmwareChannelException
 import ca.cgagnier.wlednativeandroid.service.update.FirmwareChecksumException
@@ -10,6 +12,7 @@ import ca.cgagnier.wlednativeandroid.service.update.FirmwareRelease
 import ca.cgagnier.wlednativeandroid.service.update.FirmwareReleaseRepository
 import ca.cgagnier.wlednativeandroid.service.websocket.DeviceWithState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 private const val UPLOAD_TIMEOUT_SECONDS = 180L
@@ -28,8 +32,18 @@ private const val UPLOAD_RETRY_DELAY_MS = 3000L
 
 /** 写入成功后等设备重启上线并上报新版本的上限；超时给明确结果，不无限转圈。 */
 private const val RESTART_WAIT_TIMEOUT_MS = 120_000L
-private const val RESTART_POLL_INTERVAL_MS = 3_000L
-private const val INFO_POLL_TIMEOUT_SECONDS = 5L
+
+/**
+ * 上线探活的启动间隔。探活是交错并行的（不等上一个返回就启动下一个），
+ * 所以设备一恢复应答，最多约一个间隔就能被发现；旧的串行轮询
+ * （请求超时 5 秒 + 间隔 3 秒）最坏要等 8 秒才发出下一次请求，
+ * 实测灯已亮约 20 秒界面还在等，就是这个滞后叠加了请求本身的耗时。
+ */
+private const val RESTART_POLL_INTERVAL_MS = 800L
+private const val INFO_POLL_TIMEOUT_SECONDS = 3L
+
+/** 单次探活的硬上限，不依赖底层引擎是否真的执行了 Ktor 的超时配置。 */
+private const val INFO_POLL_HARD_TIMEOUT_MS = 3_000L
 private const val ELAPSED_TICK_MS = 1_000L
 
 enum class FirmwareUpdatePhase {
@@ -91,6 +105,25 @@ internal fun transferPercent(transferredBytes: Long, totalBytes: Long): Int =
     }
 
 /**
+ * 设备上报的 info 是否已是目标版本。
+ *
+ * vid 与版本串任一命中即算：旧判定在 vid 存在时只看 vid，
+ * manifest 的 versionCode 与固件 VERSION 一旦有一处没同步，
+ * 设备明明已升到目标版本串也会一直判定未上线。MAC 存在且不一致时
+ * 直接否决，避免重启后旧 IP 被别的设备占用时误报完成。
+ */
+internal fun isReleaseInfo(info: Info, release: FirmwareRelease, expectedMac: String?): Boolean {
+    val reportedMac = info.macAddress?.filter { it.isLetterOrDigit() }?.uppercase()
+    val expected = expectedMac?.filter { it.isLetterOrDigit() }?.uppercase()
+    if (!reportedMac.isNullOrBlank() && !expected.isNullOrBlank() && reportedMac != expected) {
+        return false
+    }
+    val buildId = info.buildId ?: 0
+    if (release.versionCode > 0 && buildId >= release.versionCode) return true
+    return !info.version.isNullOrBlank() && info.version == release.version
+}
+
+/**
  * 原生固件 OTA。
  *
  * 数据来源是统一固件通道（AList）的 manifest.json，而不是固件自带的 web 升级页：
@@ -101,6 +134,7 @@ class FirmwareUpdateViewModel(
     private val deviceApiFactory: DeviceApiFactory,
     private val appContext: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val connectionManager: DeviceConnectionManager? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FirmwareUpdateState())
@@ -283,21 +317,28 @@ class FirmwareUpdateViewModel(
                                     )
                                 }
                             }
+                            // 交错探活：不等上一个探活返回就启动下一个，
+                            // 设备重启回来后约一个间隔内就能停掉上传等待。
+                            var watcherConfirmed = false
                             val watcher = launch {
                                 while (true) {
                                     kotlinx.coroutines.delay(RESTART_POLL_INTERVAL_MS)
-                                    if (_state.value.progress >= 100 &&
-                                        isDeviceOnRelease(device, release)
-                                    ) {
-                                        upload.cancel()
-                                        break
+                                    if (_state.value.progress >= 100) {
+                                        launch {
+                                            if (isDeviceOnRelease(latestDevice(device), release)) {
+                                                watcherConfirmed = true
+                                                upload.cancel()
+                                            }
+                                        }
                                     }
                                 }
                             }
                             try {
                                 upload.await()
                             } catch (e: CancellationException) {
-                                if (isDeviceOnRelease(device, release)) {
+                                // watcher 已确认新版本才取消的上传，不要再串行复查一次
+                                // （复查若瞬时失败会把取消误报成整个更新被取消、界面卡死）。
+                                if (watcherConfirmed || isDeviceOnRelease(latestDevice(device), release)) {
                                     null
                                 } else {
                                     throw e
@@ -318,7 +359,7 @@ class FirmwareUpdateViewModel(
                     }
                     // 响应可能在设备重启时丢失：重试前先确认设备是否已是新版本，
                     // 已更新就不要再对重启中的设备重复写入（旧逻辑会因此卡数分钟）。
-                    if (isDeviceOnRelease(device, release)) {
+                    if (isDeviceOnRelease(latestDevice(device), release)) {
                         written = true
                         break
                     }
@@ -391,31 +432,69 @@ class FirmwareUpdateViewModel(
         }
     }
 
-    /** 单次短超时查询设备是否已运行目标版本（vid 优先，版本串兜底）。 */
+    /** 同一 MAC 在连接管理器里的最新记录（重启后 IP 变化时地址以它为准）。 */
+    private fun latestDevice(device: DeviceWithState): DeviceWithState =
+        connectionManager?.allDevicesWithState?.value
+            ?.firstOrNull { it.device.macAddress == device.device.macAddress }
+            ?: device
+
+    /** 单次短超时查询设备是否已运行目标版本（vid 与版本串任一命中）。 */
     private suspend fun isDeviceOnRelease(device: DeviceWithState, release: FirmwareRelease): Boolean {
-        val info = runCatching {
-            deviceApiFactory.create(device.device, INFO_POLL_TIMEOUT_SECONDS).getInfo().body
-        }.getOrNull() ?: return false
-        val buildId = info.buildId ?: 0
-        return if (release.versionCode > 0 && buildId > 0) {
-            buildId >= release.versionCode
-        } else {
-            !info.version.isNullOrBlank() && info.version == release.version
-        }
+        // 硬超时封顶：共用 OkHttp 客户端的连接/读超时是 30 秒，
+        // 不能只指望 Ktor 的 HttpTimeout 配置在预配置引擎上生效。
+        val info = withTimeoutOrNull(INFO_POLL_HARD_TIMEOUT_MS) {
+            try {
+                deviceApiFactory.create(device.device, INFO_POLL_TIMEOUT_SECONDS).getInfo().body
+            } catch (e: CancellationException) {
+                throw e
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                null
+            }
+        } ?: return false
+        return isReleaseInfo(info, release, device.device.macAddress)
     }
 
-    /** 写入后轮询设备上线并确认新版本；上限 [RESTART_WAIT_TIMEOUT_MS]。 */
+    /**
+     * 写入后等设备重启上线并确认新版本；上限 [RESTART_WAIT_TIMEOUT_MS]（真实时间）。
+     *
+     * 三路信号任一命中立即完成，不再串行轮询：
+     * 1. WebSocket 重连后连接管理器刷新的 info（旧状态是旧版本，不会误报）；
+     * 2. 交错并行的 /json/info 探活（每 [RESTART_POLL_INTERVAL_MS] 启动一个，
+     *    单个挂起不阻塞后续探活）；
+     * 3. 探活地址每轮取连接管理器里的最新地址，覆盖重启后 IP 变化。
+     * 旧实现串行「请求（最长 5 秒）+ 间隔 3 秒」，且超时只累计间隔不计请求耗时，
+     * 实际最长能等约 320 秒，灯亮了界面还长时间停在第 3 步。
+     */
     private suspend fun waitForDeviceOnRelease(
         device: DeviceWithState,
         release: FirmwareRelease,
-    ): Boolean {
-        var waitedMs = 0L
-        while (waitedMs <= RESTART_WAIT_TIMEOUT_MS) {
-            if (isDeviceOnRelease(device, release)) return true
-            kotlinx.coroutines.delay(RESTART_POLL_INTERVAL_MS)
-            waitedMs += RESTART_POLL_INTERVAL_MS
+    ): Boolean = coroutineScope {
+        val found = CompletableDeferred<Boolean>()
+        val websocketWatcher = launch {
+            connectionManager?.allDevicesWithState?.collect { devices ->
+                val current = devices.firstOrNull { it.device.macAddress == device.device.macAddress }
+                val info = current?.takeIf { it.isOnline }?.stateInfo?.info
+                if (info != null && isReleaseInfo(info, release, device.device.macAddress)) {
+                    found.complete(true)
+                }
+            }
         }
-        return false
+        val prober = launch {
+            while (true) {
+                launch {
+                    if (isDeviceOnRelease(latestDevice(device), release)) {
+                        found.complete(true)
+                    }
+                }
+                kotlinx.coroutines.delay(RESTART_POLL_INTERVAL_MS)
+            }
+        }
+        try {
+            withTimeoutOrNull(RESTART_WAIT_TIMEOUT_MS) { found.await() } ?: false
+        } finally {
+            websocketWatcher.cancel()
+            prober.cancel()
+        }
     }
 
     fun dismissError() {
