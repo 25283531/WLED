@@ -621,4 +621,5 @@
     <string name="isle_audio_device_peak"> · 峰值</string>
     <string name="isle_audio_device_running">运行中</string>
     <string name="isle_audio_device_not_running">未运行</string>
+    <string name="isle_custom_color">自定义颜色（全色域）</string>
 </resources>

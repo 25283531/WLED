@@ -623,4 +623,5 @@
     <string name="isle_audio_device_peak"> · Spitze</string>
     <string name="isle_audio_device_running">läuft</string>
     <string name="isle_audio_device_not_running">läuft nicht</string>
+    <string name="isle_custom_color">Eigene Farbe (Vollspektrum)</string>
 </resources>

@@ -238,6 +238,28 @@ class DeviceHomeViewModel(
         }
     }
 
+    /** 自定义参数 c1/c2/c3（index 0/1/2）。 */
+    fun setCustom(device: DeviceWithState, index: Int, value: Int) = broadcast(device) { mac ->
+        deviceConnectionManager.sendSegmentPatch(mac) {
+            when (index) {
+                0 -> it.copy(custom1 = value.coerceIn(0, 255))
+                1 -> it.copy(custom2 = value.coerceIn(0, 255))
+                else -> it.copy(custom3 = value.coerceIn(0, 31))
+            }
+        }
+    }
+
+    /** 开关参数 o1/o2/o3（index 0/1/2）。 */
+    fun setCheck(device: DeviceWithState, index: Int, value: Boolean) = broadcast(device) { mac ->
+        deviceConnectionManager.sendSegmentPatch(mac) {
+            when (index) {
+                0 -> it.copy(check1 = value)
+                1 -> it.copy(check2 = value)
+                else -> it.copy(check3 = value)
+            }
+        }
+    }
+
     /** 灯效强度（`seg.ix`）。 */
     fun setIntensity(device: DeviceWithState, intensity: Int) = broadcast(device) { mac ->
         deviceConnectionManager.sendSegmentPatch(mac) {

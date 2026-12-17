@@ -72,6 +72,7 @@ import ca.cgagnier.wlednativeandroid.ui.effects.EffectMood
 import ca.cgagnier.wlednativeandroid.ui.effects.EffectTuningPolicy
 import ca.cgagnier.wlednativeandroid.ui.effects.EffectTuningPolicy.SOLID_PALETTE_ID
 import ca.cgagnier.wlednativeandroid.ui.effects.FourColorPalette
+import ca.cgagnier.wlednativeandroid.ui.effects.EffectParams
 import ca.cgagnier.wlednativeandroid.ui.effects.FrequencyPixels
 import ca.cgagnier.wlednativeandroid.ui.effects.PaletteCatalog
 import ca.cgagnier.wlednativeandroid.ui.effects.PaletteInfo
@@ -185,6 +186,7 @@ fun DeviceScreen(
     var sonicColorBand by remember { mutableStateOf<Int?>(null) }
     var audioSpiralColorChain by remember { mutableStateOf<Int?>(null) }
     var spectrumColorBand by remember { mutableStateOf<Int?>(null) }
+    var showPrimaryColorPicker by remember { mutableStateOf(false) }
 
     val state = device?.stateInfo?.state
     val isOn = state?.isOn ?: false
@@ -400,6 +402,11 @@ fun DeviceScreen(
                         device?.let { viewModel.applyPaletteTemplate(it, template) }
                     },
                     onOpenTextEditor = onOpenTextEditor,
+                    customValues = listOf(segment?.custom1 ?: 0, segment?.custom2 ?: 0, segment?.custom3 ?: 0),
+                    checkValues = listOf(segment?.check1 ?: false, segment?.check2 ?: false, segment?.check3 ?: false),
+                    onCustom = { index, value -> device?.let { viewModel.setCustom(it, index, value) } },
+                    onCheck = { index, value -> device?.let { viewModel.setCheck(it, index, value) } },
+                    onOpenColorPicker = { showPrimaryColorPicker = true },
                 )
             }
 
@@ -667,6 +674,17 @@ fun DeviceScreen(
         )
     }
 
+    if (showPrimaryColorPicker) {
+        ColorPickerSheet(
+            title = stringResource(R.string.isle_custom_color),
+            initial = segment?.colors?.firstOrNull()?.let { c ->
+                if (c.size >= 3) (c[0] shl 16) or (c[1] shl 8) or c[2] else 0xFFFFFF
+            } ?: 0xFFFFFF,
+            onDismiss = { showPrimaryColorPicker = false },
+            onPick = { packed -> device?.let { viewModel.setPrimaryColor(it, packed) } },
+        )
+    }
+
     spectrumColorBand?.let { band ->
         ColorPickerSheet(
             title = stringResource(
@@ -894,6 +912,11 @@ private fun EffectTuning(
     onEditSpectrumColor: (Int) -> Unit,
     onSelectPaletteTemplate: (PaletteTemplate) -> Unit,
     onOpenTextEditor: () -> Unit,
+    customValues: List<Int> = listOf(0, 0, 0),
+    checkValues: List<Boolean> = listOf(false, false, false),
+    onCustom: (Int, Int) -> Unit = { _, _ -> },
+    onCheck: (Int, Boolean) -> Unit = { _, _ -> },
+    onOpenColorPicker: () -> Unit = {},
 ) {
     // 复制段落等灯效的有效通道区间只占滑杆前 10%，这里用缩放系数还原成 0..100% 的直觉刻度。
     val sliderScale = remember(effectId) { EffectTuningPolicy.sliderScale(effectId) }
@@ -903,7 +926,7 @@ private fun EffectTuning(
     var localIntensity by remember(intensity, sliderScale) {
         mutableFloatStateOf(EffectTuningPolicy.channelToSlider(effectId, intensity))
     }
-    val intensityLabelText = stringResource(
+    val intensityLabelText = EffectParams.label(effectId, 1).ifEmpty { stringResource(
         when (intensityLabel) {
             EffectTuningPolicy.IntensityLabel.WIDTH -> R.string.isle_effect_intensity_width
             EffectTuningPolicy.IntensityLabel.STROBE_COUNT -> R.string.isle_effect_intensity_strobe_count
@@ -917,8 +940,10 @@ private fun EffectTuning(
             EffectTuningPolicy.IntensityLabel.BALL_COUNT -> R.string.isle_effect_intensity_ball_count
             EffectTuningPolicy.IntensityLabel.DEFAULT -> R.string.isle_effect_intensity
         },
-    )
-    val speedLabelText = stringResource(
+    ) }
+    val paramSpeedLabel = EffectParams.label(effectId, 0)
+    val paramIntensityLabel = EffectParams.label(effectId, 1)
+    val speedLabelText = paramSpeedLabel.ifEmpty { stringResource(
         when (EffectTuningPolicy.speedLabel(effectId)) {
             EffectTuningPolicy.SpeedLabel.BLINK_RATE -> R.string.isle_effect_speed_blink_rate
             EffectTuningPolicy.SpeedLabel.SCROLL_SPEED -> R.string.isle_effect_speed_scroll
@@ -926,7 +951,7 @@ private fun EffectTuning(
             EffectTuningPolicy.SpeedLabel.SPAWN_CHANCE -> R.string.isle_effect_speed_chance
             EffectTuningPolicy.SpeedLabel.DEFAULT -> R.string.isle_effect_speed
         },
-    )
+    ) }
     // 焰火的颜色只由「颜色槽派生」的 2–5 号调色板生效，其余模板下改色块不会有任何效果。
     val showColorRow = !hideColorRow && (!colorsOnlyViaPalette || palette in 2..5)
 
@@ -1107,6 +1132,50 @@ private fun EffectTuning(
                             }
                         }
 
+                        // c1/c2/c3 自定义参数与 o1/o2/o3 开关：固件 metadata 有名才显示
+                        (0..2).forEach { index ->
+                            val label = EffectParams.label(effectId, 2 + index)
+                            if (label.isNotEmpty()) {
+                                var local by remember(effectId, index, customValues.getOrElse(index) { 0 }) {
+                                    mutableFloatStateOf(
+                                        (customValues.getOrElse(index) { 0 }.toFloat() /
+                                            if (index == 2) 31f else 255f).coerceIn(0f, 1f),
+                                    )
+                                }
+                                TuningSlider(
+                                    label = label,
+                                    value = local,
+                                    onValueChange = { local = it },
+                                    onCommit = {
+                                        onCustom(
+                                            index,
+                                            (local * if (index == 2) 31 else 255).toInt(),
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                        (0..2).forEach { index ->
+                            val label = EffectParams.label(effectId, 5 + index)
+                            if (label.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = IsleColors.TextSecondary,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = checkValues.getOrElse(index) { false },
+                                        onCheckedChange = { onCheck(index, it) },
+                                    )
+                                }
+                            }
+                        }
+
                         if (EffectTuningPolicy.isScrollingText(effectId)) {
                             Text(
                                 text = stringResource(R.string.isle_text_editor_open),
@@ -1154,6 +1223,16 @@ private fun EffectTuning(
                                             .clickable { onColor(packed) },
                                     )
                                 }
+                            }
+                            Text(
+                                text = stringResource(R.string.isle_custom_color),
+                                color = IsleColors.Cyan,
+                                fontSize = 12.5.sp,
+                                modifier = Modifier
+                                    .padding(top = 10.dp)
+                                    .clickable(onClick = onOpenColorPicker),
+                            )
+                            Row {
                             }
                         }
 

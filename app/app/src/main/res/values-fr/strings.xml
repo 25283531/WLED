@@ -623,4 +623,5 @@
     <string name="isle_audio_device_peak"> · pic</string>
     <string name="isle_audio_device_running">en cours</string>
     <string name="isle_audio_device_not_running">arrêté</string>
+    <string name="isle_custom_color">Couleur personnalisée (spectre complet)</string>
 </resources>

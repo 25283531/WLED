@@ -623,4 +623,5 @@
     <string name="isle_audio_device_peak"> · peak</string>
     <string name="isle_audio_device_running">running</string>
     <string name="isle_audio_device_not_running">not running</string>
+    <string name="isle_custom_color">Custom color (full spectrum)</string>
 </resources>
