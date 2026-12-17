@@ -364,7 +364,11 @@ class CreateViewModel(
         }
         _busy.value = true
         viewModelScope.launch {
-            val outcome = runCatching {
+            // 多灯同步时 UDP 只同步效果参数、不传图片文件，另一盏没有 GIF 就显示不出来。
+            // 因此投送到所有在线设备（当前设备优先），逐台上传并切换效果。
+            val targets = (listOf(device) + devices.value.filter { it.isOnline })
+                .distinctBy { it.device.macAddress }
+            val rendered = runCatching {
                 val bytes = withContext(Dispatchers.Default) {
                     val frames = GraphicComposer.renderFrames(
                         context = context,
@@ -376,44 +380,65 @@ class CreateViewModel(
                     require(frames.any { frame -> frame.colors.any { it != 0 } }) { "内容还没有点亮任何灯珠" }
                     buildGif(frames, _gridCols.value, _gridRows.value)
                 }
-                // 内容哈希保证不同图文落到不同文件名：固件按文件名判断是否重新加载，
-                // 名字不变的话再次投送会继续显示上一张图。
-                val fileName = customGraphicFileName(bytes)
-                // C3 单核 + LittleFS 落盘时连接容易被重置：长超时 + 自动重试 3 次
-                val api = deviceApiFactory.create(device.device, UPLOAD_TIMEOUT_SECONDS)
-                var lastError: Throwable? = null
-                var response: ca.cgagnier.wlednativeandroid.service.api.ApiResponse<String>? = null
-                for (attempt in 1..UPLOAD_ATTEMPTS) {
-                    try {
-                        response = api.uploadFile(bytes, fileName)
-                        if (response.code in 200..299) break
-                    } catch (e: Exception) {
-                        if (e is kotlinx.coroutines.CancellationException) throw e
-                        lastError = e
-                    }
-                    if (attempt < UPLOAD_ATTEMPTS) kotlinx.coroutines.delay(UPLOAD_RETRY_DELAY_MS)
-                }
-                (response ?: throw (lastError ?: IllegalStateException("upload failed"))) to fileName
+                bytes to customGraphicFileName(bytes)
             }
-            val result = outcome.getOrNull()
-            val uploaded = result != null && result.first.code in 200..299
-            val applied = uploaded && deviceConnectionManager.sendSegmentPatch(device.device.macAddress) {
-                // 固件 Image 的帧间隔 = GIF 延迟 × (2 - sx/128)，
-                // sx 不写回就会沿用上一个效果的强度，导致滚动速度调节失灵。
-                it.copy(
-                    effect = IMAGE_EFFECT,
-                    name = result?.second,
-                    effectSpeed = normalizedToChannel(graphicSpeedFraction(_speed.value)),
+            val payload = rendered.getOrNull()
+            if (payload == null) {
+                _busy.value = false
+                _status.value = CreateStatus(uploadErrorMessage(rendered.exceptionOrNull()), isError = true)
+                return@launch
+            }
+            val (bytes, fileName) = payload
+            val failures = mutableListOf<String>()
+            targets.forEachIndexed { index, target ->
+                val name = target.device.customName.ifBlank {
+                    target.device.originalName.ifBlank { target.device.address }
+                }
+                _status.value = CreateStatus(
+                    "正在投送到 $name（${index + 1}/${targets.size}）",
+                    isError = false,
                 )
+                val outcome = runCatching {
+                    val api = deviceApiFactory.create(target.device, UPLOAD_TIMEOUT_SECONDS)
+                    var lastError: Throwable? = null
+                    var response: ca.cgagnier.wlednativeandroid.service.api.ApiResponse<String>? = null
+                    for (attempt in 1..UPLOAD_ATTEMPTS) {
+                        try {
+                            response = api.uploadFile(bytes, fileName)
+                            if (response.code in 200..299) break
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            lastError = e
+                        }
+                        if (attempt < UPLOAD_ATTEMPTS) kotlinx.coroutines.delay(UPLOAD_RETRY_DELAY_MS)
+                    }
+                    response ?: throw (lastError ?: IllegalStateException("upload failed"))
+                }
+                val uploaded = outcome.getOrNull()?.code in 200..299
+                val applied = uploaded && deviceConnectionManager.sendSegmentPatch(target.device.macAddress) {
+                    it.copy(
+                        effect = IMAGE_EFFECT,
+                        name = fileName,
+                        effectSpeed = normalizedToChannel(graphicSpeedFraction(_speed.value)),
+                    )
+                }
+                if (!uploaded) {
+                    failures += "$name：${uploadErrorMessage(outcome.exceptionOrNull())}"
+                } else if (!applied) {
+                    failures += "$name：图片已上传，但切换效果失败"
+                }
             }
             _busy.value = false
             _status.value = when {
-                !uploaded -> CreateStatus(
-                    uploadErrorMessage(outcome.exceptionOrNull()),
+                failures.isEmpty() -> CreateStatus(
+                    if (targets.size > 1) "自定义图文已投送到 ${targets.size} 台设备" else "自定义图文已投送",
+                    isError = false,
+                )
+                failures.size == targets.size -> CreateStatus(failures.joinToString("；"), isError = true)
+                else -> CreateStatus(
+                    "已投送 ${targets.size - failures.size}/${targets.size} 台，失败：${failures.joinToString("；")}",
                     isError = true,
                 )
-                !applied -> CreateStatus("图片已上传，但切换效果失败", isError = true)
-                else -> CreateStatus("自定义图文已投送", isError = false)
             }
         }
     }

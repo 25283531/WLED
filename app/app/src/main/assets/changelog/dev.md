@@ -1,3 +1,4 @@
+- Custom graphics are now sent to every online lamp in a multi-lamp setup, with per-lamp progress and failure details.
 - G01 device microphone no longer fades to silence after a few seconds; audio source status now shows the device microphone as running.
 ### Settings without the web page
 
