@@ -8,6 +8,7 @@
 
 ### Other Improvements & Fixes
 
+- Bluetooth audio is available on G01 again (firmware 0.1.101 compiles in BLE sound sync, same as C01), and audio configuration problems now say what is wrong in your language: PIN-locked settings, incomplete audio configuration, or an unreachable lamp, instead of raw English device text.
 - Firmware update step 3 now notices the lamp coming back almost immediately: probes overlap instead of waiting out each timeout in series, the WebSocket reconnect counts as a back-online signal, a changed IP address after restart is followed, and the two-minute cap is real time instead of stretching past five minutes.
 
 - Audio source switching is now hot: the lamp initializes its microphone and UDP receive at boot, switching only flips the processing path (receive mode skips microphone FFT), and the power-cycle prompt is gone. Firmware version now carries its build suffix.

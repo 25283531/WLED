@@ -824,7 +824,7 @@ static void autoResetPeak(void) {
 
 
 //////////////////////////////
-// BLE sound sync (C01)     //
+// BLE sound sync (C01/G01) //
 //////////////////////////////
 #if defined(AR_BLE_SYNC_SUPPORTED)
 
@@ -1490,7 +1490,7 @@ class AudioReactive : public Usermod {
         mac[5] = (uint8_t)(efuseMac);
       }
       char deviceName[16];
-      snprintf_P(deviceName, sizeof(deviceName), PSTR("C01-%02X%02X"), mac[4], mac[5]);
+      snprintf_P(deviceName, sizeof(deviceName), PSTR("%s-%02X%02X"), WLED_PRODUCT_NAME, mac[4], mac[5]);
 
       if (!NimBLEDevice::isInitialized()) {
         NimBLEDevice::init(deviceName);

@@ -26,6 +26,21 @@ enum class DeviceAudioSource {
     PLAYBACK,
 }
 
+/** 音频配置读/写失败的具体原因，界面按此显示本地化提示，不透传设备英文原文。 */
+enum class AudioConfigIssue {
+    /** 设备设置了 PIN 且未解锁，固件对 /json/cfg 返回 401/403。 */
+    PinLocked,
+
+    /** 能读到设备信息但音频配置缺失/不完整（旧固件或 cfg 损坏）。 */
+    Incomplete,
+
+    /** 设备无应答。 */
+    Unreachable,
+
+    /** 其他写入失败。 */
+    Generic,
+}
+
 /**
  * 设备页「音频来源」。
  *
@@ -49,12 +64,11 @@ class AudioSettingsViewModel(
         val source: DeviceAudioSource? = null,
         val deviceAudioStatus: String? = null,
         val switching: Boolean = false,
-        val switchFailed: Boolean = false,
+        val switchFailure: AudioConfigIssue? = null,
+        val configIssue: AudioConfigIssue? = null,
         /** 配置已写入、设备正在重启。 */
         val rebootPending: Boolean = false,
         val bleSupported: Boolean = false,
-        /** G01 firmware has no BLE audio sync (C01 only); hide/disable there. */
-        val bleDeviceSupported: Boolean = true,
         val playbackSupported: Boolean = false,
     )
 
@@ -83,14 +97,23 @@ class AudioSettingsViewModel(
                 source = null,
                 deviceAudioStatus = null,
                 switching = false,
-                switchFailed = false,
+                switchFailure = null,
+                configIssue = null,
                 rebootPending = false,
             )
         }
         loadJob = viewModelScope.launch {
             val api = deviceApiFactory.create(address)
-            val config = runCatching { api.getConfig().body }.getOrNull()
+            val configResponse = runCatching { api.getConfig() }.getOrNull()
+            val config = configResponse?.body
             val info = runCatching { api.getInfo().body }.getOrNull()
+            val configIssue = when {
+                configResponse?.code == HTTP_UNAUTHORIZED || configResponse?.code == HTTP_FORBIDDEN ->
+                    AudioConfigIssue.PinLocked
+                config == null && info == null -> AudioConfigIssue.Unreachable
+                config?.um?.audioReactive == null -> AudioConfigIssue.Incomplete
+                else -> null
+            }
             val sync = config?.um?.audioReactive?.sync
             val receives = sync?.isReceiveMode
             receivesNetworkAudio = receives
@@ -99,7 +122,7 @@ class AudioSettingsViewModel(
             val stored = sourcePreferences.sourceFor(address)
             _uiState.update {
                 it.copy(
-                    bleDeviceSupported = product != PRODUCT_G01,
+                    configIssue = configIssue,
                     source = when {
                         config == null -> null
                         receives != true -> DeviceAudioSource.DEVICE
@@ -122,16 +145,21 @@ class AudioSettingsViewModel(
         // 接收模式下 BLE / 直通共用同一份 cfg，不必为了换传输方式重启设备
         if (!needsConfigWrite(source)) {
             sourcePreferences.save(address, source)
-            _uiState.update { it.copy(source = source, switchFailed = false) }
+            _uiState.update { it.copy(source = source, switchFailure = null) }
             return
         }
-        _uiState.update { it.copy(switching = true, switchFailed = false) }
+        _uiState.update { it.copy(switching = true, switchFailure = null) }
         viewModelScope.launch {
             val api = deviceApiFactory.create(address)
-            val accepted = runCatching {
-                val response = api.postConfig(configFor(source))
-                response.code in 200..299
-            }.getOrDefault(false)
+            val responseCode = runCatching { api.postConfig(configFor(source)).code }.getOrNull()
+            val accepted = responseCode != null && responseCode in 200..299
+            val failure = when {
+                accepted -> null
+                responseCode == HTTP_UNAUTHORIZED || responseCode == HTTP_FORBIDDEN ->
+                    AudioConfigIssue.PinLocked
+                responseCode == null -> AudioConfigIssue.Unreachable
+                else -> AudioConfigIssue.Generic
+            }
             if (accepted) {
                 sourcePreferences.save(address, source)
                 receivesNetworkAudio = source != DeviceAudioSource.DEVICE
@@ -140,7 +168,9 @@ class AudioSettingsViewModel(
             _uiState.update {
                 it.copy(
                     switching = false,
-                    switchFailed = !accepted,
+                    switchFailure = failure,
+                    // 写入完整音频配置成功后，之前的配置不完整提示随之消失
+                    configIssue = if (accepted) null else it.configIssue,
                     rebootPending = false,
                     source = if (accepted) source else it.source,
                 )
@@ -180,5 +210,7 @@ class AudioSettingsViewModel(
         const val DM_TYPE_ES7210 = 4
         const val PRODUCT_G01 = "G01"
         const val G01_MIC_PIN = 4
+        const val HTTP_UNAUTHORIZED = 401
+        const val HTTP_FORBIDDEN = 403
     }
 }

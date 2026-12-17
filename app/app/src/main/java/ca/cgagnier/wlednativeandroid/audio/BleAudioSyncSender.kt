@@ -27,7 +27,7 @@ private const val TAG = "BleAudioSyncSender"
 private val logger = Logger.withTag(TAG)
 
 /**
- * 通过 BLE GATT 把 Audio Sync v2 包写给 C01 灯带。
+ * 通过 BLE GATT 把 Audio Sync v2 包写给灯具（C01/G01 均支持）。
  *
  * 固件只接受无回执写入，所以这里连接完成后主动把 MTU 提到 185：
  * 一个 44 字节的包需要 MTU ≥ 47 才能整包写入，更小的 MTU 会先不发送并重试一次。
@@ -229,7 +229,7 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
         val name = result.scanRecord?.deviceName
             ?: runCatching { result.device.name }.getOrNull()
         synchronized(gattLock) {
-            if (name?.startsWith(DEVICE_NAME_PREFIX) == true) {
+            if (name != null && DEVICE_NAME_PREFIXES.any { name.startsWith(it) }) {
                 if (bestNamedResult == null || result.rssi > bestNamedResult!!.rssi) {
                     bestNamedResult = result
                 }
@@ -331,7 +331,7 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
         /** 音频包写入特征。 */
         val RX_CHARACTERISTIC_UUID: UUID = UUID.fromString("6b1d0002-3c2a-4f5e-9d8b-0a1b2c3d4e5f")
 
-        private const val DEVICE_NAME_PREFIX = "C01-"
+        private val DEVICE_NAME_PREFIXES = listOf("C01-", "G01-")
         private const val MTU_REQUEST = 185
         private const val MIN_USABLE_MTU = 47
         private const val SCAN_WINDOW_MS = 2_000L
@@ -344,7 +344,7 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
 
-        /** 蓝牙音频只在 Android 10+ 的 C01 机型上可用。 */
+        /** 蓝牙音频需要 Android 10+ 与 BLE 硬件（C01/G01 固件均已编入）。 */
         fun isSupported(context: Context): Boolean =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)

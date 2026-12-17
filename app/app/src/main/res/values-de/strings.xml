@@ -610,5 +610,16 @@
     <string name="add_device_error_http">Die Adresse antwortet, ist aber keine Lampe (HTTP-Fehler). IP prüfen.</string>
     <string name="add_device_error_no_mac">Gerät antwortet ohne Identität. Eventuell keine Lampe; IP prüfen.</string>
     <string name="isle_fw_awaiting_confirm">Schritt 2 von 3 · 100 % gesendet, warte auf Bestätigung und Neustart…</string>
-    <string name="isle_audio_ble_g01_unsupported">Bluetooth-Audio wird auf G01 nicht unterstützt; bitte Durchleitung nutzen</string>
+
+    <string name="isle_audio_config_issue_title">Audiokonfiguration prüfen</string>
+    <string name="isle_audio_pin_locked_hint">Die Geräteeinstellungen sind per PIN gesperrt. Zuerst am Gerät entsperren und erneut versuchen.</string>
+    <string name="isle_audio_config_incomplete_hint">Die Audiokonfiguration des Geräts ist unvollständig. Oben eine Quelle wählen, die App schreibt dann eine vollständige Konfiguration.</string>
+    <string name="isle_audio_config_unreachable_hint">Das Gerät antwortet nicht. Sicherstellen, dass es online und im selben WLAN ist, dann erneut versuchen.</string>
+    <string name="isle_audio_device_receiving"> · empfängt</string>
+    <string name="isle_audio_device_idle"> · bereit</string>
+    <string name="isle_audio_device_no_connection"> · keine Verbindung</string>
+    <string name="isle_audio_device_silence"> · Stille</string>
+    <string name="isle_audio_device_peak"> · Spitze</string>
+    <string name="isle_audio_device_running">läuft</string>
+    <string name="isle_audio_device_not_running">läuft nicht</string>
 </resources>

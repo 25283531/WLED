@@ -610,5 +610,16 @@
     <string name="add_device_error_http">The address answered but is not a lamp (HTTP error). Check the IP.</string>
     <string name="add_device_error_no_mac">The device answered without an identity. It may not be a lamp; check the IP.</string>
     <string name="isle_fw_awaiting_confirm">Step 2 of 3 · Sent 100%, waiting for the device to confirm and restart…</string>
-    <string name="isle_audio_ble_g01_unsupported">Bluetooth audio is not supported on G01; use passthrough instead</string>
+
+    <string name="isle_audio_config_issue_title">Audio configuration needs attention</string>
+    <string name="isle_audio_pin_locked_hint">The lamp settings are locked by a PIN. Unlock it on the lamp first, then try again.</string>
+    <string name="isle_audio_config_incomplete_hint">The lamp audio configuration is incomplete. Choose a source above and the app will write a complete configuration.</string>
+    <string name="isle_audio_config_unreachable_hint">The lamp did not answer. Make sure it is online and on the same Wi-Fi, then try again.</string>
+    <string name="isle_audio_device_receiving"> · receiving</string>
+    <string name="isle_audio_device_idle"> · idle</string>
+    <string name="isle_audio_device_no_connection"> · no connection</string>
+    <string name="isle_audio_device_silence"> · silence</string>
+    <string name="isle_audio_device_peak"> · peak</string>
+    <string name="isle_audio_device_running">running</string>
+    <string name="isle_audio_device_not_running">not running</string>
 </resources>

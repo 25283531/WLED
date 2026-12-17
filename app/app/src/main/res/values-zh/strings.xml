@@ -608,5 +608,16 @@
     <string name="add_device_error_http">该地址有响应但不是灯（HTTP 错误），请核对 IP。</string>
     <string name="add_device_error_no_mac">设备有响应但没有身份信息，可能不是灯，请核对 IP。</string>
     <string name="isle_fw_awaiting_confirm">第 2/3 步 · 已发送 100%，等待设备确认并重启…</string>
-    <string name="isle_audio_ble_g01_unsupported">G01 不支持蓝牙音频，请改用直通</string>
+
+    <string name="isle_audio_config_issue_title">音频配置需要处理</string>
+    <string name="isle_audio_pin_locked_hint">设备设置已被 PIN 锁定，请先在设备上解锁后再重试。</string>
+    <string name="isle_audio_config_incomplete_hint">设备音频配置不完整，请在上方重新选择音频来源，App 会写入完整配置。</string>
+    <string name="isle_audio_config_unreachable_hint">设备没有应答，请确认设备在线且与手机在同一 Wi-Fi 后重试。</string>
+    <string name="isle_audio_device_receiving"> · 接收中</string>
+    <string name="isle_audio_device_idle"> · 空闲</string>
+    <string name="isle_audio_device_no_connection"> · 未连接</string>
+    <string name="isle_audio_device_silence"> · 静音</string>
+    <string name="isle_audio_device_peak"> · 峰值</string>
+    <string name="isle_audio_device_running">运行中</string>
+    <string name="isle_audio_device_not_running">未运行</string>
 </resources>

@@ -85,13 +85,12 @@ fun AudioSettingsSheet(
             AudioSourceRow(
                 label = stringResource(R.string.isle_audio_source_ble),
                 description = when {
-                    !uiState.bleDeviceSupported -> stringResource(R.string.isle_audio_ble_g01_unsupported)
                     uiState.bleSupported -> null
                     android10Missing -> stringResource(R.string.isle_audio_needs_android10)
                     else -> stringResource(R.string.isle_audio_ble_unsupported)
                 },
                 selected = uiState.source == DeviceAudioSource.BLE,
-                enabled = uiState.bleSupported && uiState.bleDeviceSupported && !uiState.switching,
+                enabled = uiState.bleSupported && !uiState.switching,
                 onClick = { onSelectSource(DeviceAudioSource.BLE) },
             )
             AudioSourceRow(
@@ -119,14 +118,28 @@ fun AudioSettingsSheet(
                     fontSize = 12.sp,
                 )
             }
-            if (uiState.switchFailed) {
+            val issue = uiState.switchFailure ?: uiState.configIssue
+            if (issue != null) {
                 Text(
-                    text = stringResource(R.string.isle_audio_switch_failed),
+                    text = stringResource(
+                        if (uiState.switchFailure != null) {
+                            R.string.isle_audio_switch_failed
+                        } else {
+                            R.string.isle_audio_config_issue_title
+                        },
+                    ),
                     color = IsleColors.Pink,
                     fontSize = 12.sp,
                 )
                 Text(
-                    text = stringResource(R.string.isle_audio_switch_failed_hint),
+                    text = stringResource(
+                        when (issue) {
+                            AudioConfigIssue.PinLocked -> R.string.isle_audio_pin_locked_hint
+                            AudioConfigIssue.Incomplete -> R.string.isle_audio_config_incomplete_hint
+                            AudioConfigIssue.Unreachable -> R.string.isle_audio_config_unreachable_hint
+                            AudioConfigIssue.Generic -> R.string.isle_audio_switch_failed_hint
+                        },
+                    ),
                     color = IsleColors.TextMuted,
                     fontSize = 11.sp,
                 )
@@ -139,7 +152,7 @@ fun AudioSettingsSheet(
             )
 
             val canStream = when (uiState.source) {
-                DeviceAudioSource.BLE -> uiState.bleSupported && uiState.bleDeviceSupported && uiState.bleDeviceSupported
+                DeviceAudioSource.BLE -> uiState.bleSupported
                 DeviceAudioSource.PLAYBACK -> uiState.playbackSupported
                 else -> false
             } && !uiState.switching && !uiState.rebootPending
@@ -268,7 +281,10 @@ private fun AudioStatusCard(
         if (!deviceAudioStatus.isNullOrBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = stringResource(R.string.isle_audio_device_status, deviceAudioStatus),
+                text = stringResource(
+                    R.string.isle_audio_device_status,
+                    localizedDeviceAudioStatus(deviceAudioStatus),
+                ),
                 color = IsleColors.TextMuted,
                 fontSize = 11.sp,
             )
@@ -285,4 +301,27 @@ private fun statusText(state: AudioStreamState): String = when (state) {
         else -> stringResource(R.string.isle_audio_status_passthrough)
     }
     is AudioStreamState.Failed -> stringResource(R.string.isle_audio_status_failed)
+}
+
+/** 固件 info.u 的音频状态是英文原文，界面显示前映射为本地化文案。 */
+@Composable
+private fun localizedDeviceAudioStatus(raw: String): String {
+    var text = raw
+    val replacements = listOf(
+        "BLE sound sync" to stringResource(R.string.isle_audio_status_ble),
+        "UDP sound sync" to stringResource(R.string.isle_audio_status_passthrough),
+        "sound sync Off" to stringResource(R.string.isle_audio_status_idle),
+        "ADC analog" to stringResource(R.string.isle_audio_source_device),
+        "I2S digital" to stringResource(R.string.isle_audio_source_device),
+        "PDM digital" to stringResource(R.string.isle_audio_source_device),
+        " - receiving" to stringResource(R.string.isle_audio_device_receiving),
+        " - idle" to stringResource(R.string.isle_audio_device_idle),
+        " - no connection" to stringResource(R.string.isle_audio_device_no_connection),
+        " - silence" to stringResource(R.string.isle_audio_device_silence),
+        " - peak" to stringResource(R.string.isle_audio_device_peak),
+        "running" to stringResource(R.string.isle_audio_device_running),
+        "not running" to stringResource(R.string.isle_audio_device_not_running),
+    )
+    replacements.forEach { (english, localized) -> text = text.replace(english, localized) }
+    return text
 }

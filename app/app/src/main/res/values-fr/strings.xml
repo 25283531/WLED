@@ -610,5 +610,16 @@
     <string name="add_device_error_http">L\'adresse répond mais ce n\'est pas une lampe (erreur HTTP). Vérifiez l\'IP.</string>
     <string name="add_device_error_no_mac">L\'appareil répond sans identité. Ce n\'est peut-être pas une lampe ; vérifiez l\'IP.</string>
     <string name="isle_fw_awaiting_confirm">Étape 2 sur 3 · 100 % envoyé, en attente de confirmation et de redémarrage…</string>
-    <string name="isle_audio_ble_g01_unsupported">L\'audio Bluetooth n\'est pas pris en charge sur G01 ; utilisez le passage direct</string>
+
+    <string name="isle_audio_config_issue_title">Configuration audio à vérifier</string>
+    <string name="isle_audio_pin_locked_hint">Les réglages de l\'appareil sont verrouillés par un code PIN. Déverrouillez-le d\'abord sur l\'appareil, puis réessayez.</string>
+    <string name="isle_audio_config_incomplete_hint">La configuration audio de l\'appareil est incomplète. Choisissez une source ci-dessus et l\'application écrira une configuration complète.</string>
+    <string name="isle_audio_config_unreachable_hint">L\'appareil ne répond pas. Vérifiez qu\'il est en ligne et sur le même Wi-Fi, puis réessayez.</string>
+    <string name="isle_audio_device_receiving"> · réception</string>
+    <string name="isle_audio_device_idle"> · en attente</string>
+    <string name="isle_audio_device_no_connection"> · non connecté</string>
+    <string name="isle_audio_device_silence"> · silence</string>
+    <string name="isle_audio_device_peak"> · pic</string>
+    <string name="isle_audio_device_running">en cours</string>
+    <string name="isle_audio_device_not_running">arrêté</string>
 </resources>
