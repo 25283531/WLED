@@ -2344,6 +2344,8 @@ class AudioReactive : public Usermod {
       JsonObject top = root[FPSTR(_name)];
       bool configComplete = !top.isNull();
       bool oldEnabled = enabled;
+      auto oldSyncMode = audioSyncEnabled;
+      auto oldSyncPort = audioSyncPort;
       bool oldAddPalettes = addPalettes;
     #ifdef ARDUINO_ARCH_ESP32
       auto oldDMType = dmType;
@@ -2372,6 +2374,15 @@ class AudioReactive : public Usermod {
         dmType = 0;
       }
       audioPin = 4;
+    #endif
+    #if defined(AR_ES7210)
+      // C01: ES7210 is the only mic; force it at boot so the source is
+      // always initialized and App source switching is a hot switch of
+      // sync.mode only (receive mode skips mic FFT processing in loop()).
+      if (dmType != 4) {
+        Serial.printf("[LumiAudio] ES7210 mic: ignoring digitalmic.type=%u, forcing type=4\n", dmType);
+        dmType = 4;
+      }
     #endif
     #if !defined(AR_ANALOG_MIC_SUPPORTED)  // no analog mic support on this MCU / IDF version
       if (dmType == 0) dmType = SR_DMTYPE;   // MCU does not support analog
@@ -2402,14 +2413,25 @@ class AudioReactive : public Usermod {
         // add/remove custom/audioreactive palettes
         if ((oldAddPalettes && !addPalettes) || (oldAddPalettes && !enabled)) removeAudioPalettes();
         if ((addPalettes && !oldAddPalettes && enabled) || (addPalettes && !oldEnabled && enabled)) createAudioPalettes();
-	    #ifdef ARDUINO_ARCH_ESP32
-        // notify user when a reboot is necessary
+        // Hot source switch: mic + UDP are initialized at boot; changing
+        // sync.mode only flips the processing path (receive mode skips mic
+        // FFT in loop()/FFT task). Rebind UDP so port/mode changes apply now.
+        if (oldSyncMode != audioSyncEnabled || oldSyncPort != audioSyncPort) {
+          Serial.printf("[LumiAudio] hot switch syncMode %u -> %u port %u\n",
+                        oldSyncMode, audioSyncEnabled, audioSyncPort);
+          if (enabled) connected();
+        }
+        #ifdef ARDUINO_ARCH_ESP32
+        // notify user when a reboot is necessary (fixed-mic products force
+        // their mic type at boot, so a stored type change needs no reboot)
+        #if !defined(LUMI_G01) && !defined(AR_ES7210)
           if ((audioSource != nullptr) && (oldDMType != dmType)) errorFlag = ERR_REBOOT_NEEDED;  // changing mic type requires reboot
           if (   (audioSource != nullptr) && (enabled==true)
               && ((oldI2SsdPin != i2ssdPin) || (oldI2swsPin != i2swsPin) || (oldI2SckPin != i2sckPin)) ) errorFlag = ERR_REBOOT_NEEDED;  // changing mic pins requires reboot
           if ((audioSource != nullptr) && (oldI2SmclkPin != mclkPin)) errorFlag = ERR_REBOOT_NEEDED;  // changing MCLK pin requires reboot
           if ((oldDMType != dmType) && (oldDMType == 0)) errorFlag = ERR_POWEROFF_NEEDED;  // changing from analog mic requires power cycle
           if ((oldDMType != dmType) && (dmType == 0)) errorFlag = ERR_POWEROFF_NEEDED;  // changing to analog mic requires power cycle
+        #endif
         #endif
       } // else setup() will create palettes
       return configComplete;

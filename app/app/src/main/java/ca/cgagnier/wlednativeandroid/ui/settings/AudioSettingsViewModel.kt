@@ -35,8 +35,8 @@ enum class DeviceAudioSource {
  * - 蓝牙 / 直通：`sync.mode = 2`（只收网络音频，手机当音源）
  *
  * 后两者在固件里完全相同，具体走 BLE 还是 UDP 由界面选择并持久化在本地。
- * 只切 `sync.mode` 不需要重启；但麦克风类型变化（尤其切到/离开模拟麦）
- * 固件要求断电重启才重新初始化音频源，界面会提示。
+ * 热切换：固件开机即按机型初始化麦克风与 UDP 接收，切换只改
+ * `sync.mode` 处理路径（接收模式不跑麦克风 FFT），不需要断电重启。
  */
 class AudioSettingsViewModel(
     private val deviceApiFactory: DeviceApiFactory,
@@ -129,7 +129,6 @@ class AudioSettingsViewModel(
                 val response = api.postConfig(configFor(source))
                 response.code in 200..299
             }.getOrDefault(false)
-            val micTypeChanged = source == DeviceAudioSource.DEVICE && currentDmType != deviceDmType()
             if (accepted) {
                 sourcePreferences.save(address, source)
                 receivesNetworkAudio = source != DeviceAudioSource.DEVICE
@@ -139,7 +138,7 @@ class AudioSettingsViewModel(
                 it.copy(
                     switching = false,
                     switchFailed = !accepted,
-                    rebootPending = accepted && micTypeChanged,
+                    rebootPending = false,
                     source = if (accepted) source else it.source,
                 )
             }
