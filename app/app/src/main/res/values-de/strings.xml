@@ -604,4 +604,10 @@
     <string name="isle_delete_device_hint">Gerät lange drücken, um es zu löschen</string>
     <string name="isle_delete_device_title">Gerät löschen</string>
     <string name="isle_delete_device_message">%1$s aus der App entfernen? Die Lampe selbst wird nicht zurückgesetzt.</string>
+    <string name="add_device_attempt">Versuch %1$d von %2$d</string>
+    <string name="add_device_error_timeout">Zeitüberschreitung. Prüfen Sie Strom, gleiches WLAN wie dieses Telefon und die IP.</string>
+    <string name="add_device_error_unreachable">Gerät nicht erreichbar. Prüfen Sie gleiches WLAN und die IP.</string>
+    <string name="add_device_error_http">Die Adresse antwortet, ist aber keine Lampe (HTTP-Fehler). IP prüfen.</string>
+    <string name="add_device_error_no_mac">Gerät antwortet ohne Identität. Eventuell keine Lampe; IP prüfen.</string>
+    <string name="isle_fw_awaiting_confirm">Schritt 2 von 3 · 100 % gesendet, warte auf Bestätigung und Neustart…</string>
 </resources>

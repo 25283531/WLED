@@ -164,9 +164,25 @@ fun DeviceAdd(
                         onBackToBluetoothScan = requestBluetoothScan,
                         onDismissRequest = dismissRequest,
                     )
-                    DeviceAddStep.Adding -> LoadingStep(
-                        text = stringResource(R.string.add_adding_device, state.address),
-                    )
+                    DeviceAddStep.Adding -> {
+                        LoadingStep(
+                            text = stringResource(R.string.add_adding_device, state.address),
+                        )
+                        if (state.addMaxAttempts > 0) {
+                            Text(
+                                text = stringResource(
+                                    R.string.add_device_attempt,
+                                    state.addAttempt,
+                                    state.addMaxAttempts,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = viewModel::cancelAdding) {
+                            Text(stringResource(R.string.cancel))
+                        }
+                    }
                     is DeviceAddStep.Success -> SuccessStep(
                         step = step,
                         onDismissRequest = dismissRequest,

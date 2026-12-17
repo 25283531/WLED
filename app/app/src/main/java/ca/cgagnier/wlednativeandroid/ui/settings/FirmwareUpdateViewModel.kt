@@ -16,6 +16,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -67,6 +69,9 @@ data class FirmwareUpdateState(
     val maxAttempts: Int = UPLOAD_ATTEMPTS,
     /** 当前阶段已等待秒数，长时间无进度时用户也能判断是否卡死。 */
     val elapsedSeconds: Int = 0,
+    /** Sent 100% but the device has not confirmed yet (legacy multipart
+     * progress is local socket writes, not a device ack). */
+    val awaitingDeviceConfirm: Boolean = false,
     val failure: FirmwareFailure? = null,
     val detail: String? = null,
 ) {
@@ -246,28 +251,64 @@ class FirmwareUpdateViewModel(
                                         progress = percent,
                                         transferredBytes = sent,
                                         totalBytes = effectiveTotal,
+                                        awaitingDeviceConfirm = percent >= 100,
                                     )
                                 }
                             }
                         }
-                        val response = if (chunked) {
-                            api.updateDeviceChunked(
-                                bytes,
-                                release.file.substringAfterLast('/'),
-                                onUploadProgress,
-                            )
-                        } else {
-                            api.updateDevice(
-                                bytes,
-                                release.file.substringAfterLast('/'),
-                                onUploadProgress,
-                            )
+                        // Legacy multipart progress reaching 100% only means
+                        // the phone finished writing to the socket; the
+                        // device then writes flash and reboots, often
+                        // dropping the HTTP response. Waiting for that
+                        // response burned the full 180 s timeout (x3) with
+                        // the lamp dark and no UI change. Race the upload
+                        // against polling for the new version: once the
+                        // device is back on the release, stop waiting and
+                        // move to the restart stage immediately.
+                        val response = coroutineScope {
+                            val upload = async {
+                                if (chunked) {
+                                    api.updateDeviceChunked(
+                                        bytes,
+                                        release.file.substringAfterLast('/'),
+                                        onUploadProgress,
+                                    )
+                                } else {
+                                    api.updateDevice(
+                                        bytes,
+                                        release.file.substringAfterLast('/'),
+                                        onUploadProgress,
+                                    )
+                                }
+                            }
+                            val watcher = launch {
+                                while (true) {
+                                    kotlinx.coroutines.delay(RESTART_POLL_INTERVAL_MS)
+                                    if (_state.value.progress >= 100 &&
+                                        isDeviceOnRelease(device, release)
+                                    ) {
+                                        upload.cancel()
+                                        break
+                                    }
+                                }
+                            }
+                            try {
+                                upload.await()
+                            } catch (e: CancellationException) {
+                                if (isDeviceOnRelease(device, release)) {
+                                    null
+                                } else {
+                                    throw e
+                                }
+                            } finally {
+                                watcher.cancel()
+                            }
                         }
-                        if (response.isSuccessful) {
+                        if (response == null || response.isSuccessful) {
                             written = true
                             break
                         }
-                        lastHttpDetail = "HTTP ${response.code} ${response.errorBody.orEmpty()}".trim()
+                        lastHttpDetail = "HTTP ${response?.code} ${response?.errorBody.orEmpty()}".trim()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
@@ -301,6 +342,7 @@ class FirmwareUpdateViewModel(
                         phase = FirmwareUpdatePhase.Restarting,
                         progress = 100,
                         elapsedSeconds = 0,
+                        awaitingDeviceConfirm = false,
                     )
                 }
                 if (waitForDeviceOnRelease(device, release)) {

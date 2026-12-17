@@ -602,4 +602,10 @@
     <string name="isle_delete_device_hint">长按设备可删除</string>
     <string name="isle_delete_device_title">删除设备</string>
     <string name="isle_delete_device_message">从 App 中移除 %1$s？灯具本身不会被重置。</string>
+    <string name="add_device_attempt">第 %1$d / %2$d 次尝试</string>
+    <string name="add_device_error_timeout">连接设备超时。请确认灯已通电、与本手机在同一 Wi-Fi，且 IP 正确。</string>
+    <string name="add_device_error_unreachable">连不上设备。请确认本手机与灯在同一 Wi-Fi，且 IP 正确。</string>
+    <string name="add_device_error_http">该地址有响应但不是灯（HTTP 错误），请核对 IP。</string>
+    <string name="add_device_error_no_mac">设备有响应但没有身份信息，可能不是灯，请核对 IP。</string>
+    <string name="isle_fw_awaiting_confirm">第 2/3 步 · 已发送 100%，等待设备确认并重启…</string>
 </resources>

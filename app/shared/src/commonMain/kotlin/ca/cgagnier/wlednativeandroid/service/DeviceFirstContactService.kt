@@ -15,6 +15,11 @@ import kotlinx.coroutines.CancellationException
 private const val TAG = "DeviceFirstContactService"
 private val logger = Logger.withTag(TAG)
 
+/** First contact must fail fast: the shared client timeout is 30 s, and with
+ * retries a wrong/unreachable address kept the add dialog spinning for
+ * minutes with no way out. A healthy lamp answers /json/info in <1 s. */
+const val FIRST_CONTACT_TIMEOUT_SECONDS = 8L
+
 /**
  * Failures of the first contact with a device.
  */
@@ -55,10 +60,10 @@ class DeviceFirstContactService(
      * @throws DeviceFirstContactException if device info cannot be fetched or lacks a MAC address.
      */
     @Throws(DeviceFirstContactException::class, CancellationException::class)
-    suspend fun fetchAndUpsertDevice(rawAddress: String): Device {
+    suspend fun fetchAndUpsertDevice(rawAddress: String, timeoutSeconds: Long = FIRST_CONTACT_TIMEOUT_SECONDS): Device {
         val cleanAddress = rawAddress.sanitizeAddress()
         logger.d { "Trying to contact device at: $cleanAddress" }
-        val info = fetchDeviceInfo(cleanAddress)
+        val info = fetchDeviceInfo(cleanAddress, timeoutSeconds)
 
         val macAddress = info.macAddress
         if (macAddress.isNullOrEmpty()) {
@@ -205,9 +210,9 @@ class DeviceFirstContactService(
         if (existingAddress.isIpAddress()) newAddress else existingAddress
 
     @Suppress("ThrowsCount")
-    private suspend fun fetchDeviceInfo(address: String): Info {
+    private suspend fun fetchDeviceInfo(address: String, timeoutSeconds: Long): Info {
         val response = try {
-            deviceApiFactory.create(address).getInfo()
+            deviceApiFactory.create(address, timeoutSeconds).getInfo()
         } catch (e: CancellationException) {
             throw e
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {

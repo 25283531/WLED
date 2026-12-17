@@ -604,4 +604,10 @@
     <string name="isle_delete_device_hint">Long-press a device to delete it</string>
     <string name="isle_delete_device_title">Delete device</string>
     <string name="isle_delete_device_message">Remove %1$s from this app? The lamp itself is not reset.</string>
+    <string name="add_device_attempt">Attempt %1$d of %2$d</string>
+    <string name="add_device_error_timeout">Timed out connecting to the device. Check it is powered, on the same Wi-Fi as this phone, and the IP is correct.</string>
+    <string name="add_device_error_unreachable">Could not reach the device. Check this phone and the device are on the same Wi-Fi and the IP is correct.</string>
+    <string name="add_device_error_http">The address answered but is not a lamp (HTTP error). Check the IP.</string>
+    <string name="add_device_error_no_mac">The device answered without an identity. It may not be a lamp; check the IP.</string>
+    <string name="isle_fw_awaiting_confirm">Step 2 of 3 · Sent 100%, waiting for the device to confirm and restart…</string>
 </resources>

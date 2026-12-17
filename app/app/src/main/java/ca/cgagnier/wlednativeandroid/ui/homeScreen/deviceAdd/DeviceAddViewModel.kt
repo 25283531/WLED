@@ -10,6 +10,7 @@ import ca.cgagnier.wlednativeandroid.R
 import ca.cgagnier.wlednativeandroid.domain.AddressValidationError
 import ca.cgagnier.wlednativeandroid.domain.AddressValidationResult
 import ca.cgagnier.wlednativeandroid.domain.AddressValidator
+import ca.cgagnier.wlednativeandroid.service.DeviceFirstContactException
 import ca.cgagnier.wlednativeandroid.service.DeviceFirstContactService
 import ca.cgagnier.wlednativeandroid.service.provisioning.BleImprovClient
 import ca.cgagnier.wlednativeandroid.service.provisioning.BleProvisioningDevice
@@ -31,8 +32,8 @@ private const val BLE_SCAN_UI_TIMEOUT_MS = 12_000L
 // is fine. Retry for about a minute instead of giving up on one shot.
 // Manual address entry gets a shorter window for transient hiccups.
 private const val PROVISIONING_CONTACT_ATTEMPTS = 20
-private const val MANUAL_CONTACT_ATTEMPTS = 5
-private const val CONTACT_RETRY_DELAY_MS = 3_000L
+private const val MANUAL_CONTACT_ATTEMPTS = 3
+private const val CONTACT_RETRY_DELAY_MS = 2_000L
 
 class DeviceAddViewModel(
     private val addressValidator: AddressValidator,
@@ -276,6 +277,7 @@ class DeviceAddViewModel(
         val maxAttempts = if (usingManualAddress) MANUAL_CONTACT_ATTEMPTS else PROVISIONING_CONTACT_ATTEMPTS
         var lastError: Exception? = null
         for (attempt in 1..maxAttempts) {
+            state = state.copy(addAttempt = attempt, addMaxAttempts = maxAttempts)
             try {
                 val newDevice = deviceFirstContactService.fetchAndUpsertDevice(sanitizedAddress)
                 if (!currentCoroutineContext().isActive) return
@@ -293,15 +295,46 @@ class DeviceAddViewModel(
             val e = lastError
             Log.w(TAG, "Error during first contact", e)
             if (!currentCoroutineContext().isActive) return
+            val errorRes = addDeviceErrorRes(e)
             state = state.copy(
                 step = if (usingManualAddress) {
-                    DeviceAddStep.ManualForm(addressError = R.string.add_device_error)
+                    DeviceAddStep.ManualForm(addressError = errorRes)
                 } else {
                     DeviceAddStep.WifiSetup(state.step.lampNameOr("LumiIsle"))
                 },
-                errorRes = R.string.add_device_error,
+                errorRes = errorRes,
+                addAttempt = 0,
+                addMaxAttempts = 0,
             )
         }
+    }
+
+    /** Manual add must always have an exit: cancel the in-flight contact
+     * attempts and return to the form instead of spinning indefinitely. */
+    fun cancelAdding() {
+        findDeviceJob?.cancel()
+        findDeviceJob = null
+        state = state.copy(
+            step = DeviceAddStep.ManualForm(),
+            errorRes = null,
+            addAttempt = 0,
+            addMaxAttempts = 0,
+        )
+    }
+
+    private fun addDeviceErrorRes(e: Exception?): Int = when (e) {
+        is DeviceFirstContactException.HttpError -> R.string.add_device_error_http
+        is DeviceFirstContactException.MissingMacAddress -> R.string.add_device_error_no_mac
+        is DeviceFirstContactException.RequestFailed -> {
+            val msg = (e.cause?.message ?: e.message ?: "").lowercase()
+            when {
+                "timeout" in msg || "timed out" in msg -> R.string.add_device_error_timeout
+                "refused" in msg || "unreachable" in msg || "failed to connect" in msg ->
+                    R.string.add_device_error_unreachable
+                else -> R.string.add_device_error
+            }
+        }
+        else -> R.string.add_device_error
     }
 
     fun clear() {

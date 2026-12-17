@@ -8,6 +8,8 @@
 
 ### Other Improvements & Fixes
 
+- Manual IP add no longer spins for minutes: first contact times out in seconds, shows the attempt count, can be cancelled, and failures say why (timeout, unreachable, or not a lamp) with the same-Wi-Fi check.
+- Firmware writing at 100% now says it is waiting for the lamp to confirm and restart, and the app polls for the new version in parallel, so a reply lost during restart moves straight to the restart stage instead of waiting out the upload timeout.
 - Internal: unit tests now time out instead of hanging CI, and the firmware-upload test matches the paced upload body.
 
 - Fixed the device microphone on G01 lamps: the app wrote the C01 digital microphone type, so the G01 analog microphone never started. Switching to the device microphone now uses the right type per model, broadcasts to synced lamps, and tells you to power-cycle when the microphone type changes.

@@ -196,7 +196,11 @@ private const val BYTES_PER_MIB = 1024L * 1024L
 @Composable
 private fun InstallingContent(state: FirmwareUpdateState) {
     Text(
-        text = stringResource(R.string.isle_fw_installing_progress, state.progress),
+        text = if (state.awaitingDeviceConfirm) {
+            stringResource(R.string.isle_fw_awaiting_confirm)
+        } else {
+            stringResource(R.string.isle_fw_installing_progress, state.progress)
+        },
         color = IsleColors.TextPrimary,
         fontSize = 14.sp,
     )

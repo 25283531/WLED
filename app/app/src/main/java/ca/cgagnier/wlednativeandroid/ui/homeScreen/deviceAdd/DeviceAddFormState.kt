@@ -16,6 +16,8 @@ data class DeviceAddState(
     val bluetoothOff: Boolean = false,
     val wifiScanning: Boolean = true,
     @param:StringRes val errorRes: Int? = null,
+    val addAttempt: Int = 0,
+    val addMaxAttempts: Int = 0,
 )
 
 sealed class DeviceAddStep {

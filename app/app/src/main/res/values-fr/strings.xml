@@ -604,4 +604,10 @@
     <string name="isle_delete_device_hint">Appui long sur un appareil pour le supprimer</string>
     <string name="isle_delete_device_title">Supprimer l\'appareil</string>
     <string name="isle_delete_device_message">Retirer %1$s de l\'application ? La lampe elle-même n\'est pas réinitialisée.</string>
+    <string name="add_device_attempt">Tentative %1$d sur %2$d</string>
+    <string name="add_device_error_timeout">Délai dépassé. Vérifiez l\'alimentation, le même Wi-Fi que ce téléphone et l\'IP.</string>
+    <string name="add_device_error_unreachable">Appareil injoignable. Vérifiez le même Wi-Fi et l\'IP.</string>
+    <string name="add_device_error_http">L\'adresse répond mais ce n\'est pas une lampe (erreur HTTP). Vérifiez l\'IP.</string>
+    <string name="add_device_error_no_mac">L\'appareil répond sans identité. Ce n\'est peut-être pas une lampe ; vérifiez l\'IP.</string>
+    <string name="isle_fw_awaiting_confirm">Étape 2 sur 3 · 100 % envoyé, en attente de confirmation et de redémarrage…</string>
 </resources>
