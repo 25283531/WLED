@@ -95,6 +95,7 @@ bool WLEDAdcManager::begin(uint8_t pin, uint32_t sampleRateHz, uint16_t samplesP
     _ctx = nullptr;
   }
 
+  _overflow = false; // stale flag from a previous session must not stop-flush-restart this one
   adc_channel_t channel;
   if (!_pinToChannel(pin, &channel)) {
     xSemaphoreGive(_mutex);
@@ -132,15 +133,22 @@ bool WLEDAdcManager::begin(uint8_t pin, uint32_t sampleRateHz, uint16_t samplesP
 }
 
 // stop sampling and deinitialize the AdcManager continuous mode (use this if you want to sample a different pin or do not need to sample anymore)
-void WLEDAdcManager::end() {
-  if (!_mutex || xSemaphoreTake(_mutex, pdMS_TO_TICKS(ADCMANAGER_LOCK_TIMEOUT_MS)) != pdTRUE) return;
+bool WLEDAdcManager::end(uint32_t timeoutMs) {
+  // Bounded wait, not portMAX_DELAY: readSamples()/analogRead() hold the
+  // mutex for at most ~10 ms, so 100 ms is ample; an unbounded wait in
+  // the main loop would hang the lamp if a holder ever deadlocked.
+  // Returning false lets the caller keep ownership and retry instead of
+  // marking the mic released while DMA is still running.
+  if (!_mutex || xSemaphoreTake(_mutex, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) return false;
   if (_ctx) {
     _endContinuousADC();
     if (_ctx->cache) { free(_ctx->cache); _ctx->cache = nullptr; }
     free(_ctx);
     _ctx = nullptr;
   }
+  _overflow = false; // do not carry a stale overflow into the next session
   xSemaphoreGive(_mutex);
+  return true;
 }
 
 // initialize the hardware
@@ -149,7 +157,7 @@ bool WLEDAdcManager::_initContinuousADC() {
   if (_ctx->handle) return true; // already initialized
   size_t frameBytes = (size_t)_ctx->samplesPerFrame * sizeof(adc_digi_output_data_t);
   adc_continuous_handle_cfg_t hcfg = {
-    .max_store_buf_size = frameBytes * 4, // hold four frames: single-core C3 FFT task can hiccup >35ms (WiFi/BLE/LED), 1.5 frames overflowed and mic went silent
+    .max_store_buf_size = frameBytes * 3, // hold three frames (~70ms): 1.5 frames overflowed on C3 hiccups; 3 saves 2KB vs 4 and still covers >2 frame periods
     .conv_frame_size    = ADCMANAGER_DMA_BLOCKSIZE, // use fixed DMA buffer size of 256 bytes (ADC driver creates 5 DMA descriptors with one buffer each, at 20kHz this means an interrupt every 1.4ms
     .flags = { .flush_pool = false }, // do not flush the store buffer on overrun but discard new samples (true means discard oldest, is much slower and can cause issues, do not set true)
   };

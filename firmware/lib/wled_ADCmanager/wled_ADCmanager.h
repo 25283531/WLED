@@ -30,7 +30,7 @@ public:
   static WLEDAdcManager& instance();
 
   bool begin(uint8_t pin, uint32_t sampleRateHz, uint16_t samplesPerFrame);
-  void end();
+  bool end(uint32_t timeoutMs = 100); // false = lock timeout, driver still running, caller must retry
   bool isRunning() const { return _ctx != nullptr; }
 
   uint16_t readSamples(int16_t* buffer, uint16_t numSamples, uint32_t timeoutMs = 100);

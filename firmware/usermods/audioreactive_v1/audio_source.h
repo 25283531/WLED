@@ -183,7 +183,7 @@ class AudioSource {
        Release all resources and deactivate any functionality that is used
        by this microphone
     */
-    virtual void deinitialize() = 0;
+    virtual bool deinitialize() = 0; // false = release failed, caller keeps ownership and retries
 
     /* getSamples
        Read num_samples from the microphone, and store them in the provided
@@ -265,7 +265,8 @@ class I2SSource : public AudioSource {
       if (i2swsPin != I2S_PIN_NO_CHANGE && i2ssdPin != I2S_PIN_NO_CHANGE) {
         if (!PinManager::allocatePin(i2swsPin, true, PinOwner::UM_Audioreactive) ||
             !PinManager::allocatePin(i2ssdPin, false, PinOwner::UM_Audioreactive)) { // #206
-          DEBUGSR_PRINTF("\nAR: Failed to allocate I2S pins: ws=%d, sd=%d\n",  i2swsPin, i2ssdPin); 
+          DEBUGSR_PRINTF("\nAR: Failed to allocate I2S pins: ws=%d, sd=%d\n",  i2swsPin, i2ssdPin);
+          deinitialize(); // roll back whichever pin was allocated
           return;
         }
       }
@@ -273,7 +274,8 @@ class I2SSource : public AudioSource {
       // i2ssckPin needs special treatment, since it might be unused on PDM mics
       if (i2sckPin != I2S_PIN_NO_CHANGE) {
         if (!PinManager::allocatePin(i2sckPin, true, PinOwner::UM_Audioreactive)) {
-          DEBUGSR_PRINTF("\nAR: Failed to allocate I2S pins: sck=%d\n",  i2sckPin); 
+          DEBUGSR_PRINTF("\nAR: Failed to allocate I2S pins: sck=%d\n",  i2sckPin);
+          deinitialize();
           return;
         }
       }
@@ -281,7 +283,8 @@ class I2SSource : public AudioSource {
       // Reserve the master clock pin if provided
       if (mclkPin != I2S_PIN_NO_CHANGE) {
         if(!PinManager::allocatePin(mclkPin, true, PinOwner::UM_Audioreactive)) { 
-          DEBUGSR_PRINTF("\nAR: Failed to allocate I2S pin: MCLK=%d\n",  mclkPin); 
+          DEBUGSR_PRINTF("\nAR: Failed to allocate I2S pin: MCLK=%d\n",  mclkPin);
+          deinitialize();
           return;
         }
       }
@@ -300,6 +303,7 @@ class I2SSource : public AudioSource {
 #else
         #warning this MCU does not support PDM microphones
         DEBUGSR_PRINTLN(F("AR: PDM microphone requested, but this MCU does not support PDM RX."));
+        deinitialize();
         return;
 #endif
       }
@@ -328,6 +332,7 @@ class I2SSource : public AudioSource {
       esp_err_t err = i2s_new_channel(&chan_cfg, nullptr, &_rx_handle);  // RX only channel
       if (err != ESP_OK) {
         DEBUGSR_PRINTF("AR: Failed to allocate I2S channel: %d\n", err);
+        deinitialize(); // release pins allocated above
         return;
       }
 
@@ -374,6 +379,7 @@ class I2SSource : public AudioSource {
         DEBUGSR_PRINTF("AR: Failed to configure I2S channel: %d\n", err);
         i2s_del_channel(_rx_handle);
         _rx_handle = nullptr;
+        deinitialize();
         return;
       }
 
@@ -382,6 +388,7 @@ class I2SSource : public AudioSource {
         DEBUGSR_PRINTF("AR: Failed to enable I2S channel: %d\n", err);
         i2s_del_channel(_rx_handle);
         _rx_handle = nullptr;
+        deinitialize();
         return;
       }
 
@@ -392,6 +399,11 @@ class I2SSource : public AudioSource {
       } else { 
           DEBUGSR_PRINTLN(F("AR: I2S driver installed in MASTER mode."));
       }
+      // Heap sample buffer: a 512-sample VLA on the 3592-byte FFT task
+      // stack left almost no headroom. Allocated with the driver,
+      // released in deinitialize() (lazy mic lifecycle).
+      _rawBuf = (uint8_t*)malloc(512 * sizeof(int32_t));
+      if (_rawBuf == nullptr) { deinitialize(); return; }
       _initialized = true;
 
 #else // IDF V4
@@ -484,8 +496,9 @@ class I2SSource : public AudioSource {
 #endif
     }
 
-    virtual void deinitialize() {
+    virtual bool deinitialize() {
       _initialized = false;
+      free(_rawBuf); _rawBuf = nullptr;
 #if ESP_IDF_VERSION_MAJOR >= 5
       if (_rx_handle != nullptr) {
         i2s_channel_disable(_rx_handle);
@@ -499,17 +512,19 @@ class I2SSource : public AudioSource {
       if (_ckPin != I2S_PIN_NO_CHANGE) PinManager::deallocatePin(_ckPin, PinOwner::UM_Audioreactive);
       if (_mclkPin != I2S_PIN_NO_CHANGE) PinManager::deallocatePin(_mclkPin, PinOwner::UM_Audioreactive);
       _wsPin = _sdPin = _ckPin = _mclkPin = I2S_PIN_NO_CHANGE;
+      return true;
 #else
       esp_err_t err = i2s_driver_uninstall(I2S_NUM_0);
-      if (err != ESP_OK) {
+      if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
         DEBUGSR_PRINTF("Failed to uninstall i2s driver: %d\n", err);
-        return;
+        return false;
       }
       if (_pinConfig.ws_io_num   != I2S_PIN_NO_CHANGE) PinManager::deallocatePin(_pinConfig.ws_io_num,   PinOwner::UM_Audioreactive);
       if (_pinConfig.data_in_num != I2S_PIN_NO_CHANGE) PinManager::deallocatePin(_pinConfig.data_in_num, PinOwner::UM_Audioreactive);
       if (_pinConfig.bck_io_num  != I2S_PIN_NO_CHANGE) PinManager::deallocatePin(_pinConfig.bck_io_num,  PinOwner::UM_Audioreactive);
       // Release the master clock pin
       if (_mclkPin != I2S_PIN_NO_CHANGE) PinManager::deallocatePin(_mclkPin, PinOwner::UM_Audioreactive);
+      return true;
 #endif
     }
 
@@ -520,9 +535,20 @@ class I2SSource : public AudioSource {
 
 #if ESP_IDF_VERSION_MAJOR >= 5
         const size_t bytes_wanted = (size_t)num_samples * _bytesPerSample;
-        uint8_t rawBuf[bytes_wanted]; // intermediate sample storage on stack
-
-        err = i2s_channel_read(_rx_handle, rawBuf, bytes_wanted, &bytes_read, portMAX_DELAY);
+        if (_rawBuf == nullptr || bytes_wanted > 512 * sizeof(int32_t)) return;
+        uint8_t* rawBuf = _rawBuf; // heap buffer, not a VLA on the FFT stack
+        // Bounded reads (50 ms) instead of portMAX_DELAY: if the codec
+        // clock dies, the FFT task must still reach its stop check so
+        // lazy shutdown cannot hang forever.
+        size_t got_total = 0;
+        err = ESP_OK;
+        while (got_total < bytes_wanted) {
+          size_t chunk = 0;
+          err = i2s_channel_read(_rx_handle, rawBuf + got_total, bytes_wanted - got_total, &chunk, pdMS_TO_TICKS(50));
+          got_total += chunk;
+          if (err != ESP_OK || chunk == 0) break;
+        }
+        bytes_read = got_total;
         if (err != ESP_OK) {
           DEBUGSR_PRINTF("Failed to get samples: %d\n", err);
           return;
@@ -556,7 +582,7 @@ class I2SSource : public AudioSource {
 #else // IDF V4
         I2S_datatype newSamples[num_samples]; /* Intermediary sample storage */
 
-        err = i2s_read(I2S_NUM_0, (void *)newSamples, sizeof(newSamples), &bytes_read, portMAX_DELAY);
+        err = i2s_read(I2S_NUM_0, (void *)newSamples, sizeof(newSamples), &bytes_read, pdMS_TO_TICKS(50)); // bounded: FFT task must reach its stop check
         if (err != ESP_OK) {
           DEBUGSR_PRINTF("Failed to get samples: %d\n", err);
           return;
@@ -640,7 +666,9 @@ class I2SSource : public AudioSource {
     int8_t _sdPin = I2S_PIN_NO_CHANGE;
     int8_t _ckPin = I2S_PIN_NO_CHANGE;
     int8_t _mclkPin = I2S_PIN_NO_CHANGE;
+    uint8_t* _rawBuf = nullptr;
 #else
+    uint8_t* _rawBuf = nullptr;
     i2s_config_t _config;
     i2s_pin_config_t _pinConfig;
     int8_t _mclkPin;
@@ -698,8 +726,8 @@ public:
       I2SSource::initialize(i2swsPin, i2ssdPin, i2sckPin, mclkPin);
     }
 
-    void deinitialize() {
-      I2SSource::deinitialize();
+    bool deinitialize() {
+      return I2SSource::deinitialize();
     }
 };
 
@@ -818,8 +846,8 @@ class ES8388Source : public I2SSource {
       I2SSource::initialize(i2swsPin, i2ssdPin, i2sckPin, mclkPin);
     }
 
-    void deinitialize() {
-      I2SSource::deinitialize();
+    bool deinitialize() {
+      return I2SSource::deinitialize();
     }
 
 };
@@ -922,15 +950,34 @@ class ES7210Source : public I2SSource {
         return;
       }
 
-      // ES7210 is on the board I2C bus; make sure the bus uses the board pins
-      Wire.begin(ES7210_SDA, ES7210_SCL);
+      // ES7210 is on the board I2C bus. Begin Wire once per boot:
+      // re-beginning on every lazy start can reset a bus shared with
+      // other devices. Pins are compile-time board defines.
+      static bool wireBegun = false;
+      if (!wireBegun) { Wire.begin(ES7210_SDA, ES7210_SCL); wireBegun = true; }
       delay(10);
+      // Probe first: a missing codec must fail init, not report
+      // initialized with silent samples forever.
+      Wire.beginTransmission(ES7210_ADDR);
+      if (Wire.endTransmission() != 0) {
+        DEBUGSR_PRINTF("\nAR: ES7210 not responding at 0x%X\n", ES7210_ADDR);
+        return;
+      }
       _es7210InitAdc();
       I2SSource::initialize(i2swsPin, i2ssdPin, i2sckPin, mclkPin);
     }
 
-    void deinitialize() {
-      I2SSource::deinitialize();
+    bool deinitialize() {
+      bool ok = I2SSource::deinitialize();
+      // Codec sleep (ES7210 datasheet): 0x4B/0x4C MIC1/2+3/4 power-down
+      // default 0xFF = bias/ADC/PGA off (init writes 0x0F to power on);
+      // 0x01 clock-off 0x3F = all ADC clocks off (init's setup value).
+      // Next initialize() does a full reset+init, so wake is covered.
+      // Best-effort: I2C errors here do not block driver release.
+      _es7210I2cWrite(0x4B, 0xFF);
+      _es7210I2cWrite(0x4C, 0xFF);
+      _es7210I2cWrite(0x01, 0x3F);
+      return ok;
     }
 };
 
@@ -1001,12 +1048,15 @@ class AdcContinuousSource : public AudioSource {
       }
     }
 
-    void deinitialize() {
-      // AI: stop DMA first, then release the pin; safe after failed init.
-      WLEDAdcManager::instance().end();
+    bool deinitialize() {
+      // Stop DMA first, then release the pin. If the ADC manager lock
+      // times out the driver is still running: report failure and keep
+      // the pin/ownership so the caller retries instead of leaking DMA.
+      if (!WLEDAdcManager::instance().end(100)) return false;
       if (_audioPin >= 0) PinManager::deallocatePin(_audioPin, PinOwner::UM_Audioreactive);
       _audioPin = -1;
       _initialized = false;
+      return true;
     }
 
   private:
@@ -1209,7 +1259,7 @@ class I2SAdcSource : public I2SSource {
       }
     }
 
-    void deinitialize() {
+    bool deinitialize() {
       PinManager::deallocatePin(_audioPin, PinOwner::UM_Audioreactive);
       _initialized = false;
       _myADCchannel = 0x0F;
@@ -1228,8 +1278,9 @@ class I2SAdcSource : public I2SSource {
       err = i2s_driver_uninstall(I2S_NUM_0);
       if (err != ESP_OK) {
         DEBUGSR_PRINTF("Failed to uninstall i2s driver: %d\n", err);
-        return;
+        return false;
       }
+      return true;
     }
 
   private:
