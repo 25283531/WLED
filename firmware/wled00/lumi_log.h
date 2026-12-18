@@ -21,6 +21,11 @@ inline void lumiLogf(const char* fmt, ...) {
   va_end(ap);
   if (n <= 0) return;
   if (n >= (int)sizeof(buf)) n = sizeof(buf) - 1;
+  // PuTTY needs CR+LF; bare LF staircases the log.
+  if (n > 0 && buf[n - 1] == '\n' && n < (int)sizeof(buf) - 1) {
+    buf[n - 1] = '\r';
+    buf[n++] = '\n';
+  }
 #if defined(ARDUINO_ARCH_ESP32)
   static SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
   if (mutex && xSemaphoreTake(mutex, pdMS_TO_TICKS(100)) == pdTRUE) {

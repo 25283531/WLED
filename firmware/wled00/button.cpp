@@ -261,6 +261,9 @@ void handleAnalog(uint8_t b)
 
 void handleButton()
 {
+#ifdef LUMI_TOUCH_PT8020
+  return; // G01 has no physical buttons; GPIO0/1 are the touch I2C bus
+#endif
   static unsigned long lastAnalogRead = 0UL;
   static unsigned long lastRun = 0UL;
   unsigned long now = millis();

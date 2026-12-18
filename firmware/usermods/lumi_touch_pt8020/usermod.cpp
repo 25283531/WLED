@@ -42,18 +42,13 @@ constexpr uint32_t REPEAT_MS         = 250;
 // hardware reset limit; short press still toggles power on release.
 constexpr uint32_t CENTER_LONG_MS    = 5000;
 
-// Channel->function mapping rotated one step from the board design:
-// as assembled, the board sits 90 degrees off design north, so the
-// physical brightness keys landed on the effect channels and vice
-// versa (observed on device). Physical north now reports TCH2, east
-// TCH3, south TCH4, west TCH1.
 enum TouchKey : int8_t {
   KEY_NONE = -1,
   KEY_CENTER = 0,  // TCH0 power
-  KEY_WEST   = 1,  // TCH1 previous effect (physical west)
-  KEY_NORTH  = 2,  // TCH2 brightness + (physical north)
-  KEY_EAST   = 3,  // TCH3 next effect (physical east)
-  KEY_SOUTH  = 4,  // TCH4 brightness - (physical south)
+  KEY_NORTH  = 1,  // TCH1 brightness +
+  KEY_EAST   = 2,  // TCH2 next effect
+  KEY_SOUTH  = 3,  // TCH3 brightness -
+  KEY_WEST   = 4,  // TCH4 previous effect
 };
 
 const char* keyName(int8_t key) {
