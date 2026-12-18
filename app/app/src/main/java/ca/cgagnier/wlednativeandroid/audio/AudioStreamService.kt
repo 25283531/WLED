@@ -24,6 +24,7 @@ import co.touchlab.kermit.Logger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "AudioStreamService"
 private val logger = Logger.withTag(TAG)
@@ -72,6 +73,9 @@ class AudioStreamService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var session: Session? = null
     private var foregroundStarted = false
+
+    /** 尚未收尾的旧会话清理数：投影已同步释放，这里只剩采集线程+录音对象。 */
+    private val pendingCleanups = AtomicInteger(0)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -166,8 +170,14 @@ class AudioStreamService : Service() {
     }
 
     private fun startSession(host: String, transport: AudioTransport, source: AudioCaptureSource) {
+        // stopSession 同步释放旧投影后才启动新投影，生命周期不重叠；
+        // 旧采集线程清理可能仍在后台，计数留痕便于定位线程不退出。
         session?.let { stopSession(it) }
         session = null
+        val pending = pendingCleanups.get()
+        if (pending > 0) {
+            logger.w { "starting new session with $pending capture cleanup(s) still pending" }
+        }
         if (!source.start()) {
             logger.e { "capture source failed to start" }
             source.stop()
@@ -185,8 +195,14 @@ class AudioStreamService : Service() {
         updateOngoingNotification(transport.type)
     }
 
-    private fun onProjectionStopped() {
+    private fun onProjectionStopped(source: AudioCaptureSource) {
         val current = session ?: return
+        // 身份隔离：旧投影迟到的回调只能影响自己的会话，
+        // 不能把已经启动的新会话误判为投影丢失。
+        if (current.source !== source) {
+            logger.w { "stale media projection callback ignored" }
+            return
+        }
         logger.w { "media projection stopped" }
         failAndStop(AudioStreamState.Failed.Failure.CAPTURE_LOST, current.transport.type, current.host)
     }
@@ -224,6 +240,8 @@ class AudioStreamService : Service() {
             readFailures = 0
             val now = SystemClock.elapsedRealtime()
             val frame = analyzer.analyze(buffer, read, now)
+            // FFT 期间收到停止：发送前再查一次，不发迟到帧。
+            if (!session.running) return
 
             if (now - lastSendMs >= SEND_INTERVAL_MS) {
                 lastSendMs = now
@@ -276,15 +294,31 @@ class AudioStreamService : Service() {
         // join+release 放到清理线程：主线程不阻塞等线程退出；
         // 线程真退出后才 release，join 超时也不抢先释放与 read 竞争。
         // 线程若永不退出，清理线程与录音资源一并挂着（靠日志定位），
-        // 好过 release 与 read 并发把 native 层打崩。
+        // 好过 release 与 read 并发把 native 层打崩。投影已在
+        // requestStop 同步释放，不随清理线程挂着。
+        pendingCleanups.incrementAndGet()
         Thread({
-            val startedMs = SystemClock.elapsedRealtime()
-            runCatching { thread.join() }
-            val waitedMs = SystemClock.elapsedRealtime() - startedMs
-            if (waitedMs > CAPTURE_JOIN_TIMEOUT_MS) {
-                logger.w { "capture thread took ${waitedMs}ms to exit" }
+            try {
+                val startedMs = SystemClock.elapsedRealtime()
+                // join 被中断不能提前 release：记住中断、继续等线程真退出，
+                // 退出后再恢复中断标志。
+                var interrupted = false
+                while (thread.isAlive) {
+                    try {
+                        thread.join()
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+                if (interrupted) Thread.currentThread().interrupt()
+                val waitedMs = SystemClock.elapsedRealtime() - startedMs
+                if (waitedMs > CAPTURE_JOIN_TIMEOUT_MS) {
+                    logger.w { "capture thread took ${waitedMs}ms to exit" }
+                }
+                runCatching { session.source.stop() }
+            } finally {
+                pendingCleanups.decrementAndGet()
             }
-            runCatching { session.source.stop() }
         }, "AudioSyncCleanup").apply {
             isDaemon = true
             start()

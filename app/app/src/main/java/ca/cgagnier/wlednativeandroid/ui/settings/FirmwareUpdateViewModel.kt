@@ -50,6 +50,9 @@ private const val INFO_POLL_TIMEOUT_SECONDS = 3L
 
 /** 单次探活的硬上限，不依赖底层引擎是否真的执行了 Ktor 的超时配置。 */
 private const val INFO_POLL_HARD_TIMEOUT_MS = 3_000L
+
+/** 等待者因 owner 连续取消而补探的上限；超限按本轮未探成返回，不无界重试。 */
+private const val MAX_PROBE_REQUEUES = 3
 private const val ELAPSED_TICK_MS = 1_000L
 
 enum class FirmwareUpdatePhase {
@@ -467,6 +470,7 @@ class FirmwareUpdateViewModel(
         // 地址进键：重启后 IP 变化时旧地址的在途结果不能代表新地址。
         val key = "${device.device.macAddress}:${device.device.address}" +
             ":${release.versionCode}:${release.version}"
+        var requeues = 0
         while (true) {
             val (deferred, owner) = probeMutex.withLock {
                 val inFlight = probesInFlight[key]
@@ -479,8 +483,10 @@ class FirmwareUpdateViewModel(
             }
             if (!owner) {
                 // null = owner 被取消/异常没探成，不是「设备没上线」：
-                // 等待者自己补探一轮，不能拿 false 当结论。
+                // 等待者自己补探一轮，不能拿 false 当结论。连续取消有
+                // 上限，超限按本轮未探成返回 false，外层下一轮还会再探。
                 deferred.await()?.let { return it }
+                if (++requeues > MAX_PROBE_REQUEUES) return false
                 continue
             }
             var result: Boolean? = null

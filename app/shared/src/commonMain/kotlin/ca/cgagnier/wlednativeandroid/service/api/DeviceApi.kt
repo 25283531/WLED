@@ -575,9 +575,10 @@ class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
         timeoutMillis: Long,
         cache: MutableMap<Long, HttpClient>,
     ): HttpClient = synchronized(cacheLock) {
-        // After close() the factory is shutting down; hand back the
-        // parent instead of minting a child nobody will ever close.
-        if (closed) return@synchronized client
+        // After close() the factory is shutting down. Refuse loudly
+        // instead of silently handing back the parent without the
+        // requested timeout configuration.
+        check(!closed) { "DeviceApiFactory is closed" }
         cache.getOrPut(timeoutMillis) {
             client.config {
                 install(HttpTimeout) {
@@ -608,6 +609,7 @@ class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
      * @param address The address of a device to create the API for.
      */
     fun create(address: String): DeviceApi {
+        synchronized(cacheLock) { check(!closed) { "DeviceApiFactory is closed" } }
         val baseUrl = normalizeAddress(address)
         return KtorDeviceApi(baseUrl, defaultHttpClient)
     }

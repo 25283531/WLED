@@ -65,6 +65,32 @@ class DeviceApiFactoryTest {
         assertFailsWith<HttpRequestTimeoutException> { api.getInfo() }
     }
 
+    @Test
+    fun createAfterCloseFails() {
+        factory.close()
+        assertFailsWith<IllegalStateException> { factory.create("10.0.0.100") }
+    }
+
+    @Test
+    fun createWithTimeoutAfterCloseFails() {
+        factory.close()
+        assertFailsWith<IllegalStateException> { factory.create("10.0.0.100", timeout = 5) }
+    }
+
+    @Test
+    fun closeIsIdempotentAndParentClientStaysUsable() = runTest {
+        val parent = engine.client()
+        val closingFactory = DeviceApiFactory(parent)
+        closingFactory.create("10.0.0.100", timeout = 5)
+        closingFactory.close()
+        closingFactory.close()
+        // 父客户端不随工厂关闭：新工厂仍可正常请求。
+        assertEquals(
+            "http://10.0.0.100/json/info",
+            requestedUrlFor(DeviceApiFactory(parent).create("10.0.0.100")),
+        )
+    }
+
     private companion object {
         const val SLOW_RESPONSE_MILLIS = 60_000L
     }

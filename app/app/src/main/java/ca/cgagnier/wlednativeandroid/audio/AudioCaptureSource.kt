@@ -24,9 +24,10 @@ interface AudioCaptureSource {
     fun readMono(out: ShortArray): Int
 
     /**
-     * 只停录音、解除 [readMono] 的阻塞，不释放底层资源。
-     * 调用方应先 requestStop、等采集线程退出，再 [stop] 释放，
-     * 避免 release 与正在执行的 read 并发。
+     * 停录音解除 [readMono] 阻塞，并同步释放投影（注销回调 + stop），
+     * 但不 release 录音对象。调用方应先 requestStop、等采集线程退出，
+     * 再 [stop] 释放录音，避免 release 与正在执行的 read 并发。
+     * 投影同步释放保证新会话启动前旧投影已停，不重叠。
      */
     fun requestStop()
 
@@ -43,7 +44,9 @@ interface AudioCaptureSource {
 @RequiresApi(Build.VERSION_CODES.Q)
 class PlaybackCaptureSource(
     private val mediaProjection: MediaProjection,
-    private val onProjectionStopped: () -> Unit,
+    // 回调携带来源身份：旧投影迟到的 onStop 只能影响自己的会话，
+    // 服务据此校验，不误停已经启动的新会话。
+    private val onProjectionStopped: (AudioCaptureSource) -> Unit,
     private val windowSize: Int = DEFAULT_WINDOW_SIZE,
 ) : AudioCaptureSource {
 
@@ -51,17 +54,25 @@ class PlaybackCaptureSource(
 
     @Volatile private var record: AudioRecord? = null
     private var interleaved = ShortArray(windowSize * CHANNELS)
-    private var callbackRegistered = false
+    @Volatile private var callbackRegistered = false
+    @Volatile private var projectionReleased = false
+
+    /**
+     * 永久停止标志：requestStop/stop 置 true 后不再恢复，
+     * 已排队的迟到 onStop 回调据此被吞掉。只有 [start] 重新开始时清零。
+     */
     @Volatile private var closing = false
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            if (!closing) onProjectionStopped()
+            if (!closing) onProjectionStopped(this@PlaybackCaptureSource)
         }
     }
 
     override fun start(): Boolean {
         stop()
+        closing = false
+        projectionReleased = false
         val configuration = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
@@ -122,12 +133,18 @@ class PlaybackCaptureSource(
     }
 
     override fun requestStop() {
-        // 只停录音让阻塞中的 read 返回，不 release、不碰投影；
-        // 释放等采集线程退出后由 stop() 做。
+        // 先置永久停止标志：已排队未执行的 onStop 回调随后会被吞掉。
+        closing = true
+        // 停录音让阻塞中的 read 返回，不 release（等采集线程退出后 stop 做）。
         record?.let { recorder -> runCatching { recorder.stop() } }
+        // 投影同步释放：新会话在旧会话 requestStop 返回后才启动，
+        // 两个 MediaProjection 生命周期不重叠。没真正开始过则不碰投影，
+        // 否则会把尚未使用的授权直接作废。
+        if (record != null || callbackRegistered) releaseProjection()
     }
 
     override fun stop() {
+        closing = true
         // 先摘引用再释放：重复 stop 不会二次 release，
         // 迟到的 readMono 也只会看到 null。
         val recorder = record
@@ -142,12 +159,14 @@ class PlaybackCaptureSource(
 
     private fun releaseProjection() {
         closing = true
+        if (projectionReleased) return
+        projectionReleased = true
         if (callbackRegistered) {
             runCatching { mediaProjection.unregisterCallback(projectionCallback) }
             callbackRegistered = false
         }
         runCatching { mediaProjection.stop() }
-        closing = false
+        // closing 不恢复：迟到回调永久吞掉，身份校验再兜一层。
     }
 
     private companion object {
