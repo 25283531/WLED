@@ -478,16 +478,28 @@ inline bool tryOtaStopOnce(uint32_t lockTimeoutMs, bool requireFreshConfirm = fa
   const uint32_t now = millis();
   bool logFailure = false, logSuccess = false;
   uint16_t retries;
+  uint16_t watchdogRecoveries;
   uint32_t elapsed;
   portENTER_CRITICAL(&s.mux);
   if (!s.otaSuppressed) { // lifted mid-attempt: restore path owns it
     portEXIT_CRITICAL(&s.mux);
     return stopped;
   }
+  if (!lock.held && s.otaBleState == OTA_BLE_STOPPED) {
+    // Lock failure must not overwrite a concurrent STOPPED with the
+    // stale prevState snapshot: another attempt verified silence
+    // while this call waited. Keep STOPPED, only push the watchdog
+    // re-check out; the barrier still returns false (this call did
+    // not itself confirm silence) and retries for fresh confirmation.
+    s.otaStopRetryAt = now + 200;
+    portEXIT_CRITICAL(&s.mux);
+    return false;
+  }
   if (prevState != OTA_BLE_STOPPED && s.otaStopRetries < 0xFFFF) s.otaStopRetries++;
   if (prevState == OTA_BLE_STOPPED && error != OTA_STOP_OK
       && s.otaStopWatchdogRecoveries < 0xFFFF) s.otaStopWatchdogRecoveries++;
   retries = s.otaStopRetries;
+  watchdogRecoveries = s.otaStopWatchdogRecoveries;
   elapsed = now - s.otaStopStartedAt;
   s.otaStopLastError = error;
   if (stopped) {
@@ -505,11 +517,12 @@ inline bool tryOtaStopOnce(uint32_t lockTimeoutMs, bool requireFreshConfirm = fa
   }
   portEXIT_CRITICAL(&s.mux);
   if (logSuccess) {
-    lumiLogf("[LumiBLE] OTA BLE silent: adv off, peers 0, retries=%u elapsed=%ums\n",
-             (unsigned)retries, (unsigned)elapsed);
+    lumiLogf("[LumiBLE] OTA BLE silent: adv off, peers 0, retries=%u watchdogRecoveries=%u elapsed=%ums\n",
+             (unsigned)retries, (unsigned)watchdogRecoveries, (unsigned)elapsed);
   } else if (logFailure) {
-    lumiLogf("[LumiBLE] OTA BLE stop pending: err=%u peers=%u retries=%u elapsed=%ums\n",
-             (unsigned)error, (unsigned)peerCount, (unsigned)retries, (unsigned)elapsed);
+    lumiLogf("[LumiBLE] OTA BLE stop pending: err=%u peers=%u retries=%u watchdogRecoveries=%u elapsed=%ums\n",
+             (unsigned)error, (unsigned)peerCount, (unsigned)retries,
+             (unsigned)watchdogRecoveries, (unsigned)elapsed);
   }
   return stopped;
 }
@@ -551,6 +564,7 @@ inline bool waitOtaBleSilent(uint32_t timeoutMs) {
     delay(20);
   }
   uint16_t retries;
+  uint16_t watchdogRecoveries;
   uint8_t error;
   portENTER_CRITICAL(&s.mux);
   if (s.otaSuppressed && s.otaBleState != OTA_BLE_STOPPED) {
@@ -558,10 +572,12 @@ inline bool waitOtaBleSilent(uint32_t timeoutMs) {
     s.otaStopPending = true;
   }
   retries = s.otaStopRetries;
+  watchdogRecoveries = s.otaStopWatchdogRecoveries;
   error = s.otaStopLastError;
   portEXIT_CRITICAL(&s.mux);
-  lumiLogf("[LumiBLE] OTA BLE silence timeout %ums: err=%u retries=%u, rejecting OTA\n",
-           (unsigned)timeoutMs, (unsigned)error, (unsigned)retries);
+  lumiLogf("[LumiBLE] OTA BLE silence timeout %ums: err=%u retries=%u watchdogRecoveries=%u, rejecting OTA\n",
+           (unsigned)timeoutMs, (unsigned)error, (unsigned)retries,
+           (unsigned)watchdogRecoveries);
   return false;
 }
 
