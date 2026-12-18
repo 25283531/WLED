@@ -24,6 +24,7 @@
 #if defined(UM_AUDIOREACTIVE_BLE_SYNC) && defined(ARDUINO_ARCH_ESP32)
 #define AR_BLE_SYNC_SUPPORTED
 #include <NimBLEDevice.h>
+#include "lumi_ble_shared.h"
 #endif
 
 /*
@@ -897,16 +898,16 @@ static volatile bool     bleAudioPacketReady = false;
 static volatile bool     bleAudioClientConnected = false;
 static volatile uint32_t bleAudioLastPacketMs = 0;
 
-class BleAudioServerCallbacks : public NimBLEServerCallbacks {
-  void onConnect(NimBLEServer* server, NimBLEConnInfo& connInfo) override {
-    bleAudioClientConnected = true;
-    server->updateConnParams(connInfo.getConnHandle(), 12, 24, 0, 180);
-  }
-  void onDisconnect(NimBLEServer* server, NimBLEConnInfo& connInfo, int reason) override {
-    bleAudioClientConnected = false;
-    NimBLEDevice::startAdvertising();   // stay discoverable so the phone can reconnect
-  }
-};
+void bleAudioOnConnect(NimBLEServer* server, NimBLEConnInfo& connInfo) {
+  bleAudioClientConnected = true;
+  server->updateConnParams(connInfo.getConnHandle(), 12, 24, 0, 180);
+}
+void bleAudioOnDisconnect(NimBLEServer*, NimBLEConnInfo&, int) {
+  bleAudioClientConnected = false;
+  // Advertising restart is deferred to loop() by lumi_ble_shared
+  // (owner-masked): never startAdvertising() in this callback, and
+  // never re-open provisioning advertising after it has closed.
+}
 
 class BleAudioRxCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo& connInfo) override {
@@ -915,6 +916,9 @@ class BleAudioRxCallbacks : public NimBLECharacteristicCallbacks {
     if (len != BLE_AUDIO_PACKET_SIZE) return;   // drop anything that is not a complete v2 packet
     const uint8_t* data = value.data();
     if (data == nullptr) return;
+    // Only a valid v2 packet may refresh BLE-active state; garbage
+    // must not keep the local microphone pre-empted.
+    if (memcmp(data, "00002\0", 6) != 0) return;
     portENTER_CRITICAL(&bleAudioMux);
     memcpy(bleAudioPacket, data, BLE_AUDIO_PACKET_SIZE);
     bleAudioPacketReady = true;
@@ -1568,23 +1572,21 @@ class AudioReactive : public Usermod {
       char deviceName[16];
       snprintf_P(deviceName, sizeof(deviceName), PSTR("%s-%02X%02X"), WLED_PRODUCT_NAME, mac[4], mac[5]);
 
-      if (!NimBLEDevice::isInitialized()) {
-        NimBLEDevice::init(deviceName);
-      } else {
-        NimBLEDevice::setDeviceName(deviceName);
-      }
-      NimBLEServer* server = NimBLEDevice::createServer();
-      server->setCallbacks(new BleAudioServerCallbacks());
+      lumiBle::state().audioConnect = &bleAudioOnConnect;
+      lumiBle::state().audioDisconnect = &bleAudioOnDisconnect;
+      NimBLEServer* server = lumiBle::ensureServer(deviceName);
+      if (server == nullptr) { bleStarted = false; return; }
       NimBLEService* service = server->createService(BLE_AUDIO_SERVICE_UUID);
       NimBLECharacteristic* rxChar = service->createCharacteristic(
           BLE_AUDIO_RX_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
-      rxChar->setCallbacks(new BleAudioRxCallbacks());
+      static BleAudioRxCallbacks rxCallbacks; // no leaked new
+      rxChar->setCallbacks(&rxCallbacks);
       service->start();
 
       NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
       advertising->addServiceUUID(BLE_AUDIO_SERVICE_UUID);
       advertising->enableScanResponse(true);   // device name travels in the scan response
-      if (!advertising->isAdvertising()) advertising->start();
+      lumiBle::setDesired(lumiBle::OWNER_AUDIO, true);
       DEBUGSR_PRINT(F("AR: BLE sound sync ready as "));
       DEBUGSR_PRINTLN(deviceName);
     }
@@ -2030,6 +2032,7 @@ class AudioReactive : public Usermod {
 
 #ifdef AR_BLE_SYNC_SUPPORTED
       if (!bleStarted) startBleAudioSync();   // audio reactive switched on at runtime -> bring BLE up
+      lumiBle::poll(); // deferred advertising restart after disconnect
 #endif
 #ifdef ARDUINO_ARCH_ESP32
       // AI: source state machine. This also covers BLE pre-emption and
@@ -2263,7 +2266,13 @@ class AudioReactive : public Usermod {
           udpSyncConnected = false;
           fftUdp.stop();
         }
+#ifdef AR_BLE_SYNC_SUPPORTED
+        lumiBle::setOtaSuppressed(true); // stop adv + drop client, even if bleStarted false
+#endif
       } else {
+#ifdef AR_BLE_SYNC_SUPPORTED
+        lumiBle::setOtaSuppressed(false);
+#endif
         connected();       // resume UDP
         // loop() reconcile restarts mic if selected; never start drivers on async_tcp
       }

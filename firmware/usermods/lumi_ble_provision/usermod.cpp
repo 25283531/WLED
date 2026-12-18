@@ -4,6 +4,7 @@
 #if defined(LUMI_BLE_PROVISIONING) && defined(ARDUINO_ARCH_ESP32)
 
 #include <NimBLEDevice.h>
+#include "lumi_ble_shared.h"
 #include <Preferences.h>
 #if defined(ARDUINO_ARCH_ESP32)
 #include "esp_coexist.h"
@@ -97,6 +98,11 @@ uint32_t indResultUntil = 0;
 uint32_t indResultColor = 0;
 uint32_t indLastAt = 0;
 bool provisionPending = false;
+// Previous Wi-Fi config kept until new credentials actually connect:
+// a typo must not destroy a working config (configNeedsWrite only
+// fires on success, restore on timeout).
+std::vector<WiFiConfig> wifiBackup;
+bool wifiBackupValid = false;
 bool shutdownStarted = false;
 uint8_t currentState = STATE_AUTHORIZED;
 uint8_t currentError = ERROR_NONE;
@@ -116,13 +122,10 @@ bool scanRefreshRequested = false;
 uint32_t scanStartedAt = 0;
 uint32_t lastScanAttemptAt = 0;
 uint32_t lastHeartbeatAt = 0;
-// Advertising restart is deferred to loop(): starting advertising
-// inside the NimBLE disconnect callback allocates while the host is
-// still tearing the connection down, and field heartbeats showed
-// heap collapsing 87 KB -> 27 KB -> 13 KB (maxAlloc 3840) right
-// after a disconnect/restart, with the LEDs going dark.
-bool advertisingRestartPending = false;
-uint32_t advertisingRestartAt = 0;
+// Advertising restart is deferred to loop() via lumi_ble_shared:
+// starting advertising inside the NimBLE disconnect callback
+// allocates while the host is still tearing the connection down,
+// and field heartbeats showed heap collapsing after a restart.
 
 bool hasStoredWifi() {
   return !multiWiFi.empty() &&
@@ -357,6 +360,8 @@ bool applyWifiCredentials(const std::vector<uint8_t>& payload) {
     passwordLength
   );
 
+  wifiBackup = multiWiFi;
+  wifiBackupValid = true;
   if (multiWiFi.empty()) multiWiFi.emplace_back();
   multiWiFi.resize(1);
   strlcpy(multiWiFi[0].clientSSID, ssid.c_str(), sizeof(multiWiFi[0].clientSSID));
@@ -369,7 +374,8 @@ bool applyWifiCredentials(const std::vector<uint8_t>& payload) {
   lumiLogf("[LumiBLE] provisioning credentials received for SSID \"%s\"\n", ssid.c_str());
   setCoexPreference(true);
   lastProvisionWifiStatus = -1;
-  configNeedsWrite = true;
+  // configNeedsWrite deferred until WLED_CONNECTED (see loop()):
+  // wrong credentials must not overwrite the stored working config.
   forceReconnect = true;
   provisionPending = true;
   provisioningStartedAt = millis();
@@ -498,43 +504,36 @@ class ProvisionCharacteristicCallbacks : public NimBLECharacteristicCallbacks {
     portEXIT_CRITICAL(&commandMux);
   }
 
-  void onSubscribe(NimBLECharacteristic* characteristic, NimBLEConnInfo&, uint16_t) override {
+  void onSubscribe(NimBLECharacteristic* characteristic, NimBLEConnInfo&, uint16_t subValue) override {
+    if (subValue == 0) return; // unsubscribe: do not push
+    if (characteristic == resultCharacteristic) return; // results are pushed on command only
     characteristic->notify();
   }
 };
 
-class ProvisionServerCallbacks : public NimBLEServerCallbacks {
- public:
-  void onConnect(NimBLEServer* server, NimBLEConnInfo& connInfo) override {
+void provisionOnConnect(NimBLEServer* server, NimBLEConnInfo& connInfo) {
     lumiLogf("[LumiBLE] BLE client connected\n");
     // Ask loop() to (re)scan so results are cached before the app
     // requests them; callbacks must not drive Wi-Fi directly.
     scanRefreshRequested = true;
     server->updateConnParams(connInfo.getConnHandle(), 24, 48, 0, 180);
     setState(provisionPending ? STATE_PROVISIONING : currentState);
-  }
+}
 
-  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int reason) override {
+void provisionOnDisconnect(NimBLEServer*, NimBLEConnInfo&, int reason) {
     lumiLogf("[LumiBLE] BLE client disconnected (reason=%d)\n", reason);
+    // Cross-task flags under commandMux; advertising restart is the
+    // shared dispatcher's job (deferred to loop(), owner-masked, so
+    // a provisioned lamp is not re-advertised by an audio disconnect).
+    portENTER_CRITICAL(&commandMux);
     if (currentState == STATE_PROVISIONED && !shutdownStarted) {
-      shutdownStarted = true;
       shutdownStartedAt = millis();
-    } else if (!shutdownStarted && bleStarted) {
-      // NimBLE stops advertising while a client is connected and
-      // does not resume on disconnect; without a restart the lamp
-      // is undiscoverable after the first app session ends. Only
-      // flag it here: loop() restarts advertising after a short
-      // delay, once disconnect cleanup has finished. Advertising
-      // data (name, service UUID, scan response) is set once at
-      // init and never re-set on restart.
-      advertisingRestartPending = true;
-      advertisingRestartAt = millis() + 1000;
+      shutdownStarted = true;
     }
-  }
-};
+    portEXIT_CRITICAL(&commandMux);
+}
 
 ProvisionCharacteristicCallbacks characteristicCallbacks;
-ProvisionServerCallbacks serverCallbacks;
 
 void startIndicator();
 void restoreIndicator();
@@ -562,7 +561,7 @@ void startBleProvisioning(const char* reason, bool neverExpires) {
     setCoexPreference(true);
     if (stateCharacteristic != nullptr) stateCharacteristic->setValue(&currentState, 1);
     if (errorCharacteristic != nullptr) errorCharacteristic->setValue(&currentError, 1);
-    NimBLEDevice::getAdvertising()->start();
+    lumiBle::setDesired(lumiBle::OWNER_PROVISION, true);
     bleStarted = true;
     bleStartedAt = millis();
     scanCacheValid = false;
@@ -592,10 +591,10 @@ void startBleProvisioning(const char* reason, bool neverExpires) {
   // so web transfers do not collapse while BLE is advertising.
   setCoexPreference(true);
 
-  if (!NimBLEDevice::init(deviceName.c_str())) return;
-  NimBLEDevice::setMTU(247);
-  bleServer = NimBLEDevice::createServer();
-  bleServer->setCallbacks(&serverCallbacks);
+  lumiBle::state().provisionConnect = &provisionOnConnect;
+  lumiBle::state().provisionDisconnect = &provisionOnDisconnect;
+  bleServer = lumiBle::ensureServer(deviceName.c_str());
+  if (bleServer == nullptr) return;
 
   NimBLEService* service = bleServer->createService(IMPROV_SERVICE_UUID);
   stateCharacteristic = service->createCharacteristic(
@@ -631,7 +630,7 @@ void startBleProvisioning(const char* reason, bool neverExpires) {
   advertising->enableScanResponse(true);
   advertising->setMinInterval(0x100);  // 160 ms
   advertising->setMaxInterval(0x140);  // 200 ms
-  advertising->start();
+  lumiBle::setDesired(lumiBle::OWNER_PROVISION, true);
 
   bleStarted = true;
   bleInitialized = true;
@@ -646,7 +645,7 @@ void stopBleProvisioning() {
   if (!bleStarted) return;
   lumiLogf("[LumiBLE] stopping BLE provisioning (advertising off)\n");
   setCoexPreference(false);
-  NimBLEDevice::stopAdvertising();
+  lumiBle::setDesired(lumiBle::OWNER_PROVISION, false); // audio owner unaffected
   // Do NOT call NimBLEDevice::deinit(true) here: on ESP32-C3 with
   // NimBLE-Arduino 2.6.0 it deletes the server and crashes with a
   // null dereference in NimBLEServer::~NimBLEServer() (decoded from
@@ -686,6 +685,7 @@ void clearBootCount(const char* why) {
 
 void startIndicator() {
   if (indActive) return;
+  if (strip.getSegmentsNum() == 0) return; // OTA resetSegments window
   Segment& seg = strip.getMainSegment();
   indSavedBri = bri;
   indSavedMode = seg.mode;
@@ -700,6 +700,7 @@ void startIndicator() {
 }
 
 void showIndicatorResult(uint32_t color) {
+  if (strip.getSegmentsNum() == 0) return; // OTA resetSegments window
   if (!indActive) startIndicator();
   Segment& seg = strip.getMainSegment();
   seg.mode = 0;
@@ -712,6 +713,7 @@ void showIndicatorResult(uint32_t color) {
 
 void restoreIndicator() {
   if (!indActive) return;
+  if (strip.getSegmentsNum() == 0) return; // OTA resetSegments window
   Segment& seg = strip.getMainSegment();
   seg.mode = indSavedMode;
   seg.colors[0] = indSavedColor;
@@ -723,8 +725,9 @@ void restoreIndicator() {
 
 void updateIndicator(uint32_t now) {
   if (!indActive) return;
+  if (strip.getSegmentsNum() == 0) return; // OTA resetSegments window
   if (indResultUntil != 0) {
-    if (now < indResultUntil) return;
+    if ((int32_t)(now - indResultUntil) < 0) return;
     indResultUntil = 0;
     if (indResultColor == 0x00FF40) {  // success: restore effect
       restoreIndicator();
@@ -786,12 +789,19 @@ class LumiBleProvisionUsermod : public Usermod {
   }
 
   void onUpdateBegin(bool init) override {
-    // Free the radio for the OTA upload: BLE advertising/coexistence
-    // on the single-radio C3 competes with the Wi-Fi transfer.
+    // Free the radio for the OTA upload unconditionally (audio BLE
+    // may be advertising even when provisioning is closed): stop
+    // advertising, suppress restarts, drop the client. Runs on
+    // async_tcp: no stateUpdated()/indicator work here.
     if (init) {
       lumiLogf("[LumiBLE] OTA begin: stopping BLE advertising" "\n");
-      stopBleProvisioning();
-      setCoexPreference(true); // Wi-Fi preferred during upload
+      lumiBle::setOtaSuppressed(true);
+      if (bleStarted) {
+        bleStarted = false;
+        setCoexPreference(true); // Wi-Fi preferred during upload
+      }
+    } else {
+      lumiBle::setOtaSuppressed(false);
     }
   }
 
@@ -806,6 +816,7 @@ class LumiBleProvisionUsermod : public Usermod {
       clearBootCount("stable run 15s");
     }
     updateIndicator(millis());
+    lumiBle::poll(); // deferred advertising restart (owner-masked)
     if (!bleStarted) return;
 
     // Drain the whole queue each iteration so back-to-back app
@@ -826,20 +837,6 @@ class LumiBleProvisionUsermod : public Usermod {
     }
 
     const uint32_t now = millis();
-
-    if (advertisingRestartPending && now >= advertisingRestartAt) {
-      advertisingRestartPending = false;
-      NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
-      if (!shutdownStarted && advertising != nullptr && !advertising->isAdvertising()) {
-        lumiLogf("[LumiBLE] restarting BLE advertising (heap=%u maxAlloc=%u)\n",
-                      static_cast<unsigned>(ESP.getFreeHeap()),
-                      static_cast<unsigned>(ESP.getMaxAllocHeap()));
-        advertising->start();
-        lumiLogf("[LumiBLE] BLE advertising restarted (heap=%u maxAlloc=%u)\n",
-                      static_cast<unsigned>(ESP.getFreeHeap()),
-                      static_cast<unsigned>(ESP.getMaxAllocHeap()));
-      }
-    }
 
     // Keep the scan cache warm during provisioning: start scanning
     // as soon as advertising begins (first loop iterations) and
@@ -892,18 +889,29 @@ class LumiBleProvisionUsermod : public Usermod {
                       WiFi.localIP().toString().c_str());
         setCoexPreference(false);
         provisionPending = false;
+        wifiBackupValid = false;
+        wifiBackup.clear();
+        configNeedsWrite = true; // only now persist new credentials
         clearBootCount("provisioning succeeded");
         setError(ERROR_NONE);
         setState(STATE_PROVISIONED);
         showIndicatorResult(0x00FF40);  // green
-        NimBLEDevice::stopAdvertising();
-        shutdownStarted = true;
+        lumiBle::setDesired(lumiBle::OWNER_PROVISION, false);
+        portENTER_CRITICAL(&commandMux);
         shutdownStartedAt = now;
+        shutdownStarted = true;
+        portEXIT_CRITICAL(&commandMux);
       } else if (now - provisioningStartedAt > PROVISION_TIMEOUT_MS) {
         lumiLogf("[LumiBLE] provisioning timed out, WiFi.status()=%d\n",
                       static_cast<int>(WiFi.status()));
         setCoexPreference(false);
         provisionPending = false;
+        if (wifiBackupValid) { // restore previous working config
+          multiWiFi = wifiBackup;
+          wifiBackupValid = false;
+          wifiBackup.clear();
+          forceReconnect = true;
+        }
         setError(ERROR_UNABLE_TO_CONNECT);
         setState(STATE_AUTHORIZED);
         showIndicatorResult(0xFF2020);  // red

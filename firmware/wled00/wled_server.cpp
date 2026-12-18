@@ -256,10 +256,26 @@ static void handleUpload(AsyncWebServerRequest *request, const String& filename,
     strip.suspend();
     Serial.printf("[Upload] begin %s heap=%u\n", finalname.c_str(),
                   static_cast<unsigned>(ESP.getFreeHeap()));
+    // Disconnect mid-upload must not leave the strip frozen forever.
+    request->onDisconnect([request]() {
+      if (request->_tempFile) request->_tempFile.close();
+      strip.resume();
+    });
 #endif
     request->_tempFile = WLED_FS.open(finalname, "w");
+    if (!request->_tempFile) {
+#ifdef LUMI_G01
+      strip.resume();
+#endif
+      if (isFinal) request->send(500, FPSTR(CONTENT_TYPE_PLAIN), F("Could not open file for writing"));
+      return;
+    }
     DEBUG_PRINTF_P(PSTR("Uploading %s\n"), finalname.c_str());
     if (finalname.equals(FPSTR(getPresetsFileName()))) presetsModifiedTime = toki.second();
+  }
+  if (!request->_tempFile) {
+    if (isFinal) request->send(500, FPSTR(CONTENT_TYPE_PLAIN), F("Could not open file for writing"));
+    return;
   }
   if (len) {
     request->_tempFile.write(data,len);
@@ -439,7 +455,7 @@ void initServer()
   server.on(F("/settings"), HTTP_GET, [](AsyncWebServerRequest *request){
 #ifdef LUMI_AP_SETUP_PAGE
     if (apActive) {
-      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup));
+      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup), false);
       return;
     }
 #endif
@@ -448,7 +464,7 @@ void initServer()
 
 #ifdef LUMI_AP_SETUP_PAGE
   server.on(F("/setup"), HTTP_GET, [](AsyncWebServerRequest *request){
-    handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup));
+    handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup), false);
   });
 #endif
 
@@ -475,7 +491,7 @@ void initServer()
   server.on(F("/welcome"), HTTP_GET, [](AsyncWebServerRequest *request){
 #ifdef LUMI_AP_SETUP_PAGE
     if (apActive) {
-      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup));
+      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup), false);
       return;
     }
 #endif
@@ -666,7 +682,8 @@ void initServer()
   server.on(F("/ota/begin"), HTTP_POST, [otaChunkPrivilegeError, otaChunkReply](AsyncWebServerRequest *request){
     String denied = otaChunkPrivilegeError(request);
     if (denied.length()) { otaChunkReply(request, denied, 0); return; }
-    size_t total = request->hasParam(F("size")) ? (size_t)request->getParam(F("size"))->value().toInt() : 0;
+    long totalRaw = request->hasParam(F("size")) ? request->getParam(F("size"))->value().toInt() : 0;
+    size_t total = totalRaw > 0 ? (size_t)totalRaw : 0;
     bool skip = request->hasParam(F("skipValidation")) && request->getParam(F("skipValidation"))->value() == "1";
     otaChunkReply(request, otaChunkBegin(total, skip), 0);
   });
@@ -690,13 +707,19 @@ void initServer()
         auto* state = new OtaChunkRequestState();
         state->error = otaChunkPrivilegeError(request);
         request->_tempObject = state;
+        // Disconnect before onRequest: free state, never leak/UB.
+        request->onDisconnect([request]() {
+          delete reinterpret_cast<OtaChunkRequestState*>(request->_tempObject);
+          request->_tempObject = nullptr;
+        });
       }
       auto* state = reinterpret_cast<OtaChunkRequestState*>(request->_tempObject);
       if (!state) return;
       state->sawBody = true;
       if (state->error.length()) return;
-      size_t offset = request->hasParam(F("offset")) ? (size_t)request->getParam(F("offset"))->value().toInt() : 0;
-      state->error = otaChunkWrite(offset + index, data, len, &state->written);
+      long offsetRaw = request->hasParam(F("offset")) ? request->getParam(F("offset"))->value().toInt() : 0;
+      if (offsetRaw < 0) { state->error = F("Negative chunk offset"); return; }
+      state->error = otaChunkWrite((size_t)offsetRaw + index, data, len, &state->written);
     });
   server.on(F("/ota/end"), HTTP_POST, [otaChunkPrivilegeError, otaChunkReply](AsyncWebServerRequest *request){
     String denied = otaChunkPrivilegeError(request);
@@ -774,7 +797,7 @@ void initServer()
     if (captivePortal(request)) return;
 #ifdef LUMI_AP_SETUP_PAGE
     if (apActive) {
-      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup));
+      handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), reinterpret_cast<const uint8_t*>(PAGE_lumi_setup), strlen_P(PAGE_lumi_setup), false);
       return;
     }
 #endif

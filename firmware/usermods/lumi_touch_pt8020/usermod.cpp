@@ -84,7 +84,9 @@ bool readKeyBits(uint8_t& bits) {
     Wire.write(REG_KEYL);
     if (Wire.endTransmission(false) != 0) continue;
     if (Wire.requestFrom(TOUCH_ADDR, static_cast<uint8_t>(1)) != 1) continue;
-    bits = Wire.read() & 0x1F;
+    const int v = Wire.read();
+    if (v < 0) continue; // failed read must not become a key event
+    bits = v & 0x1F;
     return true;
   }
   return false;
@@ -136,7 +138,7 @@ class LumiTouchPt8020Usermod : public Usermod {
  public:
   void setup() override {
     Wire.begin(TOUCH_SDA_PIN, TOUCH_SCL_PIN, TOUCH_I2C_HZ);
-    Wire.setTimeOut(50);
+    Wire.setTimeOut(10); // was 50: I2C fault must not stall LED loop
     bootAt_ = millis();
     nextInitAt_ = bootAt_ + 500;
   }
@@ -145,7 +147,7 @@ class LumiTouchPt8020Usermod : public Usermod {
     const uint32_t now = millis();
 
     if (!initialized_) {
-      if (now < nextInitAt_) return;
+      if ((int32_t)(now - nextInitAt_) < 0) return;
       if (writeReg(REG_THEN1, 0x1F) &&   // only CH0-CH4 enabled
           writeReg(REG_THEN2, 0x00) &&   // CH8-CH9 off
           writeReg(REG_ATRH, ADAPTIVE_THRESHOLD >> 8) &&
@@ -169,7 +171,7 @@ class LumiTouchPt8020Usermod : public Usermod {
       return;
     }
 
-    if (now < pollStartAt_ || now - lastPollAt_ < POLL_MS) return;
+    if ((int32_t)(now - pollStartAt_) < 0 || now - lastPollAt_ < POLL_MS) return;
     lastPollAt_ = now;
 
     uint8_t bits = 0;
@@ -178,6 +180,9 @@ class LumiTouchPt8020Usermod : public Usermod {
         lumiLogf("[LumiTouch] PT8020B read failures, re-initializing" "\n");
         initialized_ = false;
         initFailureLogged_ = false;
+        Wire.end(); // bus may be wedged; full re-init on retry
+        Wire.begin(TOUCH_SDA_PIN, TOUCH_SCL_PIN, TOUCH_I2C_HZ);
+        Wire.setTimeOut(10);
         nextInitAt_ = now + INIT_RETRY_MS;
         stableKey_ = KEY_NONE;
         candidateKey_ = KEY_NONE;

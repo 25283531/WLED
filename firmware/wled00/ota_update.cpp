@@ -265,9 +265,9 @@ static bool beginOTA(AsyncWebServerRequest *request, UpdateContext* context)
   #if WLED_WATCHDOG_TIMEOUT > 0
   WLED::instance().disableWatchdog();
   #endif
-  UsermodManager::onUpdateBegin(true); // notify usermods that update is about to begin (some may require task de-init)
-
   strip.suspend(); // LEDs freeze during OTA by design
+  strip.waitForIt(); // frame finished before usermods/segments are torn down
+  UsermodManager::onUpdateBegin(true); // notify usermods that update is about to begin (some may require task de-init)
   s_otaInProgress = true; // main loop stays out of the way until endOTA()
   #ifdef LUMI_G01
   // G01 (C3, no PSRAM): WebSocket clients hold heap and keep the loop
@@ -486,8 +486,23 @@ namespace {
     size_t total = 0;
     size_t written = 0;
     uint32_t lastActivityMs = 0;
+    // First bytes may arrive in TCP segments smaller than the
+    // validation window; buffer until 768 B are assembled.
+    uint8_t headerBuf[METADATA_OFFSET + METADATA_SEARCH_RANGE] = {};
+    size_t headerLen = 0;
   };
   ChunkOTAState s_chunk;
+  // s_chunk/Update are touched from async_tcp (chunk endpoints) and
+  // loop() (otaHousekeeping timeout); serialize every entry point.
+  SemaphoreHandle_t s_chunkMutex = xSemaphoreCreateMutex(); // static init, no creation race
+  struct ChunkLock {
+    bool held = false;
+    explicit ChunkLock(uint32_t timeoutMs = 5000) {
+      held = s_chunkMutex != nullptr &&
+             xSemaphoreTake(s_chunkMutex, pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
+    }
+    ~ChunkLock() { if (held) xSemaphoreGive(s_chunkMutex); }
+  };
 
   void chunkCleanup(bool resume) {
     if (s_chunk.updateStarted && Update.isRunning()) Update.end(false); // abort partial image
@@ -504,8 +519,10 @@ namespace {
 }
 
 String otaChunkBegin(size_t totalSize, bool skipValidation) {
+  ChunkLock lock;
+  if (!lock.held) return F("OTA busy");
   if (s_chunk.active || Update.isRunning()) return F("Another update is already in progress");
-  if (totalSize == 0) return F("Missing firmware size");
+  if (totalSize < METADATA_OFFSET + METADATA_SEARCH_RANGE) return F("Missing firmware size");
   size_t freeSpace = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
   if (totalSize > freeSpace) {
     return String(F("Firmware too large: ")) + String((unsigned)totalSize)
@@ -514,8 +531,9 @@ String otaChunkBegin(size_t totalSize, bool skipValidation) {
   #if WLED_WATCHDOG_TIMEOUT > 0
   WLED::instance().disableWatchdog();
   #endif
-  UsermodManager::onUpdateBegin(true); // stops FFT task, BLE advertising, UDP audio
   strip.suspend();
+  strip.waitForIt();
+  UsermodManager::onUpdateBegin(true); // stops FFT task, BLE advertising, UDP audio
   s_otaInProgress = true;
   #ifdef LUMI_G01
   ws.closeAll(1012); // free heap + loop time on C3; app reconnects later
@@ -534,23 +552,32 @@ String otaChunkBegin(size_t totalSize, bool skipValidation) {
 }
 
 String otaChunkWrite(size_t offset, const uint8_t* data, size_t len, size_t* writtenOut) {
+  ChunkLock lock;
+  if (!lock.held) return F("OTA busy");
   if (writtenOut) *writtenOut = s_chunk.written;
   if (!s_chunk.active) return F("No chunked update in progress; call /ota/begin first");
   s_chunk.lastActivityMs = millis();
+  if (len > s_chunk.total || offset > s_chunk.total - len) return F("Chunk exceeds declared firmware size");
   if (offset + len <= s_chunk.written) return String(); // duplicate after lost ack
   if (offset != s_chunk.written) {
     return String(F("Offset mismatch: device has ")) + String((unsigned)s_chunk.written)
          + F(" bytes, chunk starts at ") + String((unsigned)offset);
   }
-  if (offset + len > s_chunk.total) return F("Chunk exceeds declared firmware size");
 
   if (!s_chunk.validated) {
-    // First chunk carries the compatibility metadata (offset 256).
-    if (len < METADATA_OFFSET + METADATA_SEARCH_RANGE) {
-      return F("First chunk too small for firmware validation");
+    // Assemble the validation window across TCP segments: onBody may
+    // deliver far less than 768 B at a time on a weak link.
+    const size_t need = sizeof(s_chunk.headerBuf) - s_chunk.headerLen;
+    const size_t take = len < need ? len : need;
+    memcpy(s_chunk.headerBuf + s_chunk.headerLen, data, take);
+    s_chunk.headerLen += take;
+    if (s_chunk.headerLen < sizeof(s_chunk.headerBuf)) {
+      s_chunk.written += len;
+      if (writtenOut) *writtenOut = s_chunk.written;
+      return String(); // ack buffered bytes; validation on completion
     }
     char errorMessage[128];
-    if (!s_chunk.skipValidation && !validateOTA(data, len, errorMessage, sizeof(errorMessage))) {
+    if (!s_chunk.skipValidation && !validateOTA(s_chunk.headerBuf, sizeof(s_chunk.headerBuf), errorMessage, sizeof(errorMessage))) {
       String error = String(errorMessage) + F(" Enable 'Ignore firmware validation' to proceed anyway.");
       lumiLogf("[OTA] chunked declined: %s\n", error.c_str());
       chunkCleanup(true);
@@ -564,6 +591,20 @@ String otaChunkWrite(size_t offset, const uint8_t* data, size_t len, size_t* wri
     }
     s_chunk.validated = true;
     s_chunk.updateStarted = true;
+    // Flush buffered header, then fall through with the remainder.
+    if (!otaWriteSliced(s_chunk.headerBuf, sizeof(s_chunk.headerBuf))) {
+      String error = String(F("Flash write failed at byte 0: ")) + Update.UPDATE_ERROR();
+      chunkCleanup(true);
+      return error;
+    }
+    data += take;
+    len -= take;
+    if (len == 0) {
+      s_chunk.written += take;
+      if (writtenOut) *writtenOut = s_chunk.written;
+      return String();
+    }
+    offset += take;
   }
 
   if (!otaWriteSliced(data, len)) {
@@ -574,7 +615,7 @@ String otaChunkWrite(size_t offset, const uint8_t* data, size_t len, size_t* wri
     chunkCleanup(true);
     return error;
   }
-  s_chunk.written += len;
+  s_chunk.written = offset + len;
   if (writtenOut) *writtenOut = s_chunk.written;
   if ((s_chunk.written % (256*1024)) < len) {
     lumiLogf("[OTA] chunked progress %u/%u heap=%u\n",
@@ -584,6 +625,8 @@ String otaChunkWrite(size_t offset, const uint8_t* data, size_t len, size_t* wri
 }
 
 String otaChunkEnd() {
+  ChunkLock lock;
+  if (!lock.held) return F("OTA busy");
   if (!s_chunk.active) return F("No chunked update in progress");
   if (s_chunk.written != s_chunk.total) {
     String error = String(F("Incomplete firmware: got ")) + String((unsigned)s_chunk.written)
@@ -605,6 +648,8 @@ String otaChunkEnd() {
 }
 
 String otaChunkAbort() {
+  ChunkLock lock;
+  if (!lock.held) return F("OTA busy");
   if (s_chunk.active) {
     lumiLogf("[OTA] chunked aborted at %u/%u\n", (unsigned)s_chunk.written, (unsigned)s_chunk.total);
     chunkCleanup(true);
@@ -615,7 +660,8 @@ String otaChunkAbort() {
 
 void otaHousekeeping() {
   #if defined(ARDUINO_ARCH_ESP32) && !defined(WLED_DISABLE_OTA)
-  if (s_chunk.active && millis() - s_chunk.lastActivityMs > 60000) {
+  ChunkLock lock(0); // loop() must never block on async_tcp OTA work
+  if (lock.held && s_chunk.active && millis() - s_chunk.lastActivityMs > 60000) {
     lumiLogf("[OTA] chunked session timed out, aborting" "\n");
     chunkCleanup(true);
   }
