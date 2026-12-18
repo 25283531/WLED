@@ -1,5 +1,7 @@
-#include "ota_update.h"
+// wled.h first: it pulls in my_config.h, so WLED_DISABLE_OTA is
+// settled before ota_update.h picks its declarations vs inline stubs.
 #include "wled.h"
+#include "ota_update.h"
 #include "lumi_log.h"
 #if defined(ARDUINO_ARCH_ESP32) && (defined(LUMI_BLE_PROVISIONING) || defined(UM_AUDIOREACTIVE_BLE_SYNC))
 #include "lumi_ble_shared.h"
@@ -100,6 +102,13 @@ namespace {
     // (Update.end/recovery) is claimed separately, exactly once.
     OtaAtomic<int> refCount{2};
     OtaAtomic<UpdateContext*> orphanNext{nullptr}; // intrusive orphan list
+    // When this context was orphaned (millis()). Per-context, not a
+    // shared pending-since sentinel: a drain clearing a global could
+    // erase a concurrently pushed orphan's start time, and 0 is a
+    // legal millis() value, so it cannot double as "unset". Stored
+    // before the list push publishes the node; unsigned subtraction
+    // keeps waited-time correct across millis() wraparound.
+    OtaAtomic<uint32_t> orphanSinceMs{0};
     // AI: end
     // State flags
     // FUTURE: the flags could be replaced by a state machine
@@ -325,12 +334,14 @@ namespace {
   // Privilege rejection needs no registry at all: it is an atomic
   // flag in the per-request slot (see OtaRequestSlot).
   OtaAtomic<UpdateContext*> s_orphanHead{nullptr};
-  OtaAtomic<uint32_t> s_orphanPendingSinceMs{0};
   OtaAtomic<uint32_t> s_otaHousekeepingTryLockMisses{0};
-  uint32_t s_orphanLastDiagLogMs = 0; // housekeeping (loop) only
+  // housekeeping (loop) only. The bool, not a 0 timestamp, marks
+  // "never logged": 0 is a legal millis() and a signed difference
+  // against it goes negative once uptime passes ~24.85 days.
+  uint32_t s_orphanLastDiagLogMs = 0;
+  bool s_orphanDiagLogged = false;
   void otaPushOrphan(UpdateContext* context) {
-    uint32_t expectedSince = 0;
-    s_orphanPendingSinceMs.compare_exchange_strong(expectedSince, millis());
+    context->orphanSinceMs.store(millis());
     UpdateContext* head = s_orphanHead.load();
     do {
       context->orphanNext.store(head);
@@ -1191,12 +1202,24 @@ void otaHousekeeping() {
       // log at most once per 5 s once orphans wait that long.
       s_otaHousekeepingTryLockMisses.fetch_add(1);
       const uint32_t now = millis();
-      const uint32_t since = s_orphanPendingSinceMs.load();
-      if (since != 0 && (int32_t)(now - since) >= 5000
-          && (int32_t)(now - s_orphanLastDiagLogMs) >= 5000) {
+      // Oldest orphan's wait, from per-context timestamps. Walking
+      // the list here is safe: visible nodes' orphanNext never
+      // changes (a pusher only rewrites its own not-yet-visible
+      // node), nodes stay alive via the list reference, and only
+      // housekeeping ever unlinks them.
+      uint32_t waitedMs = 0;
+      for (UpdateContext* node = s_orphanHead.load(); node;
+           node = node->orphanNext.load()) {
+        const uint32_t waited = now - node->orphanSinceMs.load();
+        if (waited > waitedMs) waitedMs = waited;
+      }
+      if (waitedMs >= 5000
+          && (!s_orphanDiagLogged
+              || (uint32_t)(now - s_orphanLastDiagLogMs) >= 5000)) {
+        s_orphanDiagLogged = true;
         s_orphanLastDiagLogMs = now;
         lumiLogf("[OTA] deferred cleanup waiting %ums, housekeeping try-lock misses=%u lockTimeouts=%u maxHold=%ums\n",
-                 (unsigned)(now - since),
+                 (unsigned)waitedMs,
                  (unsigned)s_otaHousekeepingTryLockMisses.load(),
                  (unsigned)otaDiagLoad(s_otaLockTimeouts),
                  (unsigned)otaDiagLoad(s_otaLockMaxHoldMs));
@@ -1206,10 +1229,9 @@ void otaHousekeeping() {
       // pushed during the drain land on the fresh head and keep
       // otaDeferredCleanupPending() true for the next pass.
       UpdateContext* context = s_orphanHead.exchange(nullptr);
-      const uint32_t since = s_orphanPendingSinceMs.exchange(0);
-      const uint32_t waitedMs = since != 0 ? millis() - since : 0;
       while (context) {
         UpdateContext* next = context->orphanNext.load();
+        const uint32_t waitedMs = millis() - context->orphanSinceMs.load();
         if (otaClaimFinish(context, true)) finishOTAContext(context);
         otaContextReleaseRef(context); // orphan-list reference
         otaDiagInc(s_otaDeferredCleanups);
