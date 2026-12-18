@@ -87,6 +87,7 @@ struct State {
   // immediately, later failures at most one line per 5 s.
   bool otaStopFailureLogged = false;
   uint16_t otaStopWatchdogRecoveries = 0; // peer/advertising reappeared after STOPPED
+  uint16_t otaStopLockMisses = 0; // advMutex acquisition failures this OTA session
   // Peers already sent disconnect() this OTA session, so retries do
   // not re-issue disconnect to the same handle every 200 ms. Removed
   // by the disconnect callback; cleared on suppression transitions.
@@ -464,6 +465,7 @@ inline bool tryOtaStopOnce(uint32_t lockTimeoutMs, bool requireFreshConfirm = fa
     prevState = s.otaBleState;
     const bool watchdogRetain = !requireFreshConfirm && s.otaSuppressed
       && prevState == OTA_BLE_STOPPED;
+    if (s.otaStopLockMisses < 0xFFFF) s.otaStopLockMisses++;
     if (watchdogRetain) s.otaStopRetryAt = millis() + 200;
     portEXIT_CRITICAL(&s.mux);
     if (watchdogRetain) {
@@ -479,12 +481,14 @@ inline bool tryOtaStopOnce(uint32_t lockTimeoutMs, bool requireFreshConfirm = fa
   bool logFailure = false, logSuccess = false;
   uint16_t retries;
   uint16_t watchdogRecoveries;
+  uint16_t lockMisses;
   uint32_t elapsed;
   portENTER_CRITICAL(&s.mux);
   if (!s.otaSuppressed) { // lifted mid-attempt: restore path owns it
     portEXIT_CRITICAL(&s.mux);
     return stopped;
   }
+  if (!lock.held && s.otaStopLockMisses < 0xFFFF) s.otaStopLockMisses++;
   if (!lock.held && s.otaBleState == OTA_BLE_STOPPED) {
     // Lock failure must not overwrite a concurrent STOPPED with the
     // stale prevState snapshot: another attempt verified silence
@@ -500,6 +504,7 @@ inline bool tryOtaStopOnce(uint32_t lockTimeoutMs, bool requireFreshConfirm = fa
       && s.otaStopWatchdogRecoveries < 0xFFFF) s.otaStopWatchdogRecoveries++;
   retries = s.otaStopRetries;
   watchdogRecoveries = s.otaStopWatchdogRecoveries;
+  lockMisses = s.otaStopLockMisses;
   elapsed = now - s.otaStopStartedAt;
   s.otaStopLastError = error;
   if (stopped) {
@@ -517,12 +522,12 @@ inline bool tryOtaStopOnce(uint32_t lockTimeoutMs, bool requireFreshConfirm = fa
   }
   portEXIT_CRITICAL(&s.mux);
   if (logSuccess) {
-    lumiLogf("[LumiBLE] OTA BLE silent: adv off, peers 0, retries=%u watchdogRecoveries=%u elapsed=%ums\n",
-             (unsigned)retries, (unsigned)watchdogRecoveries, (unsigned)elapsed);
+    lumiLogf("[LumiBLE] OTA BLE silent: adv off, peers 0, retries=%u watchdogRecoveries=%u lockMisses=%u elapsed=%ums\n",
+             (unsigned)retries, (unsigned)watchdogRecoveries, (unsigned)lockMisses, (unsigned)elapsed);
   } else if (logFailure) {
-    lumiLogf("[LumiBLE] OTA BLE stop pending: err=%u peers=%u retries=%u watchdogRecoveries=%u elapsed=%ums\n",
+    lumiLogf("[LumiBLE] OTA BLE stop pending: err=%u peers=%u retries=%u watchdogRecoveries=%u lockMisses=%u elapsed=%ums\n",
              (unsigned)error, (unsigned)peerCount, (unsigned)retries,
-             (unsigned)watchdogRecoveries, (unsigned)elapsed);
+             (unsigned)watchdogRecoveries, (unsigned)lockMisses, (unsigned)elapsed);
   }
   return stopped;
 }
@@ -565,6 +570,7 @@ inline bool waitOtaBleSilent(uint32_t timeoutMs) {
   }
   uint16_t retries;
   uint16_t watchdogRecoveries;
+  uint16_t lockMisses;
   uint8_t error;
   portENTER_CRITICAL(&s.mux);
   if (s.otaSuppressed && s.otaBleState != OTA_BLE_STOPPED) {
@@ -573,11 +579,12 @@ inline bool waitOtaBleSilent(uint32_t timeoutMs) {
   }
   retries = s.otaStopRetries;
   watchdogRecoveries = s.otaStopWatchdogRecoveries;
+  lockMisses = s.otaStopLockMisses;
   error = s.otaStopLastError;
   portEXIT_CRITICAL(&s.mux);
-  lumiLogf("[LumiBLE] OTA BLE silence timeout %ums: err=%u retries=%u watchdogRecoveries=%u, rejecting OTA\n",
+  lumiLogf("[LumiBLE] OTA BLE silence timeout %ums: err=%u retries=%u watchdogRecoveries=%u lockMisses=%u, rejecting OTA\n",
            (unsigned)timeoutMs, (unsigned)error, (unsigned)retries,
-           (unsigned)watchdogRecoveries);
+           (unsigned)watchdogRecoveries, (unsigned)lockMisses);
   return false;
 }
 
@@ -603,6 +610,7 @@ inline void setOtaSuppressed(bool suppressed) {
     s.otaStopRetries = 0;
     s.otaStopFailureLogged = false;
     s.otaStopWatchdogRecoveries = 0;
+    s.otaStopLockMisses = 0;
     s.otaStopLastLogAt = 0;
     s.otaStopLastError = OTA_STOP_OK;
     s.otaPeerIssuedCount = 0;

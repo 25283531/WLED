@@ -70,6 +70,14 @@ bool otaUploadInProgress();
 /** Abort a stale chunked OTA session (no chunk for 60 s). Call from loop(). */
 void otaHousekeeping();
 
+/**
+ * True while a multipart OTA context detached by a disconnect
+ * cleanup lock timeout still waits for otaHousekeeping() to finish
+ * it. The main loop stays in its OTA-parked branch until drained,
+ * even if the upload itself never set the in-progress flag.
+ */
+bool otaDeferredCleanupPending();
+
 #if defined(ARDUINO_ARCH_ESP32) && !defined(WLED_DISABLE_OTA)
 /**
  * Chunked OTA protocol (flow-controlled alternative to one giant
