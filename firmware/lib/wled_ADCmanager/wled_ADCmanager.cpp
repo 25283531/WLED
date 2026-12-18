@@ -41,6 +41,7 @@ struct WLEDAdcManager::ContinuousCtx {
   uint32_t       sampleRate;
   uint16_t       samplesPerFrame;
   adc_continuous_handle_t handle;
+  bool           failed; // init/release failed: analogRead must not resurrect this session
   int16_t*       cache;
   uint16_t       cacheSize;
   uint16_t       cacheCount;
@@ -206,12 +207,14 @@ bool WLEDAdcManager::_initContinuousADC() {
     };
     if (adc_continuous_new_handle(&hcfg, &_ctx->handle) != ESP_OK) {
       _ctx->handle = nullptr;
+      _ctx->failed = true;
       return false; // stays EMPTY, nothing residual
     }
     _state = AdcState::HANDLE_CREATED;
     // register the overflow callback to catch buffer overflows before they case a stall
     adc_continuous_evt_cbs_t cbs = { .on_conv_done = nullptr, .on_pool_ovf = _onPoolOvf };
     if (adc_continuous_register_event_callbacks(_ctx->handle, &cbs, this) != ESP_OK) {
+      _ctx->failed = true;
       _endContinuousADC(); // EMPTY on success, STOP_FAILED if release fails
       return false;
     }
@@ -231,6 +234,7 @@ bool WLEDAdcManager::_initContinuousADC() {
       .format         = WLED_ADC_DIGI_FORMAT,
     };
     if (adc_continuous_config(_ctx->handle, &cfg) != ESP_OK) {
+      _ctx->failed = true;
       _endContinuousADC();
       return false;
     }
@@ -238,10 +242,12 @@ bool WLEDAdcManager::_initContinuousADC() {
   }
   if (_state == AdcState::CONFIGURED) {
     if (adc_continuous_start(_ctx->handle) != ESP_OK) {
+      _ctx->failed = true;
       _endContinuousADC();
       return false;
     }
     _state = AdcState::RUNNING;
+    _ctx->failed = false;
     return true;
   }
   return false; // unreachable states never report success
@@ -258,6 +264,7 @@ bool WLEDAdcManager::_endContinuousADC() {
     // INVALID_STATE = not started (partial init): safe to deinit.
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
       _state = AdcState::STOP_FAILED; // may still be sampling: keep handle
+      _ctx->failed = true;
       return false;
     }
     _state = AdcState::CONFIGURED;
@@ -265,6 +272,7 @@ bool WLEDAdcManager::_endContinuousADC() {
   esp_err_t err = adc_continuous_deinit(_ctx->handle);
   if (err != ESP_OK) {
     _state = AdcState::STOP_FAILED; // keep handle: caller must not free ctx
+    _ctx->failed = true;
     return false;
   }
   _ctx->handle = nullptr;
@@ -300,7 +308,7 @@ uint16_t WLEDAdcManager::readSamples(int16_t* buffer, uint16_t numSamples, uint3
   // reporting cached data as live) hides a dead mic behind fake success.
   // A pending overflow recovery is retried here so a failed stop/flush/
   // start does not wedge the session in a non-running state forever.
-  if (_ctx && _overflow && _state != AdcState::RUNNING) {
+  if (_ctx && _ctx->handle && _overflow && _state != AdcState::RUNNING && !_ctx->failed) {
     if (_endContinuousADC() && _initContinuousADC()) _overflow = false;
   }
   if (!_ctx || _state != AdcState::RUNNING || !_ctx->handle) {
@@ -365,7 +373,7 @@ uint16_t WLEDAdcManager::readSamples(int16_t* buffer, uint16_t numSamples, uint3
     else if (n == 0) break; // should not happen, just in case (if no samples are read, it should not be ESP_OK)
   }
 
-  if (_overflow && _state == AdcState::RUNNING && _ctx->handle) {
+  if (_ctx && _ctx->handle && _overflow && _state == AdcState::RUNNING) {
     // stop-flush-restart: this is a dirty workaround for a bug in the IDF driver that can cause de-sync and permanent firing of interrupts,
     // stalling everything. stop-start takes about 0.3ms and resets the DMA so everything keeps working.
     // Every step is checked and _overflow is cleared only once sampling
@@ -426,10 +434,16 @@ int WLEDAdcManager::analogRead(uint8_t pin) {
     if (_state == AdcState::RUNNING) _drainToCache();
     if (_endContinuousADC()) { // driver confirmed released: ADC HW is free
       if (!_oneshotRead(ch, &raw)) raw = 0;
-      // Checked restart: failure leaves EMPTY/STOP_FAILED, never a
-      // phantom RUNNING; the session owner can end()/begin() to retry.
-      if (!_initContinuousADC())
+      if (_ctx->failed) {
+        // Zombie guard: this session already failed init/release and
+        // its owner is rolling back. Restarting it here would resurrect
+        // sampling nobody owns; leave it EMPTY for end()/begin().
+        DEBUG_PRINTF_P(PSTR("ADC analogRead: failed session not restarted"));
+      } else if (!_initContinuousADC()) {
+        // Checked restart: failure leaves EMPTY/STOP_FAILED, never a
+        // phantom RUNNING; the session owner can end()/begin() to retry.
         DEBUG_PRINTF_P(PSTR("ADC continuous restart after analogRead failed, state=%d"), (int)_state);
+      }
     }
     // release failed (STOP_FAILED): skip the one-shot read rather than
     // touching ADC hardware the continuous driver may still own

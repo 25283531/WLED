@@ -979,6 +979,7 @@ class ES7210Source : public I2SSource {
 
     bool deinitialize() {
       bool ok = I2SSource::deinitialize();
+      if (!ok) return false; // driver still alive: keep codec configured, retry whole release
       if (!_codecConfigured) return ok; // never probed/configured: do not write I2C to an absent codec
       // Codec sleep (ES7210 datasheet): 0x4B/0x4C MIC1/2+3/4 power-down
       // default 0xFF = bias/ADC/PGA off (init writes 0x0F to power on);
@@ -1036,7 +1037,7 @@ class AdcContinuousSource : public AudioSource {
           // GPIO + buffer + ownership; the caller's rollback calls
           // deinitialize(), which retries the release before freeing.
           _managerSessionId = sessionId;
-          _managerSessionOwned = true;
+          _adcOwned = true;
           return;
         }
         // Nothing residual and nothing owned: safe to free pin/buffer.
@@ -1046,7 +1047,7 @@ class AdcContinuousSource : public AudioSource {
         return;
       }
       _managerSessionId = sessionId;
-      _managerSessionOwned = (sessionId != 0);
+      _adcOwned = (sessionId != 0);
       _initialized = true;
     }
 
@@ -1088,13 +1089,13 @@ class AdcContinuousSource : public AudioSource {
       // Only end() a session this source actually owns. An initialize()
       // that failed at pin allocation owns nothing: calling the global
       // end() there could stop another owner's ADC session.
-      if (_managerSessionOwned) {
+      if (_adcOwned) {
         // Stop DMA first, then release the pin. If release is not
         // confirmed the driver may still run: report failure and keep
         // pin/buffer/token so the caller retries instead of leaking DMA
         // or freeing a GPIO the DMA still drives.
         if (!WLEDAdcManager::instance().end(100, _managerSessionId)) return false;
-        _managerSessionOwned = false;
+        _adcOwned = false;
         _managerSessionId = 0;
       }
       free(_rawBuf); _rawBuf = nullptr; _rawBufSamples = 0;
@@ -1138,7 +1139,7 @@ class AdcContinuousSource : public AudioSource {
     int8_t _audioPin = -1;
     int16_t* _rawBuf = nullptr;
     uint16_t _rawBufSamples = 0;
-    bool _managerSessionOwned = false; // true only while we hold a manager token
+    bool _adcOwned = false; // true only while we hold a manager token
     uint32_t _managerSessionId = 0;
     int _lastADCsample = 0; // for filtering
 };

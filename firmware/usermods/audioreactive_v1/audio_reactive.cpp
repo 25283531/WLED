@@ -1031,6 +1031,7 @@ class AudioReactive : public Usermod {
     volatile bool pendingMicFailureReset = false; // sync.mode value changed; loop resets the counter
     uint8_t micStartFailures = 0; // loop-only; stop retrying after 3, until source/config changes
     uint32_t lastMicStartBlockingMs = 0;   // measured synchronous start cost (delays not yet split)
+    unsigned long lastMicStopRetryMs = 0;  // STOP_FAILED release retry backoff
     uint32_t micStopHeapBefore = 0;
     // AI: end
 #endif
@@ -1779,7 +1780,7 @@ class AudioReactive : public Usermod {
     // Non-blocking stop step, called from loop() via reconcile.
     // Returns true only when fully released. The old version busy-waited
     // up to 750 ms in the main loop, stalling LED refresh on the C3.
-    bool stopMicrophoneStep() {
+    bool stopMicrophoneStep(bool forceRetry = false) {
       if (micState == MicState::STOPPED) { disableSoundProcessing = true; return true; }
       if (micState == MicState::RUNNING) {
         micStopHeapBefore = ESP.getFreeHeap();
@@ -1793,12 +1794,22 @@ class AudioReactive : public Usermod {
       // confirm it actually suspended. On dual-core C01 the volatile
       // flag can be visible before vTaskSuspend() takes effect; deleting
       // a still-running task would race its buffer/driver access.
+#if defined(INCLUDE_eTaskGetState) && INCLUDE_eTaskGetState
       if (FFT_Task != nullptr && (!fftTaskExited || eTaskGetState(FFT_Task) != eSuspended)) return false;
+#else
+      if (FFT_Task != nullptr && !fftTaskExited) return false; // no state query in this FreeRTOS config
+#endif
       if (FFT_Task != nullptr) { vTaskDelete(FFT_Task); FFT_Task = nullptr; }
+      // STOP_FAILED backoff: deinitialize() takes driver locks / I2C;
+      // retrying every loop iteration hammers them and stalls LED
+      // refresh. 200 ms between attempts (OTA blocking path forces).
+      if (micState == MicState::STOP_FAILED && !forceRetry &&
+          (millis() - lastMicStopRetryMs) < 200) return false;
       if (audioSource && !audioSource->deinitialize()) {
         if (micState != MicState::STOP_FAILED)
           lumiLogf("[LumiAudio] lazy mic stop failed: driver release, will retry\n");
-        micState = MicState::STOP_FAILED; // keep ownership, retry next loop
+        micState = MicState::STOP_FAILED; // keep ownership, retry after backoff
+        lastMicStopRetryMs = millis();
         return false;
       }
       if (audioSource) { delete audioSource; audioSource = nullptr; }
@@ -1816,7 +1827,7 @@ class AudioReactive : public Usermod {
     // advance there. Bounded wait, then give up rather than hang OTA.
     bool stopMicrophoneBlocking() {
       for (int i = 0; i < 200; i++) {
-        if (stopMicrophoneStep()) return true;
+        if (stopMicrophoneStep(true)) return true; // OTA: no backoff, bounded by this loop
         delay(5);
       }
       lumiLogf("[LumiAudio] lazy mic stop timed out before OTA\n");
