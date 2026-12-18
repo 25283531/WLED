@@ -44,7 +44,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +54,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 
 private const val FAVORITES_SUBSCRIPTION_TIMEOUT_MS = 5_000L
@@ -609,7 +609,7 @@ class DeviceHomeViewModel(
             val fileName = customGraphicFileName(bytes)
             val speed = normalizedToChannel(graphicSpeedFraction(graphic.speedPercent / 100f))
             // 并行上传：串行时一台慢/离线灯堵住其余灯的图文切换。
-            coroutineScope {
+            supervisorScope {
                 targets(device).map { mac ->
                     async {
                         val target = devices.value
@@ -704,8 +704,12 @@ class DeviceHomeViewModel(
         // 否则又是一次「点了没反应」。
         val lightWasOn = device.stateInfo?.state?.isOn == true
         viewModelScope.launch {
-            val delivered = coroutineScope {
-                targets(device).map { mac -> async { sendNightlight(mac, minutes) } }.awaitAll()
+            // supervisorScope + 逐台兜底：一台抛异常不能取消其余
+            // 灯的下发，也不能让整批结果丢失。
+            val delivered = supervisorScope {
+                targets(device).map { mac ->
+                    async { runCatchingNonCancellation { sendNightlight(mac, minutes) } }
+                }.awaitAll()
             }
             _nightlightEvents.emit(
                 when {
@@ -719,8 +723,19 @@ class DeviceHomeViewModel(
 
     fun cancelNightlight(device: DeviceWithState) {
         viewModelScope.launch {
-            val delivered = targets(device).map { mac ->
-                deviceConnectionManager.sendState(mac, State(nightlight = Nightlight(isOn = false)))
+            // 与 startNightlight 一致并行下发：串行时一台等重连
+            // 会堵住其余灯的取消，同步观感错拍。
+            val delivered = supervisorScope {
+                targets(device).map { mac ->
+                    async {
+                        runCatchingNonCancellation {
+                            deviceConnectionManager.sendState(
+                                mac,
+                                State(nightlight = Nightlight(isOn = false)),
+                            )
+                        }
+                    }
+                }.awaitAll()
             }
             _nightlightEvents.emit(
                 if (delivered.isEmpty() || delivered.any { !it }) NightlightEvent.Failed
@@ -743,12 +758,23 @@ class DeviceHomeViewModel(
             ),
         )
 
+    /** 单台下发兜底：异常记为失败，取消必须重抛。 */
+    private suspend fun runCatchingNonCancellation(block: suspend () -> Boolean): Boolean = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+        false
+    }
+
     private fun broadcast(device: DeviceWithState, action: suspend (String) -> Boolean) {
         viewModelScope.launch {
             // 并行下发：一台灯等重连（sendState 最长等 2 秒）不应
             // 堵住其余灯，同步指令要同拍到达。
-            coroutineScope {
-                targets(device).map { mac -> async { action(mac) } }.awaitAll()
+            supervisorScope {
+                targets(device).map { mac ->
+                    async { runCatchingNonCancellation { action(mac) } }
+                }.awaitAll()
             }
         }
     }

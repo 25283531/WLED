@@ -14,9 +14,9 @@ import ca.cgagnier.wlednativeandroid.ui.effects.buildEffectSegment
 import ca.cgagnier.wlednativeandroid.ui.effects.filterEffects
 import ca.cgagnier.wlednativeandroid.ui.effects.packRgb
 import ca.cgagnier.wlednativeandroid.ui.isle.SelectedDeviceStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 
 private const val FAVORITES_SUBSCRIPTION_TIMEOUT_MS = 5_000L
 
@@ -99,11 +100,19 @@ class LibraryViewModel(
         viewModelScope.launch {
             val favorite = favoriteEffectDao.findByEffectId(effectId)
             val macs = targets(device)
-            val results = coroutineScope {
+            // supervisorScope + 逐台兜底：一台抛异常不能取消其余灯，
+            // 结果仍逐台汇总。
+            val results = supervisorScope {
                 macs.map { mac ->
                     async {
-                        deviceConnectionManager.sendSegmentPatch(mac) { segment ->
-                            buildEffectSegment(segment, effectId, favorite)
+                        try {
+                            deviceConnectionManager.sendSegmentPatch(mac) { segment ->
+                                buildEffectSegment(segment, effectId, favorite)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                            false
                         }
                     }
                 }.awaitAll()

@@ -23,7 +23,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -401,7 +401,7 @@ class CreateViewModel(
                         (leds?.height ?: _gridRows.value).coerceIn(4, MAX_GRID_SIDE)
                 }
                 val payloads: Map<Pair<Int, Int>, Result<Pair<ByteArray, String>>> =
-                    coroutineScope {
+                    supervisorScope {
                         sizes.distinct().map { (cols, rows) ->
                             async(Dispatchers.Default) {
                                 (cols to rows) to runCatching {
@@ -422,7 +422,7 @@ class CreateViewModel(
                         }.awaitAll().toMap()
                     }
                 val completed = java.util.concurrent.atomic.AtomicInteger(0)
-                val failures: List<String> = coroutineScope {
+                val failures: List<String> = supervisorScope {
                     targets.mapIndexed { index, target ->
                         async {
                             val name = target.device.customName.ifBlank {
@@ -561,6 +561,11 @@ class CreateViewModel(
         val options = graphicOptions()
         val cols = _gridCols.value
         val rows = _gridRows.value
+        // speed 与收藏名一并快照：后台渲染期间用户继续改内容，
+        // 旧写法在协程里读 _speed/_layers，存下的 GIF、速度、
+        // 名称可能不是同一时刻的状态。
+        val speedPercent = (_speed.value * 100f).roundToInt()
+        val favoriteName = graphicFavoriteName(layers)
         viewModelScope.launch {
             try {
                 val outcome = runCatching {
@@ -585,8 +590,8 @@ class CreateViewModel(
                         customGraphicStore.add(
                             gif = buildGif(frames, cols, rows),
                             preview = previewBitmap(preview, cols, rows),
-                            speedPercent = (_speed.value * 100f).roundToInt(),
-                            name = graphicFavoriteName(),
+                            speedPercent = speedPercent,
+                            name = favoriteName,
                         )
                     }
                 }
@@ -608,8 +613,8 @@ class CreateViewModel(
     }
 
     /** 收藏名优先取第一层文字，便于在快捷卡片上分辨。 */
-    private fun graphicFavoriteName(): String {
-        val text = _layers.value
+    private fun graphicFavoriteName(layers: List<GraphicLayer>): String {
+        val text = layers
             .firstOrNull { it.type == GraphicLayerType.TEXT }
             ?.text
             ?.trim()

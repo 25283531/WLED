@@ -369,12 +369,15 @@ class BleImprovClient(context: Context) {
             name = name,
             rssi = result.rssi,
         )
-        // 低延迟扫描回调密集且在 binder 线程：读改写必须原子，
-        // 否则并发回调互相覆盖丢结果；停扫后迟到的结果直接丢弃。
-        if (!synchronized(lock) { scanning }) return
-        _scanResults.update { current ->
-            (current.filterNot { it.address == item.address } + item)
-                .sortedByDescending { it.rssi }
+        // 低延迟扫描回调密集且在 binder 线程：检查 scanning 与写入
+        // 必须同一临界区，否则停扫后迟到回调仍能把结果写进列表；
+        // 读改写原子化也防并发回调互相覆盖丢结果。
+        synchronized(lock) {
+            if (!scanning) return
+            _scanResults.update { current ->
+                (current.filterNot { it.address == item.address } + item)
+                    .sortedByDescending { it.rssi }
+            }
         }
     }
 
@@ -424,7 +427,9 @@ class BleImprovClient(context: Context) {
         override fun onConnectionStateChange(activeGatt: BluetoothGatt, status: Int, newState: Int) {
             onGattCallback(activeGatt) {
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                    mainHandler.removeCallbacks(connectionTimeout)
+                    // 不在此取消 connectionTimeout：连上只是第一步，
+                    // 服务发现/描述符订阅/MTU 协商任一卡住都靠它兜底，
+                    // 直到 initializeSession 真正 ready 才摘除。
                     if (!activeGatt.discoverServices()) {
                         failSession("The lamp does not expose Bluetooth services")
                     }
@@ -483,7 +488,18 @@ class BleImprovClient(context: Context) {
         }
 
         override fun onMtuChanged(activeGatt: BluetoothGatt, mtu: Int, status: Int) {
-            onGattCallback(activeGatt) { initializeSession(activeGatt) }
+            onGattCallback(activeGatt) {
+                // 按实际 MTU 判断而非只看 status：Android 14+ 上
+                // status 非 SUCCESS 时 MTU 可能已经够用，只看 status
+                // 会误杀；反之 status 成功但 MTU 太小，凭据帧
+                // （最大 110 字节，ATT 载荷 mtu-3）装不下，发送必失败。
+                if (mtu >= MIN_MTU) {
+                    initializeSession(activeGatt)
+                } else {
+                    logger.w { "BLE MTU too small: mtu=$mtu status=$status" }
+                    failSession("Bluetooth connection to the lamp is too weak")
+                }
+            }
         }
 
         override fun onCharacteristicWrite(
@@ -517,7 +533,12 @@ class BleImprovClient(context: Context) {
         val activeGatt = gatt ?: return
         val descriptor = descriptorQueue.pollFirst()
         if (descriptor == null) {
-            if (!activeGatt.requestMtu(247)) initializeSession(activeGatt)
+            // requestMtu 被拒就不会有 onMtuChanged 回调：旧写法直接
+            // initializeSession，等于在默认 MTU 23 下宣称 ready，
+            // 凭据帧超长发送必失败且无明确报错。直接失败收尾。
+            if (!activeGatt.requestMtu(REQUESTED_MTU)) {
+                failSession("Bluetooth connection to the lamp is too weak")
+            }
             return
         }
         val submitted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -706,6 +727,10 @@ class BleImprovClient(context: Context) {
         // before the UI reports a timeout instead of spinning.
         private const val MAX_NETWORK_RETRIES = 40
 
+        private const val REQUESTED_MTU = 247
+
+        /** 凭据帧最大 110 字节（ATT 载荷 mtu-3），留余量取 120。 */
+        private const val MIN_MTU = 120
         private const val COMMAND_ID_OFFSET = 9
         private const val MAX_QUEUED_COMMANDS = 16
         private const val WRITE_TIMEOUT_MS = 5_000L

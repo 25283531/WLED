@@ -133,20 +133,29 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
             scheduleReconnect()
             return
         }
-        // 先占位再启动：旧写法在 startScan 返回后才置 scanning，
-        // 期间 stop() 看到 scanning=false 会漏停，扫描一直跑下去；
-        // onScanFailed 也可能先于置位到达把状态冲掉。
-        synchronized(gattLock) {
+        // 占位与系统 startScan 同一临界区：只先占位、锁外启动时，
+        // stop() 可插进中间——scanning 被清、系统 stopScan 停的是
+        // 尚未启动的扫描，随后 startScan 真正启动却无人再停。
+        // 持锁启动后 stop() 只能在启动完成后执行，stopScan 必能停掉。
+        val started = synchronized(gattLock) {
             if (!running || scanning) return
             scanning = true
             bestNamedResult = null
             bestOtherResult = null
+            val ok = runCatching {
+                scanner.startScan(listOf(SCAN_FILTER), SCAN_SETTINGS, scanCallback)
+            }.isSuccess
+            if (!ok) {
+                scanning = false
+            } else if (!running || !scanning) {
+                // 启动后复核：期间已被 stop 则立即停掉刚启动的扫描。
+                scanning = false
+                runCatching { scanner.stopScan(scanCallback) }
+                return
+            }
+            ok
         }
-        val started = runCatching {
-            scanner.startScan(listOf(SCAN_FILTER), SCAN_SETTINGS, scanCallback)
-        }.isSuccess
         if (!started) {
-            synchronized(gattLock) { scanning = false }
             scheduleReconnect()
             return
         }
@@ -169,12 +178,14 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
 
     @SuppressLint("MissingPermission")
     private fun stopScan() {
+        // 系统 stopScan 与状态清零同一临界区，与 startScan 的持锁
+        // 启动互斥，杜绝启停脱节留下无人停的扫描。
         synchronized(gattLock) {
             if (!scanning) return
             scanning = false
+            runCatching { bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
         }
         handler.removeCallbacks(scanWindowRunnable)
-        runCatching { bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
     }
 
     @SuppressLint("MissingPermission")

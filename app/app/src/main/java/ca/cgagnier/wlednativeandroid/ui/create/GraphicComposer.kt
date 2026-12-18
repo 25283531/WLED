@@ -625,11 +625,18 @@ object GraphicComposer {
                 BitmapFactory.decodeStream(stream, null, options)
             }
         }.getOrNull()
-        synchronized(cacheLock) {
-            bitmapCache[uri] = bitmap
-            trimCache(bitmapCache)
+        // 并发未命中时两路各解码一份：失败的 null 不能覆盖另一路
+        // 已写入的成功结果，已有有效值时直接用缓存里的那份。
+        return synchronized(cacheLock) {
+            val cached = bitmapCache[uri]
+            if (cached != null) {
+                cached
+            } else {
+                bitmapCache[uri] = bitmap
+                trimCache(bitmapCache)
+                bitmap
+            }
         }
-        return bitmap
     }
 
     private fun <T> trimCache(cache: LinkedHashMap<String, T>) {
@@ -649,11 +656,16 @@ object GraphicComposer {
                 Movie.decodeStream(stream)
             }
         }.getOrNull()
-        synchronized(cacheLock) {
-            movieCache[uri] = movie
-            trimCache(movieCache)
+        return synchronized(cacheLock) {
+            val cached = movieCache[uri]
+            if (cached != null) {
+                cached
+            } else {
+                movieCache[uri] = movie
+                trimCache(movieCache)
+                movie
+            }
         }
-        return movie
     }
 
     private fun isGif(context: Context, uri: String): Boolean {

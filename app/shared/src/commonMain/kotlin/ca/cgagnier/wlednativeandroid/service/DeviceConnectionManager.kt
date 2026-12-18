@@ -273,13 +273,15 @@ class DeviceConnectionManager(
                     newTag
                 }
                 // 被更新的检查取消后，旧任务若不响应取消仍会跑完：
-                // 只允许当前登记的任务写结果，防旧 tag 覆盖新结果。
-                val isCurrent = synchronized(lock) {
-                    sessions[mac]?.updateCheckJob === self
-                }
-                if (isCurrent) {
-                    updateDevice(mac) { current ->
-                        current.copy(updateVersionTag = tag)
+                // 身份校验与写入必须同一临界区——只先校验再写，
+                // 新任务可在两步之间登记，旧结果仍覆盖新结果。
+                // scheduleModifiedUpdateCheck 登记新任务也持同一把锁，
+                // 两者互斥后提交即原子。
+                synchronized(lock) {
+                    if (sessions[mac]?.updateCheckJob === self) {
+                        updateDevice(mac) { current ->
+                            current.copy(updateVersionTag = tag)
+                        }
                     }
                 }
             }
@@ -343,33 +345,47 @@ class DeviceConnectionManager(
         val name = resolveDisplayName(stateInfo.info.name, stateInfo.info.product)
         val branch = inferBranch(currentDevice.branch, stateInfo.info.version)
         val repoStr = getRepositoryFromInfo(stateInfo.info)
-        val repoId = resolveRepositoryIdSafe(repoStr, currentDevice.repositoryId)
-        val updatedDevice = currentDevice.copy(
+
+        // 入帧先落内存、再做任何挂起操作：resolveRepositoryIdSafe
+        // 内部查 DB 会挂起，挂起期间用户补丁的乐观状态已写入，
+        // 恢复后再整份写入这一帧的旧 stateInfo 就会把乐观值覆盖
+        // 闪回。repositoryId 不在此写，等解析完只合并该字段到
+        // 最新状态上（见下），不碰 stateInfo 与 updateVersionTag。
+        val deviceBeforeRepo = currentDevice.copy(
             originalName = if (name.isNotBlank()) name else currentDevice.originalName,
             branch = branch,
-            repositoryId = repoId,
             lastSeen = now,
         )
+        updateInMemoryState(mac, deviceBeforeRepo, stateInfo)
 
-        // 先落内存状态再做慢操作（DB 写、更新检查网络请求）：
-        // 旧顺序在 determineUpdateTag 挂起期间，用户补丁的乐观
-        // 状态已写入，随后被这一帧的旧 stateInfo 整份覆盖，界面
-        // 会闪回旧值直到下一帧。
-        updateInMemoryState(mac, updatedDevice, stateInfo, current.updateVersionTag)
+        val repoId = resolveRepositoryIdSafe(repoStr, currentDevice.repositoryId)
+        if (repoId != currentDevice.repositoryId) {
+            updateDevice(mac) { item ->
+                item.copy(device = item.device.copy(repositoryId = repoId))
+            }
+        }
+        val updatedDevice = deviceBeforeRepo.copy(repositoryId = repoId)
 
         persistMetadataChanges(mac, currentDevice, name, branch, repoId)
         persistThrottledLastSeen(mac, now)
 
         val updateTag = determineUpdateTag(current, updatedDevice, stateInfo, mac, now)
         updateDevice(mac) { item ->
-            val finalTag = if (item.device.skipUpdateTag.isNotEmpty() &&
-                item.device.skipUpdateTag == updateTag
-            ) {
-                null
+            // determineUpdateTag 挂起期间若已有更新帧落内存，
+            // 本帧的 tag 已过期，跳过写入免覆盖新帧的结果；
+            // 新帧自己的检查会写最终 tag。
+            if (item.stateInfo !== stateInfo) {
+                item
             } else {
-                updateTag
+                val finalTag = if (item.device.skipUpdateTag.isNotEmpty() &&
+                    item.device.skipUpdateTag == updateTag
+                ) {
+                    null
+                } else {
+                    updateTag
+                }
+                item.copy(updateVersionTag = finalTag)
             }
-            item.copy(updateVersionTag = finalTag)
         }
     }
 
@@ -443,30 +459,26 @@ class DeviceConnectionManager(
         }
     }
 
+    /**
+     * 把入帧合并到最新状态上：device 元数据逐字段合并（不整份替换，
+     * 防覆盖挂起期间的本地修改），stateInfo 用本帧，
+     * updateVersionTag 保留最新值（本帧的 tag 检查完成后再写）。
+     * repositoryId 需挂起解析，不在此处理，由调用方解析后单独合并。
+     */
     private fun updateInMemoryState(
         mac: String,
         updatedDevice: Device,
         stateInfo: DeviceStateInfo,
-        updateTag: String?,
     ) {
         updateDevice(mac) { item ->
             val mergedDevice = item.device.copy(
                 originalName = updatedDevice.originalName,
                 branch = if (item.device.branch == Branch.UNKNOWN) updatedDevice.branch else item.device.branch,
-                repositoryId = updatedDevice.repositoryId,
                 lastSeen = maxOf(item.device.lastSeen, updatedDevice.lastSeen),
             )
-            val finalTag = if (mergedDevice.skipUpdateTag.isNotEmpty() &&
-                mergedDevice.skipUpdateTag == updateTag
-            ) {
-                null
-            } else {
-                updateTag
-            }
             item.copy(
                 device = mergedDevice,
                 stateInfo = stateInfo,
-                updateVersionTag = finalTag,
             )
         }
     }
@@ -675,10 +687,32 @@ class DeviceConnectionManager(
         macAddress: String,
         segmentId: Int = 0,
         transform: (Segment) -> Segment,
+    ): Boolean = withCurrentSessionMutex(macAddress) {
+        sendSegmentPatchLocked(macAddress, segmentId, transform)
+    }
+
+    /**
+     * 在当前登记的 Session 的 sendMutex 内执行 [block]。
+     *
+     * 等锁期间设备被删除又重新添加会换新 Session（新 Mutex）：
+     * 若仍持旧 Mutex 执行，sendStateLocked 重读到的是新连接，
+     * 同一台灯会出现两把 Mutex 同时控制新连接。拿到锁后复核
+     * Session 身份，已被替换则释放旧锁、改用当前 Session 重试。
+     */
+    private suspend fun withCurrentSessionMutex(
+        macAddress: String,
+        block: suspend () -> Boolean,
     ): Boolean {
-        val session = synchronized(lock) { sessions[macAddress] } ?: return false
-        return session.sendMutex.withLock {
-            sendSegmentPatchLocked(macAddress, segmentId, transform)
+        while (true) {
+            val session = synchronized(lock) { sessions[macAddress] } ?: return false
+            val result = session.sendMutex.withLock {
+                if (synchronized(lock) { sessions[macAddress] !== session }) {
+                    null
+                } else {
+                    block()
+                }
+            }
+            if (result != null) return result
         }
     }
 
@@ -735,10 +769,8 @@ class DeviceConnectionManager(
         check3 = after.check3.takeIf { it != before.check3 },
     )
 
-    suspend fun sendState(macAddress: String, patch: State, wirePatch: State = patch): Boolean {
-        val session = synchronized(lock) { sessions[macAddress] } ?: return false
-        return session.sendMutex.withLock { sendStateLocked(macAddress, patch, wirePatch) }
-    }
+    suspend fun sendState(macAddress: String, patch: State, wirePatch: State = patch): Boolean =
+        withCurrentSessionMutex(macAddress) { sendStateLocked(macAddress, patch, wirePatch) }
 
     private suspend fun sendStateLocked(
         macAddress: String,

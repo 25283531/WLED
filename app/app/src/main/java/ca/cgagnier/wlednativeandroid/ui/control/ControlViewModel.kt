@@ -8,13 +8,14 @@ import ca.cgagnier.wlednativeandroid.model.wledapi.State
 import ca.cgagnier.wlednativeandroid.service.DeviceConnectionManager
 import ca.cgagnier.wlednativeandroid.service.websocket.DeviceWithState
 import ca.cgagnier.wlednativeandroid.ui.effects.unpackRgb
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 
 /** WLED 夜灯（定时关灯）模式：渐变到目标亮度。 */
 private const val NIGHTLIGHT_MODE_FADE = 1
@@ -125,8 +126,19 @@ class ControlViewModel(
         viewModelScope.launch {
             // 并行下发：串行时一台连接中的灯在 sendState 里等重连
             // （最长 2 秒）会堵住后面所有灯，同步观感明显错拍。
-            coroutineScope {
-                targets(device).map { mac -> async { action(mac) } }.awaitAll()
+            // supervisorScope + 逐台兜底：一台抛异常不能取消其余灯。
+            supervisorScope {
+                targets(device).map { mac ->
+                    async {
+                        try {
+                            action(mac)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                            false
+                        }
+                    }
+                }.awaitAll()
             }
         }
     }
