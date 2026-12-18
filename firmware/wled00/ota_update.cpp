@@ -1201,6 +1201,13 @@ void otaHousekeeping() {
       // not a silent parked loop. Count every try-lock miss,
       // log at most once per 5 s once orphans wait that long.
       s_otaHousekeepingTryLockMisses.fetch_add(1);
+      // Load the head before sampling millis(): orphanSinceMs is
+      // stored before the CAS that publishes a node, so every node
+      // reachable from this head was stamped no later than now.
+      // Sampling now first would let a node pushed in between (on
+      // the other core, stamped now+1) underflow the unsigned
+      // subtraction into a bogus ~49.7-day wait and a false log.
+      UpdateContext* head = s_orphanHead.load();
       const uint32_t now = millis();
       // Oldest orphan's wait, from per-context timestamps. Walking
       // the list here is safe: visible nodes' orphanNext never
@@ -1208,7 +1215,7 @@ void otaHousekeeping() {
       // node), nodes stay alive via the list reference, and only
       // housekeeping ever unlinks them.
       uint32_t waitedMs = 0;
-      for (UpdateContext* node = s_orphanHead.load(); node;
+      for (UpdateContext* node = head; node;
            node = node->orphanNext.load()) {
         const uint32_t waited = now - node->orphanSinceMs.load();
         if (waited > waitedMs) waitedMs = waited;
