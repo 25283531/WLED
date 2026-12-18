@@ -8,6 +8,9 @@ import ca.cgagnier.wlednativeandroid.model.wledapi.State
 import ca.cgagnier.wlednativeandroid.service.DeviceConnectionManager
 import ca.cgagnier.wlednativeandroid.service.websocket.DeviceWithState
 import ca.cgagnier.wlednativeandroid.ui.effects.unpackRgb
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -120,12 +123,19 @@ class ControlViewModel(
 
     private fun broadcast(device: DeviceWithState, action: suspend (String) -> Boolean) {
         viewModelScope.launch {
-            targets(device).forEach { mac -> action(mac) }
+            // 并行下发：串行时一台连接中的灯在 sendState 里等重连
+            // （最长 2 秒）会堵住后面所有灯，同步观感明显错拍。
+            coroutineScope {
+                targets(device).map { mac -> async { action(mac) } }.awaitAll()
+            }
         }
     }
 
     private fun targets(device: DeviceWithState): List<String> = if (_syncEnabled.value) {
-        devices.value.filter { it.isOnline }.map { it.device.macAddress }
+        // 当前设备即使暂时离线也要包含：sendState 会触发重连，
+        // 旧写法只取在线设备，当前灯离线时指令被静默丢弃。
+        (listOf(device.device.macAddress) +
+            devices.value.filter { it.isOnline }.map { it.device.macAddress }).distinct()
     } else {
         listOf(device.device.macAddress)
     }

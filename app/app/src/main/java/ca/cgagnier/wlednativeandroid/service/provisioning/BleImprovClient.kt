@@ -24,6 +24,7 @@ import androidx.core.content.ContextCompat
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.ArrayDeque
 import java.util.UUID
 
@@ -44,6 +45,11 @@ data class ProvisioningWifiNetwork(
 
 /**
  * Native Android Improv Wi-Fi client used by the "Add device" flow.
+ *
+ * 线程模型：公开方法与 Handler 任务在主线程，GATT/扫描回调在 binder 线程。
+ * 全部可变状态经 [lock] 串行化；回调先做连接身份校验（旧连接迟到的回调
+ * 不能误杀新会话），[Listener] 一律投递回主线程再调用（监听方直接改
+ * Compose 状态，binder 线程上改会与主线程读改写竞态）。
  *
  * Scans are filtered by the standard Improv service UUID. Credentials and Wi-Fi
  * scans use the standard Improv RPC frames; `GET_IP` is a small LumiIsle vendor
@@ -68,12 +74,17 @@ class BleImprovClient(context: Context) {
     private val _scanResults = MutableStateFlow<List<BleProvisioningDevice>>(emptyList())
     val scanResults = _scanResults.asStateFlow()
 
+    private val lock = Any()
     private var listener: Listener? = null
+
+    /** 会话代次：投递到主线程的通知若跨代（已断开/重连）直接丢弃。 */
+    private var generation = 0
     private var scanning = false
     private var sessionActive = false
     private var gatt: BluetoothGatt? = null
     private var commandCharacteristic: BluetoothGattCharacteristic? = null
     private var writingCommand = false
+    private var writingDescriptor = false
     private var ready = false
 
     private val commandQueue = ArrayDeque<ByteArray>()
@@ -83,7 +94,9 @@ class BleImprovClient(context: Context) {
     private var provisioningStartedAt = 0L
     private var lastState = 0
 
-    fun startScan() {
+    fun startScan() = synchronized(lock) { startScanLocked() }
+
+    private fun startScanLocked() {
         if (scanning) return
         if (!hasPermissions(appContext)) {
             listener?.onError("Bluetooth permission is missing")
@@ -104,6 +117,7 @@ class BleImprovClient(context: Context) {
             return
         }
         _scanResults.value = emptyList()
+        scanning = true
         val started = runCatching {
             val filter = ScanFilter.Builder()
                 .setServiceUuid(ParcelUuid(IMPROV_SERVICE_UUID))
@@ -114,29 +128,36 @@ class BleImprovClient(context: Context) {
             scanner.startScan(listOf(filter), settings, scanCallback)
         }.isSuccess
         if (!started) {
+            scanning = false
             listener?.onError("Bluetooth scan could not start")
             return
         }
-        scanning = true
         mainHandler.postDelayed(scanTimeout, SCAN_TIMEOUT_MS)
     }
 
-    fun stopScan() {
+    fun stopScan() = synchronized(lock) { stopScanLocked() }
+
+    private fun stopScanLocked() {
         if (!scanning) return
         scanning = false
         mainHandler.removeCallbacks(scanTimeout)
         runCatching { bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
     }
 
-    fun connect(address: String, listener: Listener) {
+    fun connect(address: String, listener: Listener) = synchronized(lock) {
+        connectLocked(address, listener)
+    }
+
+    private fun connectLocked(address: String, listener: Listener) {
+        generation++
         if (!hasPermissions(appContext)) {
             listener.onError("Bluetooth permission is missing")
             return
         }
-        disconnect()
+        disconnectLocked()
         this.listener = listener
         sessionActive = true
-        stopScan()
+        stopScanLocked()
         val device = runCatching { bluetoothManager?.adapter?.getRemoteDevice(address) }.getOrNull()
         if (device == null) {
             listener.onError("The selected lamp is no longer available")
@@ -154,7 +175,13 @@ class BleImprovClient(context: Context) {
         mainHandler.postDelayed(connectionTimeout, CONNECTION_TIMEOUT_MS)
     }
 
-    fun requestNetworks() {
+    fun requestNetworks() = synchronized(lock) {
+        if (!sessionActive) {
+            // 会话已结束时旧写法仍入队并靠重试计时器报超时，
+            // 界面要空转 60 秒；直接报错让界面恢复。
+            postListener { it.onError("Bluetooth connection to the lamp was lost") }
+            return@synchronized
+        }
         networkRetries = 0
         enqueueCommand(commandFrame(CMD_GET_WIFI_NETWORKS))
         scheduleNetworkRetry()
@@ -169,14 +196,23 @@ class BleImprovClient(context: Context) {
     }
 
     /** True only while a lamp session is connected and subscribed. */
-    fun isReady(): Boolean = sessionActive && ready && gatt != null
+    fun isReady(): Boolean = synchronized(lock) { sessionActive && ready && gatt != null }
 
-    fun sendCredentials(ssid: String, password: String) {
-        if (ssid.isBlank() || ssid.length > 32 || password.length > 64) {
+    fun sendCredentials(ssid: String, password: String) = synchronized(lock) {
+        sendCredentialsLocked(ssid, password)
+    }
+
+    private fun sendCredentialsLocked(ssid: String, password: String) {
+        // 协议长度字段是字节数：多字节 SSID 按字符数校验会超长，
+        // 长度字节溢出后整帧被灯拒绝且无明确报错。
+        if (ssid.isBlank() ||
+            ssid.toByteArray(Charsets.UTF_8).size > 32 ||
+            password.toByteArray(Charsets.UTF_8).size > 64
+        ) {
             listener?.onError("The Wi-Fi name or password is invalid")
             return
         }
-        if (!isReady()) {
+        if (!(sessionActive && ready && gatt != null)) {
             // Queueing here would wait forever for a session that has
             // already ended (field log: manual submit after a BLE
             // disconnect produced no lamp-side log at all).
@@ -197,14 +233,21 @@ class BleImprovClient(context: Context) {
         mainHandler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
     }
 
-    fun disconnect() {
+    fun disconnect() = synchronized(lock) { disconnectLocked() }
+
+    private fun disconnectLocked() {
+        generation++
         mainHandler.removeCallbacks(connectionTimeout)
-        mainHandler.removeCallbacks(scanTimeout)
         mainHandler.removeCallbacks(pollRunnable)
         mainHandler.removeCallbacks(networkRetryRunnable)
+        mainHandler.removeCallbacks(writeTimeoutRunnable)
+        // 旧写法只摘扫描超时任务不真正停扫：disconnect 后扫描
+        // 可能一直跑（低延迟模式耗电），且结果继续进列表。
+        stopScanLocked()
         sessionActive = false
         ready = false
         writingCommand = false
+        writingDescriptor = false
         networkRetries = 0
         commandQueue.clear()
         descriptorQueue.clear()
@@ -217,17 +260,46 @@ class BleImprovClient(context: Context) {
         }
     }
 
-    fun clearListener() {
+    fun clearListener() = synchronized(lock) {
+        generation++
         listener = null
     }
 
+    /** 回调线程上调用：把监听通知投递回主线程，顺序由 Handler 队列保证。 */
+    private fun postListener(block: (Listener) -> Unit) {
+        val target = listener ?: return
+        val postedGeneration = generation
+        mainHandler.post {
+            synchronized(lock) {
+                if (postedGeneration == generation) block(target)
+            }
+        }
+    }
+
+    /** GATT 回调统一入口：加锁 + 身份校验，旧连接迟到回调直接丢弃。 */
+    private fun onGattCallback(activeGatt: BluetoothGatt, block: () -> Unit) {
+        synchronized(lock) {
+            if (gatt !== activeGatt || !sessionActive) return
+            block()
+        }
+    }
+
     private fun enqueueCommand(command: ByteArray) {
-        if (!ready) {
-            commandQueue.addLast(command)
+        // 轮询/重试每 1.5 秒入队一条查询命令；写入卡住时旧写法
+        // 队列无界增长，恢复后还要逐条把过期查询发完。查询类命令
+        // 幂等：同命令已在队列里就不再重复入队，队列再设硬上限。
+        val commandId = command.getOrNull(COMMAND_ID_OFFSET)?.toInt()?.and(0xFF)
+        if (commandId != null && commandId in COALESCABLE_COMMANDS &&
+            commandQueue.any { it.getOrNull(COMMAND_ID_OFFSET)?.toInt()?.and(0xFF) == commandId }
+        ) {
             return
         }
+        if (commandQueue.size >= MAX_QUEUED_COMMANDS) {
+            logger.w { "BLE command queue full, dropping oldest" }
+            commandQueue.removeFirst()
+        }
         commandQueue.addLast(command)
-        writeNextCommand()
+        if (ready) writeNextCommand()
     }
 
     private fun writeNextCommand() {
@@ -252,7 +324,20 @@ class BleImprovClient(context: Context) {
         }
         if (!submitted) {
             writingCommand = false
-            listener?.onError("Could not send data to the lamp")
+            postListener { it.onError("Could not send data to the lamp") }
+        } else {
+            // onCharacteristicWrite 可能永不回来（连接假死）：没有
+            // 超时的话 writingCommand 永久置位，后续命令全部堵死。
+            mainHandler.removeCallbacks(writeTimeoutRunnable)
+            mainHandler.postDelayed(writeTimeoutRunnable, WRITE_TIMEOUT_MS)
+        }
+    }
+
+    private val writeTimeoutRunnable = Runnable {
+        synchronized(lock) {
+            if (sessionActive && (writingCommand || writingDescriptor)) {
+                failSession("The lamp did not respond over Bluetooth")
+            }
         }
     }
 
@@ -266,9 +351,12 @@ class BleImprovClient(context: Context) {
         }
 
         override fun onScanFailed(errorCode: Int) {
-            scanning = false
-            logger.w { "BLE scan failed: $errorCode" }
-            listener?.onError("Bluetooth scan failed ($errorCode)")
+            synchronized(lock) {
+                scanning = false
+                mainHandler.removeCallbacks(scanTimeout)
+                logger.w { "BLE scan failed: $errorCode" }
+                postListener { it.onError("Bluetooth scan failed ($errorCode)") }
+            }
         }
     }
 
@@ -281,31 +369,38 @@ class BleImprovClient(context: Context) {
             name = name,
             rssi = result.rssi,
         )
-        val current = _scanResults.value
-        _scanResults.value = (current.filterNot { it.address == item.address } + item)
-            .sortedByDescending { it.rssi }
-    }
-
-    private val scanTimeout = Runnable {
-        if (scanning) {
-            scanning = false
-            runCatching { bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
+        // 低延迟扫描回调密集且在 binder 线程：读改写必须原子，
+        // 否则并发回调互相覆盖丢结果；停扫后迟到的结果直接丢弃。
+        if (!synchronized(lock) { scanning }) return
+        _scanResults.update { current ->
+            (current.filterNot { it.address == item.address } + item)
+                .sortedByDescending { it.rssi }
         }
     }
 
+    private val scanTimeout = Runnable {
+        synchronized(lock) { stopScanLocked() }
+    }
+
     private val connectionTimeout = Runnable {
-        if (sessionActive && !ready) {
-            listener?.onError("The lamp did not respond over Bluetooth")
-            disconnect()
+        synchronized(lock) {
+            if (sessionActive && !ready) {
+                listener?.onError("The lamp did not respond over Bluetooth")
+                disconnectLocked()
+            }
         }
     }
 
     private val pollRunnable: Runnable = Runnable {
-        if (!sessionActive) return@Runnable
+        synchronized(lock) { pollLocked() }
+    }
+
+    private fun pollLocked() {
+        if (!sessionActive) return
         if (System.currentTimeMillis() - provisioningStartedAt > PROVISION_TIMEOUT_MS) {
             listener?.onError("The lamp could not join this Wi-Fi")
             mainHandler.removeCallbacks(pollRunnable)
-            return@Runnable
+            return
         }
         enqueueCommand(commandFrame(CMD_GET_CURRENT_STATE))
         if (lastState == STATE_PROVISIONED) enqueueCommand(commandFrame(CMD_GET_IP))
@@ -313,29 +408,39 @@ class BleImprovClient(context: Context) {
     }
 
     private val networkRetryRunnable: Runnable = Runnable {
-        if (!sessionActive) return@Runnable
-        if (networkRetries < MAX_NETWORK_RETRIES) {
-            networkRetries++
-            enqueueCommand(commandFrame(CMD_GET_WIFI_NETWORKS))
-            scheduleNetworkRetry()
-        } else {
-            listener?.onNetworks(emptyList(), scanComplete = true, timedOut = true)
+        synchronized(lock) {
+            if (!sessionActive) return@synchronized
+            if (networkRetries < MAX_NETWORK_RETRIES) {
+                networkRetries++
+                enqueueCommand(commandFrame(CMD_GET_WIFI_NETWORKS))
+                scheduleNetworkRetry()
+            } else {
+                listener?.onNetworks(emptyList(), scanComplete = true, timedOut = true)
+            }
         }
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(activeGatt: BluetoothGatt, status: Int, newState: Int) {
-            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                mainHandler.removeCallbacks(connectionTimeout)
-                if (!activeGatt.discoverServices()) {
-                    failSession("The lamp does not expose Bluetooth services")
+            onGattCallback(activeGatt) {
+                if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                    mainHandler.removeCallbacks(connectionTimeout)
+                    if (!activeGatt.discoverServices()) {
+                        failSession("The lamp does not expose Bluetooth services")
+                    }
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED ||
+                    status != BluetoothGatt.GATT_SUCCESS
+                ) {
+                    failSession("The Bluetooth connection to the lamp was interrupted")
                 }
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED && sessionActive) {
-                failSession("The Bluetooth connection to the lamp was interrupted")
             }
         }
 
         override fun onServicesDiscovered(activeGatt: BluetoothGatt, status: Int) {
+            onGattCallback(activeGatt) { onServicesDiscoveredLocked(activeGatt, status) }
+        }
+
+        private fun onServicesDiscoveredLocked(activeGatt: BluetoothGatt, status: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 failSession("Bluetooth service discovery failed")
                 return
@@ -366,15 +471,19 @@ class BleImprovClient(context: Context) {
             descriptor: BluetoothGattDescriptor,
             status: Int,
         ) {
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                failSession("Could not subscribe to lamp status")
-                return
+            onGattCallback(activeGatt) {
+                writingDescriptor = false
+                mainHandler.removeCallbacks(writeTimeoutRunnable)
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    failSession("Could not subscribe to lamp status")
+                } else {
+                    writeNextDescriptor()
+                }
             }
-            writeNextDescriptor()
         }
 
         override fun onMtuChanged(activeGatt: BluetoothGatt, mtu: Int, status: Int) {
-            initializeSession(activeGatt)
+            onGattCallback(activeGatt) { initializeSession(activeGatt) }
         }
 
         override fun onCharacteristicWrite(
@@ -382,15 +491,17 @@ class BleImprovClient(context: Context) {
             characteristic: BluetoothGattCharacteristic,
             status: Int,
         ) {
-            completeCommandWrite(status)
+            onGattCallback(activeGatt) { completeCommandWrite(status) }
         }
 
         override fun onCharacteristicChanged(
             activeGatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
         ) {
-            @Suppress("DEPRECATION")
-            handleNotification(characteristic.value)
+            onGattCallback(activeGatt) {
+                @Suppress("DEPRECATION")
+                handleNotification(characteristic.value)
+            }
         }
 
         override fun onCharacteristicChanged(
@@ -398,7 +509,7 @@ class BleImprovClient(context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray,
         ) {
-            handleNotification(value)
+            onGattCallback(activeGatt) { handleNotification(value) }
         }
     }
 
@@ -421,15 +532,21 @@ class BleImprovClient(context: Context) {
                 activeGatt.writeDescriptor(descriptor)
             }
         }
-        if (!submitted) failSession("Could not subscribe to lamp status")
+        if (!submitted) {
+            failSession("Could not subscribe to lamp status")
+        } else {
+            writingDescriptor = true
+            mainHandler.removeCallbacks(writeTimeoutRunnable)
+            mainHandler.postDelayed(writeTimeoutRunnable, WRITE_TIMEOUT_MS)
+        }
     }
 
     private fun initializeSession(activeGatt: BluetoothGatt) {
-        if (!sessionActive || ready) return
+        if (!sessionActive || ready || gatt !== activeGatt) return
         ready = true
         mainHandler.removeCallbacks(connectionTimeout)
         val deviceName = runCatching { activeGatt.device.name }.getOrNull().orEmpty()
-        listener?.onLampConnected(deviceName.ifBlank { "LumiIsle" })
+        postListener { it.onLampConnected(deviceName.ifBlank { "LumiIsle" }) }
         enqueueCommand(commandFrame(CMD_GET_DEVICE_INFO))
         enqueueCommand(commandFrame(CMD_GET_CURRENT_STATE))
         requestNetworks()
@@ -438,8 +555,9 @@ class BleImprovClient(context: Context) {
     private fun completeCommandWrite(status: Int) {
         if (!writingCommand) return
         writingCommand = false
+        mainHandler.removeCallbacks(writeTimeoutRunnable)
         if (status != BluetoothGatt.GATT_SUCCESS) {
-            listener?.onError("Could not send data to the lamp")
+            postListener { it.onError("Could not send data to the lamp") }
             commandQueue.clear()
             return
         }
@@ -467,7 +585,7 @@ class BleImprovClient(context: Context) {
             PACKET_RPC_RESULT -> handleRpcResult(payload)
             PACKET_ERROR_STATE -> if (payload.isNotEmpty()) {
                 val error = payload[0].toInt() and 0xFF
-                if (error != 0) listener?.onError("The lamp reported provisioning error $error")
+                if (error != 0) postListener { it.onError("The lamp reported provisioning error $error") }
             }
         }
     }
@@ -482,7 +600,7 @@ class BleImprovClient(context: Context) {
         when (command) {
             CMD_GET_WIFI_NETWORKS -> {
                 val networks = parseNetworks(data)
-                listener?.onNetworks(networks, networks.isNotEmpty(), timedOut = false)
+                postListener { it.onNetworks(networks, networks.isNotEmpty(), timedOut = false) }
                 if (networks.isNotEmpty()) {
                     mainHandler.removeCallbacks(networkRetryRunnable)
                 } else {
@@ -498,7 +616,7 @@ class BleImprovClient(context: Context) {
                     "${data[2].toInt() and 0xFF}.${data[3].toInt() and 0xFF}"
                 if (ip != "0.0.0.0") {
                     mainHandler.removeCallbacks(pollRunnable)
-                    listener?.onLampAddress(ip)
+                    postListener { it.onLampAddress(ip) }
                 }
             }
         }
@@ -506,7 +624,7 @@ class BleImprovClient(context: Context) {
 
     private fun handleState(state: Int) {
         lastState = state
-        listener?.onProvisioningState(state)
+        postListener { it.onProvisioningState(state) }
         if (state == STATE_PROVISIONED) enqueueCommand(commandFrame(CMD_GET_IP))
     }
 
@@ -535,9 +653,19 @@ class BleImprovClient(context: Context) {
 
     private fun failSession(message: String) {
         if (!sessionActive) return
+        // 立即标记会话结束，防重复回调重复报错；清理投递到主线程，
+        // 且只清理失败的这条连接——期间若已重连不能误杀新会话。
+        sessionActive = false
+        ready = false
+        val failedGatt = gatt
+        val failedGeneration = generation
+        val target = listener
         mainHandler.post {
-            listener?.onError(message)
-            disconnect()
+            synchronized(lock) {
+                if (failedGeneration != generation) return@synchronized
+                target?.onError(message)
+                if (gatt === failedGatt) disconnectLocked()
+            }
         }
     }
 
@@ -577,6 +705,18 @@ class BleImprovClient(context: Context) {
         // tens of seconds; 40 retries at 1.5 s give a 60 s window
         // before the UI reports a timeout instead of spinning.
         private const val MAX_NETWORK_RETRIES = 40
+
+        private const val COMMAND_ID_OFFSET = 9
+        private const val MAX_QUEUED_COMMANDS = 16
+        private const val WRITE_TIMEOUT_MS = 5_000L
+
+        /** 幂等查询命令：队列中已有同命令时不重复入队。 */
+        private val COALESCABLE_COMMANDS = setOf(
+            CMD_GET_CURRENT_STATE,
+            CMD_GET_DEVICE_INFO,
+            CMD_GET_WIFI_NETWORKS,
+            CMD_GET_IP,
+        )
 
         private const val SCAN_TIMEOUT_MS = 12_000L
         private const val CONNECTION_TIMEOUT_MS = 15_000L

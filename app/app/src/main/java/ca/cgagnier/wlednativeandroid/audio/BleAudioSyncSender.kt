@@ -61,14 +61,21 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
     override val type: AudioTransportType = AudioTransportType.BLE
 
     override fun start(): Boolean {
-        if (running) return true
+        // 检查与置位原子化：与 stop() 并发时不会出现已停又被拉起的半开状态
+        synchronized(gattLock) {
+            if (running) return true
+            running = true
+        }
         if (!isSupported(appContext) || !hasPermissions(appContext)) {
             logger.w { "BLE audio unavailable (supported=${isSupported(appContext)})" }
+            synchronized(gattLock) { running = false }
             return false
         }
-        val adapter = bluetoothManager?.adapter ?: return false
-        if (!runCatching { adapter.isEnabled }.getOrDefault(false)) return false
-        running = true
+        val adapter = bluetoothManager?.adapter
+        if (adapter == null || !runCatching { adapter.isEnabled }.getOrDefault(false)) {
+            synchronized(gattLock) { running = false }
+            return false
+        }
         handler.post { startScan() }
         return true
     }
@@ -108,7 +115,7 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
     }
 
     override fun stop() {
-        running = false
+        synchronized(gattLock) { running = false }
         handler.removeCallbacksAndMessages(null)
         stopScan()
         resetConnection()
@@ -126,7 +133,12 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
             scheduleReconnect()
             return
         }
+        // 先占位再启动：旧写法在 startScan 返回后才置 scanning，
+        // 期间 stop() 看到 scanning=false 会漏停，扫描一直跑下去；
+        // onScanFailed 也可能先于置位到达把状态冲掉。
         synchronized(gattLock) {
+            if (!running || scanning) return
+            scanning = true
             bestNamedResult = null
             bestOtherResult = null
         }
@@ -134,10 +146,10 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
             scanner.startScan(listOf(SCAN_FILTER), SCAN_SETTINGS, scanCallback)
         }.isSuccess
         if (!started) {
+            synchronized(gattLock) { scanning = false }
             scheduleReconnect()
             return
         }
-        scanning = true
         handler.removeCallbacks(scanWindowRunnable)
         handler.postDelayed(scanWindowRunnable, SCAN_WINDOW_MS)
     }
@@ -157,8 +169,10 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
 
     @SuppressLint("MissingPermission")
     private fun stopScan() {
-        if (!scanning) return
-        scanning = false
+        synchronized(gattLock) {
+            if (!scanning) return
+            scanning = false
+        }
         handler.removeCallbacks(scanWindowRunnable)
         runCatching { bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
     }
@@ -167,18 +181,22 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
     private fun connect(device: BluetoothDevice) {
         if (!running) return
         resetConnection()
-        val newGatt = runCatching {
-            device.connectGatt(appContext, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-        }.getOrNull()
-        if (newGatt == null) {
-            scheduleReconnect()
-            return
+        // connectGatt 与装入同一临界区：回调先到时会在锁上等装入完成，
+        // 身份校验不会把新连接自己的回调误判为旧连接；stop() 也无法
+        // 插进中间造成装上无人关的 GATT 泄漏。
+        val newGatt = synchronized(gattLock) {
+            if (!running) return
+            val created = runCatching {
+                device.connectGatt(appContext, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            }.getOrNull()
+            if (created != null) {
+                gatt = created
+                mtuReady = false
+                mtuRetried = false
+            }
+            created
         }
-        synchronized(gattLock) {
-            gatt = newGatt
-            mtuReady = false
-            mtuRetried = false
-        }
+        if (newGatt == null) scheduleReconnect()
     }
 
     private fun scheduleReconnect() {
@@ -219,7 +237,7 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
 
         override fun onScanFailed(errorCode: Int) {
             logger.w { "BLE scan failed: $errorCode" }
-            scanning = false
+            synchronized(gattLock) { scanning = false }
             handler.removeCallbacks(scanWindowRunnable)
             scheduleReconnect()
         }
@@ -241,7 +259,7 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
 
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(connection: BluetoothGatt, status: Int, newState: Int) {
-            if (!isCurrent(connection)) return
+            if (!running || !isCurrent(connection)) return
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 val discovering = synchronized(gattLock) {
                     runCatching { connection.discoverServices() }.getOrDefault(false)
@@ -275,15 +293,25 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
                 scheduleReconnect()
                 return
             }
-            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            synchronized(gattLock) {
-                rxCharacteristic = characteristic
-                mtuReady = false
-                mtuRetried = false
+            // 身份复核与装入同一临界区：旧连接迟到的回调不能把自己的
+            // characteristic 装到新连接上（isCurrent 的先查后装有竞态窗）。
+            val installed = synchronized(gattLock) {
+                if (!running || gatt !== connection) {
+                    false
+                } else {
+                    characteristic.writeType =
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    rxCharacteristic = characteristic
+                    mtuReady = false
+                    mtuRetried = false
+                    true
+                }
             }
+            if (!installed) return
             // MTU 协商结果通过 onMtuChanged 回来，成功之前 send() 一直返回 false
             val requested = synchronized(gattLock) {
-                runCatching { connection.requestMtu(MTU_REQUEST) }.getOrDefault(false)
+                gatt === connection &&
+                    runCatching { connection.requestMtu(MTU_REQUEST) }.getOrDefault(false)
             }
             if (!requested) {
                 resetIfCurrent(connection)
@@ -294,11 +322,13 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
         override fun onMtuChanged(connection: BluetoothGatt, mtu: Int, status: Int) {
             if (!isCurrent(connection)) return
             if (status == BluetoothGatt.GATT_SUCCESS && mtu >= MIN_USABLE_MTU) {
-                synchronized(gattLock) { mtuReady = true }
+                synchronized(gattLock) {
+                    if (running && gatt === connection) mtuReady = true
+                }
                 return
             }
             val retry = synchronized(gattLock) {
-                if (mtuRetried) {
+                if (!running || gatt !== connection || mtuRetried) {
                     false
                 } else {
                     mtuRetried = true
@@ -306,7 +336,8 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
                 }
             }
             val retried = retry && synchronized(gattLock) {
-                runCatching { connection.requestMtu(MTU_REQUEST) }.getOrDefault(false)
+                gatt === connection &&
+                    runCatching { connection.requestMtu(MTU_REQUEST) }.getOrDefault(false)
             }
             if (retried) return
             logger.w { "MTU negotiation failed (mtu=$mtu, status=$status)" }
@@ -319,7 +350,20 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
         synchronized(gattLock) { gatt === connection }
 
     private fun resetIfCurrent(connection: BluetoothGatt) {
-        if (isCurrent(connection)) resetConnection()
+        // 身份判断与摘除同一临界区：旧写法先查后摘，中间装上的
+        // 新连接会被旧回调误摘。
+        val previous = synchronized(gattLock) {
+            if (gatt !== connection) return
+            mtuReady = false
+            rxCharacteristic = null
+            val current = gatt
+            gatt = null
+            current
+        }
+        previous?.let {
+            runCatching { it.disconnect() }
+            runCatching { it.close() }
+        }
     }
 
     // endregion

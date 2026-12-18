@@ -40,7 +40,11 @@ import ca.cgagnier.wlednativeandroid.ui.effects.unpackRgb
 import ca.cgagnier.wlednativeandroid.ui.isle.SelectedDeviceStore
 import ca.cgagnier.wlednativeandroid.util.normalizedToBrightnessChannel
 import ca.cgagnier.wlednativeandroid.util.normalizedToChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -604,16 +608,31 @@ class DeviceHomeViewModel(
             val imageId = EffectCatalog.byName("Image")?.id ?: return@launch
             val fileName = customGraphicFileName(bytes)
             val speed = normalizedToChannel(graphicSpeedFraction(graphic.speedPercent / 100f))
-            targets(device).forEach { mac ->
-                val target = devices.value.firstOrNull { it.device.macAddress == mac } ?: return@forEach
-                val uploaded = runCatching {
-                    deviceApiFactory.create(target.device).uploadFile(bytes, fileName)
-                }.getOrNull()
-                if (uploaded != null && uploaded.code in 200..299) {
-                    deviceConnectionManager.sendSegmentPatch(mac) { segment ->
-                        segment.copy(effect = imageId, name = fileName, effectSpeed = speed)
+            // 并行上传：串行时一台慢/离线灯堵住其余灯的图文切换。
+            coroutineScope {
+                targets(device).map { mac ->
+                    async {
+                        val target = devices.value
+                            .firstOrNull { it.device.macAddress == mac }
+                            ?: return@async
+                        val uploaded = try {
+                            deviceApiFactory.create(target.device).uploadFile(bytes, fileName)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                            null
+                        }
+                        if (uploaded != null && uploaded.code in 200..299) {
+                            deviceConnectionManager.sendSegmentPatch(mac) { segment ->
+                                segment.copy(
+                                    effect = imageId,
+                                    name = fileName,
+                                    effectSpeed = speed,
+                                )
+                            }
+                        }
                     }
-                }
+                }.awaitAll()
             }
         }
     }
@@ -685,7 +704,9 @@ class DeviceHomeViewModel(
         // 否则又是一次「点了没反应」。
         val lightWasOn = device.stateInfo?.state?.isOn == true
         viewModelScope.launch {
-            val delivered = targets(device).map { mac -> sendNightlight(mac, minutes) }
+            val delivered = coroutineScope {
+                targets(device).map { mac -> async { sendNightlight(mac, minutes) } }.awaitAll()
+            }
             _nightlightEvents.emit(
                 when {
                     delivered.isEmpty() || delivered.any { !it } -> NightlightEvent.Failed
@@ -724,15 +745,23 @@ class DeviceHomeViewModel(
 
     private fun broadcast(device: DeviceWithState, action: suspend (String) -> Boolean) {
         viewModelScope.launch {
-            targets(device).forEach { mac -> action(mac) }
+            // 并行下发：一台灯等重连（sendState 最长等 2 秒）不应
+            // 堵住其余灯，同步指令要同拍到达。
+            coroutineScope {
+                targets(device).map { mac -> async { action(mac) } }.awaitAll()
+            }
         }
     }
 
-    private fun targets(device: DeviceWithState): List<String> = if (selectedDeviceStore.syncEnabled.value) {
-        devices.value.filter { it.isOnline }.map { it.device.macAddress }
-    } else {
-        listOf(device.device.macAddress)
-    }
+    private fun targets(device: DeviceWithState): List<String> =
+        if (selectedDeviceStore.syncEnabled.value) {
+            // 当前设备即使暂时离线也要包含（sendState 会触发重连），
+            // 旧写法只取在线设备会静默丢弃给当前灯的指令。
+            (listOf(device.device.macAddress) +
+                devices.value.filter { it.isOnline }.map { it.device.macAddress }).distinct()
+        } else {
+            listOf(device.device.macAddress)
+        }
 
     private fun currentSegment(device: DeviceWithState): Segment? =
         device.stateInfo?.state?.segment?.firstOrNull()

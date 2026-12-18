@@ -32,7 +32,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private const val TAG = "DeviceConnectionManager"
 private val logger = Logger.withTag(TAG)
@@ -86,6 +89,13 @@ class DeviceConnectionManager(
         var lastSeenPersisted: Long = 0L,
         var nextUpdateCheckAt: Long = 0L,
     ) {
+        /**
+         * 同一台设备的指令串行锁：sendSegmentPatch 是读-改-写
+         * （读当前段落→算 diff→乐观更新→发送），并发两条不同字段的
+         * 补丁会互相覆盖乐观状态、diff 也基于过期段落。不同设备
+         * 各用各的锁，互不阻塞。
+         */
+        val sendMutex = Mutex()
         fun cancelJobs() {
             connectionJob?.cancel()
             updateCheckJob?.cancel()
@@ -249,6 +259,7 @@ class DeviceConnectionManager(
             session.nextUpdateCheckAt = 0L
             session.updateCheckJob?.cancel()
             session.updateCheckJob = managerScope.launch {
+                val self = currentCoroutineContext()[Job]
                 val newTag = determineUpdateTag(
                     current = previous,
                     deviceToUse = device,
@@ -261,8 +272,15 @@ class DeviceConnectionManager(
                 } else {
                     newTag
                 }
-                updateDevice(mac) { current ->
-                    current.copy(updateVersionTag = tag)
+                // 被更新的检查取消后，旧任务若不响应取消仍会跑完：
+                // 只允许当前登记的任务写结果，防旧 tag 覆盖新结果。
+                val isCurrent = synchronized(lock) {
+                    sessions[mac]?.updateCheckJob === self
+                }
+                if (isCurrent) {
+                    updateDevice(mac) { current ->
+                        current.copy(updateVersionTag = tag)
+                    }
                 }
             }
         }
@@ -326,22 +344,33 @@ class DeviceConnectionManager(
         val branch = inferBranch(currentDevice.branch, stateInfo.info.version)
         val repoStr = getRepositoryFromInfo(stateInfo.info)
         val repoId = resolveRepositoryIdSafe(repoStr, currentDevice.repositoryId)
-        persistMetadataChanges(mac, currentDevice, name, branch, repoId)
-
-        // 2. Throttled lastSeen persistence
-        persistThrottledLastSeen(mac, now)
-
-        // 3. Determine software update tag
         val updatedDevice = currentDevice.copy(
             originalName = if (name.isNotBlank()) name else currentDevice.originalName,
             branch = branch,
             repositoryId = repoId,
             lastSeen = now,
         )
-        val updateTag = determineUpdateTag(current, updatedDevice, stateInfo, mac, now)
 
-        // 4. Update in-memory state
-        updateInMemoryState(mac, updatedDevice, stateInfo, updateTag)
+        // 先落内存状态再做慢操作（DB 写、更新检查网络请求）：
+        // 旧顺序在 determineUpdateTag 挂起期间，用户补丁的乐观
+        // 状态已写入，随后被这一帧的旧 stateInfo 整份覆盖，界面
+        // 会闪回旧值直到下一帧。
+        updateInMemoryState(mac, updatedDevice, stateInfo, current.updateVersionTag)
+
+        persistMetadataChanges(mac, currentDevice, name, branch, repoId)
+        persistThrottledLastSeen(mac, now)
+
+        val updateTag = determineUpdateTag(current, updatedDevice, stateInfo, mac, now)
+        updateDevice(mac) { item ->
+            val finalTag = if (item.device.skipUpdateTag.isNotEmpty() &&
+                item.device.skipUpdateTag == updateTag
+            ) {
+                null
+            } else {
+                updateTag
+            }
+            item.copy(updateVersionTag = finalTag)
+        }
     }
 
     /**
@@ -647,6 +676,17 @@ class DeviceConnectionManager(
         segmentId: Int = 0,
         transform: (Segment) -> Segment,
     ): Boolean {
+        val session = synchronized(lock) { sessions[macAddress] } ?: return false
+        return session.sendMutex.withLock {
+            sendSegmentPatchLocked(macAddress, segmentId, transform)
+        }
+    }
+
+    private suspend fun sendSegmentPatchLocked(
+        macAddress: String,
+        segmentId: Int,
+        transform: (Segment) -> Segment,
+    ): Boolean {
         val currentState = _allDevicesWithState.value
             .firstOrNull { it.device.macAddress == macAddress }
             ?.stateInfo
@@ -661,7 +701,7 @@ class DeviceConnectionManager(
         } else {
             segments + after
         }
-        return sendState(
+        return sendStateLocked(
             macAddress,
             patch = State(segment = updated),
             wirePatch = State(segment = listOf(diffSegment(before, after))),
@@ -696,6 +736,15 @@ class DeviceConnectionManager(
     )
 
     suspend fun sendState(macAddress: String, patch: State, wirePatch: State = patch): Boolean {
+        val session = synchronized(lock) { sessions[macAddress] } ?: return false
+        return session.sendMutex.withLock { sendStateLocked(macAddress, patch, wirePatch) }
+    }
+
+    private suspend fun sendStateLocked(
+        macAddress: String,
+        patch: State,
+        wirePatch: State,
+    ): Boolean {
         val connection = synchronized(lock) { sessions[macAddress]?.connection } ?: return false
 
         val previousList = _allDevicesWithState.getAndUpdate { list ->

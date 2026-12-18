@@ -43,6 +43,10 @@ data class AudioFrame(
  *  5. sqrt 感知缩放（对应固件 `FFTScalingMode = 3`）。
  *  6. 上升快 / 回落慢平滑 + 限幅（对应固件 limiter 默认开启）。
  */
+/**
+ * 非线程安全：内部窗口/AGC 状态无锁，只能由单一采集线程调用
+ * （[AudioStreamService] 的 captureLoop 每会话独占一个实例）。
+ */
 class FftAnalyzer(
     private val sampleRate: Int,
     private val windowSize: Int = DEFAULT_WINDOW_SIZE,
@@ -62,6 +66,27 @@ class FftAnalyzer(
     private val real = FloatArray(windowSize)
     private val imaginary = FloatArray(windowSize)
     private val magnitudes = FloatArray(windowSize / 2)
+
+    /** 各段原始平均幅度，每帧复用，避免采集线程逐帧分配。 */
+    private val bandAvg = FloatArray(BAND_COUNT)
+
+    /**
+     * 预计算旋转因子表：`twiddle[k] = exp(-2πi·k/windowSize)`，k in [0, windowSize/2)。
+     * 蝶形运算里角度为 -2π·offset/size，查表下标 offset·(windowSize/size)，
+     * 免去每帧约 windowSize·log2(windowSize)/2 次 cos/sin 调用。
+     */
+    private val twiddleCos = FloatArray(windowSize / 2) { k ->
+        cos(-2.0 * PI * k / windowSize).toFloat()
+    }
+    private val twiddleSin = FloatArray(windowSize / 2) { k ->
+        kotlin.math.sin(-2.0 * PI * k / windowSize).toFloat()
+    }
+
+    /** 幅度归一化系数，按实际窗口大小（旧代码写死默认窗口，换窗口会错）。 */
+    private val twoOverWindow = 2f / windowSize
+
+    /** 频段映射用到的最大 bin；更高的 bin 不参与 GEQ，跳过其 sqrt。 */
+    private val maxBandBin = BANDS.maxOf { it.to }
 
     private val geq = ByteArray(BAND_COUNT)
     /** 平滑后的段值（粉噪后、缩放前），对应固件 `fftAvg`。 */
@@ -91,9 +116,15 @@ class FftAnalyzer(
             }
         }
 
-        // 电平（RMS，未加 AGC）—— 噪声门用
-        val rawRms = computeRms(window)
-        val rawPeak = computePeak(window)
+        // 电平（RMS，未加 AGC）—— 噪声门用；RMS 与峰值同一次遍历算完
+        var sumSquares = 0.0
+        var rawPeak = 0f
+        for (value in window) {
+            sumSquares += (value * value).toDouble()
+            val abs = if (value < 0f) -value else value
+            if (abs > rawPeak) rawPeak = abs
+        }
+        val rawRms = sqrt(sumSquares / windowSize).toFloat().coerceAtLeast(0f)
 
         // 原始响度（AGC 之前，dBFS 线性映射）—— 保留真实音量等级，写入 reserved1[0]
         val rawDbfs = 20f * log10(rawRms.coerceAtLeast(SILENCE_FLOOR))
@@ -109,12 +140,13 @@ class FftAnalyzer(
         fft(real, imaginary)
 
         val maxBin = windowSize / 2
-        for (bin in 1 until maxBin) {
-            magnitudes[bin] = sqrt(real[bin] * real[bin] + imaginary[bin] * imaginary[bin]) * TWO_OVER_WINDOW
+        // 只算频段映射覆盖到的 bin（默认窗口下 215/512），其余不参与 GEQ
+        val magnitudeLimit = min(maxBin, maxBandBin + 1)
+        for (bin in 1 until magnitudeLimit) {
+            magnitudes[bin] = sqrt(real[bin] * real[bin] + imaginary[bin] * imaginary[bin]) * twoOverWindow
         }
 
         // ---- 各段原始平均幅度（对齐固件 fftAddAvg：取区间平均，再乘阻尼）----
-        val bandAvg = FloatArray(BAND_COUNT)
         var loudestBin = 1
         var loudestMag = 0f
         var pinkPeak = 0f
@@ -213,24 +245,6 @@ class FftAnalyzer(
         return true
     }
 
-    private fun computeRms(buf: FloatArray): Float {
-        var sum = 0.0
-        for (i in buf.indices) {
-            val v = buf[i]
-            sum += (v * v).toDouble()
-        }
-        return sqrt(sum / buf.size).toFloat().coerceAtLeast(0f)
-    }
-
-    private fun computePeak(buf: FloatArray): Float {
-        var max = 0f
-        for (i in buf.indices) {
-            val v = if (buf[i] < 0f) -buf[i] else buf[i]
-            if (v > max) max = v
-        }
-        return max
-    }
-
     private fun fft(real: FloatArray, imaginary: FloatArray) {
         val n = real.size
         var j = 0
@@ -254,12 +268,11 @@ class FftAnalyzer(
         var size = 2
         while (size <= n) {
             val half = size shr 1
-            val step = (-2.0 * PI / size).toFloat()
+            val twiddleStep = n / size
             for (start in 0 until n step size) {
                 for (offset in 0 until half) {
-                    val angle = step * offset
-                    val cosValue = cos(angle)
-                    val sinValue = kotlin.math.sin(angle)
+                    val cosValue = twiddleCos[offset * twiddleStep]
+                    val sinValue = twiddleSin[offset * twiddleStep]
                     val evenIndex = start + offset
                     val oddIndex = evenIndex + half
                     val oddReal = real[oddIndex] * cosValue - imaginary[oddIndex] * sinValue
@@ -278,16 +291,14 @@ class FftAnalyzer(
 
     private companion object {
         const val TAG = "FftAnalyzer"
-        const val DEBUG = true
+        // 生产默认关：开启时每 20 帧在采集线程拼字符串打日志
+        const val DEBUG = false
         const val DEBUG_INTERVAL = 20
 
         const val DEFAULT_WINDOW_SIZE = 1024
         const val BAND_COUNT = 16
         const val MAX_BYTE = 255
         const val PCM_SCALE = 32768f
-
-        // 归一化：FFT 幅度 × 2/N，满幅正弦 → 约 1.0
-        const val TWO_OVER_WINDOW = 2f / DEFAULT_WINDOW_SIZE
 
         // 电平映射
         const val LEVEL_FLOOR_DB = -60f

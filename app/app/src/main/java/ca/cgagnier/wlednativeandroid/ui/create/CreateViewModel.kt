@@ -18,7 +18,13 @@ import ca.cgagnier.wlednativeandroid.ui.effects.packRgb
 import ca.cgagnier.wlednativeandroid.ui.isle.SelectedDeviceStore
 import ca.cgagnier.wlednativeandroid.util.GifEncoder
 import ca.cgagnier.wlednativeandroid.util.normalizedToChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -166,6 +172,8 @@ class CreateViewModel(
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
+    private var previewJob: Job? = null
+
     /** 手机本地保存的多色模板。 */
     val paletteTemplates: StateFlow<List<PaletteTemplate>> = paletteTemplateStore.templates
 
@@ -298,23 +306,30 @@ class CreateViewModel(
         _gridRows.value = rows
     }
 
-    /** 把当前图层叠加结果重新栅格化，供预览画布显示。 */
+    /**
+     * 把当前图层叠加结果重新栅格化，供预览画布显示。
+     *
+     * 旧写法在 LaunchedEffect（主线程）同步渲染全部帧 + 预览帧，
+     * 每次按键/拖滑杆都卡主线程。改为后台渲染、取消上一轮未完成的
+     * 预览（只保留最新输入），帧数走只算不渲染的 [GraphicComposer.frameCount]。
+     */
     fun refreshPreview(context: Context) {
-        val frames = GraphicComposer.renderFrames(
-            context = context,
-            cols = _gridCols.value,
-            rows = _gridRows.value,
-            layers = _layers.value,
-            options = graphicOptions(),
-        )
-        _frameCount.value = frames.size.coerceAtLeast(1)
-        _grid.value = GraphicComposer.renderPreview(
-            context = context,
-            cols = _gridCols.value,
-            rows = _gridRows.value,
-            layers = _layers.value,
-            options = graphicOptions(),
-        )
+        val appContext = context.applicationContext
+        val cols = _gridCols.value
+        val rows = _gridRows.value
+        val layers = _layers.value
+        val options = graphicOptions()
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch {
+            // 拖滑杆/连续输入时合并刷新，避免后台排队渲染过期帧
+            delay(PREVIEW_DEBOUNCE_MS)
+            val (count, preview) = withContext(Dispatchers.Default) {
+                GraphicComposer.frameCount(appContext, cols, rows, layers) to
+                    GraphicComposer.renderPreview(appContext, cols, rows, layers, options)
+            }
+            _frameCount.value = count.coerceAtLeast(1)
+            _grid.value = preview
+        }
     }
 
     private fun graphicOptions(): GraphicOptions = GraphicOptions(
@@ -362,96 +377,135 @@ class CreateViewModel(
             _status.value = CreateStatus("请先添加文字、时间或图片", isError = true)
             return
         }
+        // 防重入：旧写法只靠界面禁用按钮，重复触发会两路并发投送、
+        // busy 被先完成的一路提前清掉。
+        if (_busy.value) return
         _busy.value = true
+        val appContext = context.applicationContext
+        val layers = _layers.value
+        val options = graphicOptions()
+        val speed = _speed.value
         viewModelScope.launch {
-            // 多灯同步时 UDP 只同步效果参数、不传图片文件，另一盏没有 GIF 就显示不出来。
-            // 因此投送到所有在线设备（当前设备优先），逐台上传并切换效果。
-            val targets = (listOf(device) + devices.value.filter { it.isOnline })
-                .distinctBy { it.device.macAddress }
-            // 每台设备矩阵尺寸不同（G01 17×21、C01 9×23），必须按各自
-            // 行列分别渲染；同一份 GIF 发给不同尺寸的灯会错位跳动。
-            // 相同尺寸的设备共用一份渲染结果。
-            val payloads = mutableMapOf<Pair<Int, Int>, Pair<ByteArray, String>>()
-            val failures = mutableListOf<String>()
-            targets.forEachIndexed { index, target ->
-                val leds = target.stateInfo?.info?.leds
-                val cols = (leds?.width ?: _gridCols.value).coerceIn(4, MAX_GRID_SIDE)
-                val rows = (leds?.height ?: _gridRows.value).coerceIn(4, MAX_GRID_SIDE)
-                val rendered = runCatching {
-                    payloads.getOrPut(cols to rows) {
-                        val bytes = withContext(Dispatchers.Default) {
-                            val frames = GraphicComposer.renderFrames(
-                                context = context,
-                                cols = cols,
-                                rows = rows,
-                                layers = _layers.value,
-                                options = graphicOptions(),
-                            )
-                            require(frames.any { frame -> frame.colors.any { it != 0 } }) {
-                                "内容还没有点亮任何灯珠"
+            try {
+                // 多灯同步时 UDP 只同步效果参数、不传图片文件，另一盏没有 GIF 就显示不出来。
+                // 因此投送到所有在线设备（当前设备优先），逐台上传并切换效果。
+                val targets = (listOf(device) + devices.value.filter { it.isOnline })
+                    .distinctBy { it.device.macAddress }
+                // 每台设备矩阵尺寸不同（G01 17×21、C01 9×23），必须按各自
+                // 行列分别渲染；同一份 GIF 发给不同尺寸的灯会错位跳动。
+                // 相同尺寸共用一份渲染结果，先按尺寸并行渲染再并行上传：
+                // 旧写法逐台串行，一台超时（3 次 × 180 秒）堵住后面所有灯。
+                val sizes = targets.map { target ->
+                    val leds = target.stateInfo?.info?.leds
+                    (leds?.width ?: _gridCols.value).coerceIn(4, MAX_GRID_SIDE) to
+                        (leds?.height ?: _gridRows.value).coerceIn(4, MAX_GRID_SIDE)
+                }
+                val payloads: Map<Pair<Int, Int>, Result<Pair<ByteArray, String>>> =
+                    coroutineScope {
+                        sizes.distinct().map { (cols, rows) ->
+                            async(Dispatchers.Default) {
+                                (cols to rows) to runCatching {
+                                    val frames = GraphicComposer.renderFrames(
+                                        context = appContext,
+                                        cols = cols,
+                                        rows = rows,
+                                        layers = layers,
+                                        options = options,
+                                    )
+                                    require(frames.any { frame -> frame.colors.any { it != 0 } }) {
+                                        "内容还没有点亮任何灯珠"
+                                    }
+                                    val bytes = buildGif(frames, cols, rows)
+                                    bytes to customGraphicFileName(bytes)
+                                }
                             }
-                            buildGif(frames, cols, rows)
+                        }.awaitAll().toMap()
+                    }
+                val completed = java.util.concurrent.atomic.AtomicInteger(0)
+                val failures: List<String> = coroutineScope {
+                    targets.mapIndexed { index, target ->
+                        async {
+                            val name = target.device.customName.ifBlank {
+                                target.device.originalName.ifBlank { target.device.address }
+                            }
+                            val payload = payloads.getValue(sizes[index]).getOrElse { error ->
+                                return@async "$name：${uploadErrorMessage(error)}"
+                            }
+                            val (bytes, fileName) = payload
+                            val outcome = runCatching {
+                                val api = deviceApiFactory.create(
+                                    target.device,
+                                    UPLOAD_TIMEOUT_SECONDS,
+                                )
+                                var lastError: Throwable? = null
+                                var response: ca.cgagnier.wlednativeandroid.service.api
+                                    .ApiResponse<String>? = null
+                                for (attempt in 1..UPLOAD_ATTEMPTS) {
+                                    try {
+                                        response = api.uploadFile(bytes, fileName)
+                                        if (response.code in 200..299) break
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        lastError = e
+                                    }
+                                    if (attempt < UPLOAD_ATTEMPTS) delay(UPLOAD_RETRY_DELAY_MS)
+                                }
+                                response ?: throw (
+                                    lastError ?: IllegalStateException("upload failed")
+                                    )
+                            }
+                            // runCatching 会吞 CancellationException，必须显式重抛，
+                            // 否则页面销毁后仍继续给剩余设备投送。
+                            outcome.exceptionOrNull()?.let { error ->
+                                if (error is CancellationException) throw error
+                            }
+                            val uploaded = outcome.getOrNull()?.code in 200..299
+                            val applied = uploaded &&
+                                deviceConnectionManager.sendSegmentPatch(
+                                    target.device.macAddress,
+                                ) {
+                                    it.copy(
+                                        effect = IMAGE_EFFECT,
+                                        name = fileName,
+                                        effectSpeed = normalizedToChannel(
+                                            graphicSpeedFraction(speed),
+                                        ),
+                                    )
+                                }
+                            val done = completed.incrementAndGet()
+                            _status.value = CreateStatus(
+                                "正在投送（$done/${targets.size}）",
+                                isError = false,
+                            )
+                            when {
+                                !uploaded ->
+                                    "$name：${uploadErrorMessage(outcome.exceptionOrNull())}"
+                                !applied -> "$name：图片已上传，但切换效果失败"
+                                else -> null
+                            }
                         }
-                        bytes to customGraphicFileName(bytes)
-                    }
+                    }.awaitAll().filterNotNull()
                 }
-                val payload = rendered.getOrNull()
-                if (payload == null) {
-                    val name = target.device.customName.ifBlank {
-                        target.device.originalName.ifBlank { target.device.address }
-                    }
-                    failures += "$name：${uploadErrorMessage(rendered.exceptionOrNull())}"
-                    return@forEachIndexed
-                }
-                val (bytes, fileName) = payload
-                val name = target.device.customName.ifBlank {
-                    target.device.originalName.ifBlank { target.device.address }
-                }
-                _status.value = CreateStatus(
-                    "正在投送到 $name（${index + 1}/${targets.size}）",
-                    isError = false,
-                )
-                val outcome = runCatching {
-                    val api = deviceApiFactory.create(target.device, UPLOAD_TIMEOUT_SECONDS)
-                    var lastError: Throwable? = null
-                    var response: ca.cgagnier.wlednativeandroid.service.api.ApiResponse<String>? = null
-                    for (attempt in 1..UPLOAD_ATTEMPTS) {
-                        try {
-                            response = api.uploadFile(bytes, fileName)
-                            if (response.code in 200..299) break
-                        } catch (e: Exception) {
-                            if (e is kotlinx.coroutines.CancellationException) throw e
-                            lastError = e
-                        }
-                        if (attempt < UPLOAD_ATTEMPTS) kotlinx.coroutines.delay(UPLOAD_RETRY_DELAY_MS)
-                    }
-                    response ?: throw (lastError ?: IllegalStateException("upload failed"))
-                }
-                val uploaded = outcome.getOrNull()?.code in 200..299
-                val applied = uploaded && deviceConnectionManager.sendSegmentPatch(target.device.macAddress) {
-                    it.copy(
-                        effect = IMAGE_EFFECT,
-                        name = fileName,
-                        effectSpeed = normalizedToChannel(graphicSpeedFraction(_speed.value)),
+                _status.value = when {
+                    failures.isEmpty() -> CreateStatus(
+                        if (targets.size > 1) {
+                            "自定义图文已投送到 ${targets.size} 台设备"
+                        } else {
+                            "自定义图文已投送"
+                        },
+                        isError = false,
+                    )
+                    failures.size == targets.size ->
+                        CreateStatus(failures.joinToString("；"), isError = true)
+                    else -> CreateStatus(
+                        "已投送 ${targets.size - failures.size}/${targets.size} 台，" +
+                            "失败：${failures.joinToString("；")}",
+                        isError = true,
                     )
                 }
-                if (!uploaded) {
-                    failures += "$name：${uploadErrorMessage(outcome.exceptionOrNull())}"
-                } else if (!applied) {
-                    failures += "$name：图片已上传，但切换效果失败"
-                }
-            }
-            _busy.value = false
-            _status.value = when {
-                failures.isEmpty() -> CreateStatus(
-                    if (targets.size > 1) "自定义图文已投送到 ${targets.size} 台设备" else "自定义图文已投送",
-                    isError = false,
-                )
-                failures.size == targets.size -> CreateStatus(failures.joinToString("；"), isError = true)
-                else -> CreateStatus(
-                    "已投送 ${targets.size - failures.size}/${targets.size} 台，失败：${failures.joinToString("；")}",
-                    isError = true,
-                )
+            } finally {
+                _busy.value = false
             }
         }
     }
@@ -500,44 +554,56 @@ class CreateViewModel(
             _status.value = CreateStatus("请先添加文字、时间或图片", isError = true)
             return
         }
+        if (_busy.value) return
         _busy.value = true
+        val appContext = context.applicationContext
+        val layers = _layers.value
+        val options = graphicOptions()
+        val cols = _gridCols.value
+        val rows = _gridRows.value
         viewModelScope.launch {
-            val outcome = runCatching {
-                withContext(Dispatchers.Default) {
-                    val cols = _gridCols.value
-                    val rows = _gridRows.value
-                    val frames = GraphicComposer.renderFrames(
-                        context = context,
-                        cols = cols,
-                        rows = rows,
-                        layers = _layers.value,
-                        options = graphicOptions(),
-                    )
-                    require(frames.any { frame -> frame.colors.any { it != 0 } }) { "内容还没有点亮任何灯珠" }
-                    val preview = GraphicComposer.renderPreview(
-                        context = context,
-                        cols = cols,
-                        rows = rows,
-                        layers = _layers.value,
-                        options = graphicOptions(),
-                    )
-                    customGraphicStore.add(
-                        gif = buildGif(frames, cols, rows),
-                        preview = previewBitmap(preview, cols, rows),
-                        speedPercent = (_speed.value * 100f).roundToInt(),
-                        name = graphicFavoriteName(),
-                    )
+            try {
+                val outcome = runCatching {
+                    withContext(Dispatchers.Default) {
+                        val frames = GraphicComposer.renderFrames(
+                            context = appContext,
+                            cols = cols,
+                            rows = rows,
+                            layers = layers,
+                            options = options,
+                        )
+                        require(frames.any { frame -> frame.colors.any { it != 0 } }) {
+                            "内容还没有点亮任何灯珠"
+                        }
+                        val preview = GraphicComposer.renderPreview(
+                            context = appContext,
+                            cols = cols,
+                            rows = rows,
+                            layers = layers,
+                            options = options,
+                        )
+                        customGraphicStore.add(
+                            gif = buildGif(frames, cols, rows),
+                            preview = previewBitmap(preview, cols, rows),
+                            speedPercent = (_speed.value * 100f).roundToInt(),
+                            name = graphicFavoriteName(),
+                        )
+                    }
                 }
+                outcome.exceptionOrNull()?.let { error ->
+                    if (error is CancellationException) throw error
+                }
+                _status.value = outcome.fold(
+                    onSuccess = {
+                        CreateStatus("已收藏自定义图文，可在设备页「动态字幕」中调用", isError = false)
+                    },
+                    onFailure = {
+                        CreateStatus(it.message ?: "收藏失败", isError = true)
+                    },
+                )
+            } finally {
+                _busy.value = false
             }
-            _busy.value = false
-            _status.value = outcome.fold(
-                onSuccess = {
-                    CreateStatus("已收藏自定义图文，可在设备页「动态字幕」中调用", isError = false)
-                },
-                onFailure = {
-                    CreateStatus(it.message ?: "收藏失败", isError = true)
-                },
-            )
         }
     }
 
@@ -612,6 +678,7 @@ class CreateViewModel(
     }
 }
 
+private const val PREVIEW_DEBOUNCE_MS = 80L
 private const val UPLOAD_TIMEOUT_SECONDS = 180L
 private const val UPLOAD_ATTEMPTS = 3
 private const val UPLOAD_RETRY_DELAY_MS = 1500L

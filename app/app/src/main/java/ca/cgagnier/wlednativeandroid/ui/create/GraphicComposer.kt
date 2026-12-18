@@ -116,8 +116,18 @@ object GraphicComposer {
     /** 单次渲染最多生成的 GIF 帧数，避免长内容把内存吃满。 */
     private const val MAX_FRAMES = 96
 
-    private val bitmapCache = HashMap<String, Bitmap?>()
-    private val movieCache = HashMap<String, Movie?>()
+    /**
+     * 图片缓存：预览在后台线程、投送在 Dispatchers.Default 并发访问，
+     * 旧写法裸 HashMap 并发读写可损坏结构；且全尺寸解码无上限、
+     * 永不淘汰，大图直接吃满内存。改为加锁的有限 LRU（只丢引用、
+     * 不 recycle，避免回收正在绘制的图），解码时降采样到上限内。
+     */
+    private val cacheLock = Any()
+    private val bitmapCache = LinkedHashMap<String, Bitmap?>(16, 0.75f, true)
+    private val movieCache = LinkedHashMap<String, Movie?>(16, 0.75f, true)
+
+    private const val MAX_CACHED_IMAGES = 4
+    private const val MAX_DECODE_DIMENSION = 1024
 
     /** 文字里可用的函数占位符，投送时替换成当前时间。 */
     fun resolveText(raw: String, now: Date = Date()): String {
@@ -218,12 +228,7 @@ object GraphicComposer {
             if (layer.type == GraphicLayerType.IMAGE) 1
             else scrollFrameCount(layer, textPaints[index], cols, rows, now, 1)
         }
-        val animFrames = layers.filter { it.type == GraphicLayerType.IMAGE }
-            .maxOfOrNull { gifFrameCount(context, it.imageUri) } ?: 1
-        val frameCount = max(
-            animFrames,
-            scrollCounts.maxOrNull() ?: 1,
-        ).coerceIn(1, MAX_FRAMES)
+        val frameCount = frameCountOf(context, layers, scrollCounts)
 
         val delay = (12f - options.scrollSpeed.coerceIn(0f, 1f) * 8f)
             .roundToInt().coerceIn(4, 12)
@@ -316,6 +321,41 @@ object GraphicComposer {
         ledBitmap.recycle()
 
         return applyTrail(frames, options.trailPercent)
+    }
+
+    private fun frameCountOf(
+        context: Context,
+        layers: List<GraphicLayer>,
+        scrollCounts: List<Int>,
+    ): Int {
+        val animFrames = layers.filter { it.type == GraphicLayerType.IMAGE }
+            .maxOfOrNull { gifFrameCount(context, it.imageUri) } ?: 1
+        return max(animFrames, scrollCounts.maxOrNull() ?: 1).coerceIn(1, MAX_FRAMES)
+    }
+
+    /**
+     * 只算发送时会生成的帧数，不渲染任何帧。
+     *
+     * 预览刷新每次按键/拖滑杆都会触发，旧写法为拿帧数把全部帧
+     * （最多 [MAX_FRAMES] 帧、含 8× 超采样图片层）在主线程渲染一遍，
+     * 再渲染预览帧，是创作页卡顿的主因。
+     */
+    fun frameCount(
+        context: Context,
+        cols: Int,
+        rows: Int,
+        layers: List<GraphicLayer>,
+        now: Date = Date(),
+    ): Int {
+        if (cols <= 0 || rows <= 0) return 1
+        val scrollCounts = layers.map { layer ->
+            if (layer.type == GraphicLayerType.IMAGE) {
+                1
+            } else {
+                scrollFrameCount(layer, buildPaint(layer, rows, 1), cols, rows, now, 1)
+            }
+        }
+        return frameCountOf(context, layers, scrollCounts)
     }
 
     /** 供界面预览：内容溢出时居中显示，避免第一帧是空白。 */
@@ -536,8 +576,12 @@ object GraphicComposer {
             val top = rect.centerY() - targetHeight / 2f
             canvas.translate(left, top)
             canvas.scale(scale, scale)
-            movie.setTime(frameTimeMs)
-            movie.draw(canvas, 0f, 0f, paint)
+            // Movie 非线程安全且被缓存共享：预览与投送并发渲染同一
+            // GIF 时 setTime/draw 必须串行，否则帧互相串扰。
+            synchronized(movie) {
+                movie.setTime(frameTimeMs)
+                movie.draw(canvas, 0f, 0f, paint)
+            }
         } else {
             val bitmap = loadBitmap(context, layer.imageUri)
             if (bitmap != null) {
@@ -559,26 +603,56 @@ object GraphicComposer {
 
     private fun loadBitmap(context: Context, uri: String?): Bitmap? {
         if (uri.isNullOrBlank()) return null
-        if (bitmapCache.containsKey(uri)) return bitmapCache[uri]
+        synchronized(cacheLock) {
+            if (bitmapCache.containsKey(uri)) return bitmapCache[uri]
+        }
+        // 先读尺寸再降采样解码：灯珠矩阵最多 40×40，8× 超采样也
+        // 只需数百像素；原图全尺寸解码（大照片数十 MB）纯属浪费，
+        // 还可能在预览时 OOM。解码在锁外做，不堵其他渲染。
         val bitmap = runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(Uri.parse(uri))?.use { stream ->
-                BitmapFactory.decodeStream(stream)
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            var sampleSize = 1
+            while (bounds.outWidth / (sampleSize * 2) >= MAX_DECODE_DIMENSION ||
+                bounds.outHeight / (sampleSize * 2) >= MAX_DECODE_DIMENSION
+            ) {
+                sampleSize *= 2
+            }
+            val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            context.contentResolver.openInputStream(Uri.parse(uri))?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, options)
             }
         }.getOrNull()
-        bitmapCache[uri] = bitmap
+        synchronized(cacheLock) {
+            bitmapCache[uri] = bitmap
+            trimCache(bitmapCache)
+        }
         return bitmap
+    }
+
+    private fun <T> trimCache(cache: LinkedHashMap<String, T>) {
+        while (cache.size > MAX_CACHED_IMAGES) {
+            cache.remove(cache.keys.first())
+        }
     }
 
     @Suppress("DEPRECATION")
     private fun loadMovie(context: Context, uri: String?): Movie? {
         if (uri.isNullOrBlank() || !isGif(context, uri)) return null
-        if (movieCache.containsKey(uri)) return movieCache[uri]
+        synchronized(cacheLock) {
+            if (movieCache.containsKey(uri)) return movieCache[uri]
+        }
         val movie = runCatching {
             context.contentResolver.openInputStream(Uri.parse(uri))?.use { stream ->
                 Movie.decodeStream(stream)
             }
         }.getOrNull()
-        movieCache[uri] = movie
+        synchronized(cacheLock) {
+            movieCache[uri] = movie
+            trimCache(movieCache)
+        }
         return movie
     }
 

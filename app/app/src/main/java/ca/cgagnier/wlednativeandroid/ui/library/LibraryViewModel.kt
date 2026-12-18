@@ -14,6 +14,9 @@ import ca.cgagnier.wlednativeandroid.ui.effects.buildEffectSegment
 import ca.cgagnier.wlednativeandroid.ui.effects.filterEffects
 import ca.cgagnier.wlednativeandroid.ui.effects.packRgb
 import ca.cgagnier.wlednativeandroid.ui.isle.SelectedDeviceStore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -96,14 +99,16 @@ class LibraryViewModel(
         viewModelScope.launch {
             val favorite = favoriteEffectDao.findByEffectId(effectId)
             val macs = targets(device)
-            var allSucceeded = true
-            for (mac in macs) {
-                val success = deviceConnectionManager.sendSegmentPatch(mac) { segment ->
-                    buildEffectSegment(segment, effectId, favorite)
-                }
-                if (!success) allSucceeded = false
+            val results = coroutineScope {
+                macs.map { mac ->
+                    async {
+                        deviceConnectionManager.sendSegmentPatch(mac) { segment ->
+                            buildEffectSegment(segment, effectId, favorite)
+                        }
+                    }
+                }.awaitAll()
             }
-            onResult(allSucceeded)
+            onResult(results.all { it })
         }
     }
 
@@ -114,7 +119,9 @@ class LibraryViewModel(
      */
     private fun targets(device: DeviceWithState): List<String> =
         if (selectedDeviceStore.syncEnabled.value) {
-            devices.value.filter { it.isOnline }.map { it.device.macAddress }
+            // 当前设备即使暂时离线也要包含（sendState 会触发重连）
+            (listOf(device.device.macAddress) +
+                devices.value.filter { it.isOnline }.map { it.device.macAddress }).distinct()
         } else {
             listOf(device.device.macAddress)
         }
