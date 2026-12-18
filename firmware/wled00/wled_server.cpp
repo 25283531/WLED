@@ -261,25 +261,31 @@ static void handleUpload(AsyncWebServerRequest *request, const String& filename,
     // State bit: onDisconnect also fires after a completed upload;
     // only resume if this upload still owns the suspension, never
     // unfreeze a strip suspended by a later OTA/upload.
-    auto uploadActive = std::make_shared<bool>(true);
-    request->_tempObject = new std::shared_ptr<bool>(uploadActive);
-    request->onDisconnect([request, uploadActive]() {
-      if (!*uploadActive) return;
-      *uploadActive = false;
-      if (request->_tempFile) request->_tempFile.close();
-      strip.resume();
+    // Plain bool flag owned by _tempObject, freed only in
+    // onDisconnect: AsyncWebServerRequest's destructor free()s a
+    // non-null _tempObject, so a C++ shared_ptr there is UB + leak
+    // on mid-upload disconnect. handleUpload/onDisconnect both run
+    // on async_tcp, no shared ownership needed.
+    request->_tempObject = new bool(true);
+    request->onDisconnect([request]() {
+      auto* active = static_cast<bool*>(request->_tempObject);
+      request->_tempObject = nullptr;
+      if (active) {
+        const bool stillActive = *active;
+        delete active;
+        if (stillActive) {
+          if (request->_tempFile) request->_tempFile.close();
+          strip.resume();
+        }
+      }
     });
     // AI: end
 #endif
     request->_tempFile = WLED_FS.open(finalname, "w");
     if (!request->_tempFile) {
 #ifdef LUMI_G01
-      if (request->_tempObject) {
-        auto* active = static_cast<std::shared_ptr<bool>*>(request->_tempObject);
-        **active = false;
-        delete active;
-        request->_tempObject = nullptr;
-      }
+      // Mark inactive only; onDisconnect owns the delete.
+      if (request->_tempObject) *static_cast<bool*>(request->_tempObject) = false;
       strip.resume();
 #endif
       if (isFinal) request->send(500, FPSTR(CONTENT_TYPE_PLAIN), F("Could not open file for writing"));
@@ -298,12 +304,8 @@ static void handleUpload(AsyncWebServerRequest *request, const String& filename,
   if (isFinal) {
     request->_tempFile.close();
 #ifdef LUMI_G01
-    if (request->_tempObject) {
-      auto* active = static_cast<std::shared_ptr<bool>*>(request->_tempObject);
-      **active = false;
-      delete active;
-      request->_tempObject = nullptr;
-    }
+    // Mark inactive only; onDisconnect owns the delete.
+    if (request->_tempObject) *static_cast<bool*>(request->_tempObject) = false;
     strip.resume();
     Serial.printf("[Upload] done %s heap=%u\n", filename.c_str(),
                   static_cast<unsigned>(ESP.getFreeHeap()));

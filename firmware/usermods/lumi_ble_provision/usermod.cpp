@@ -955,12 +955,20 @@ class LumiBleProvisionUsermod : public Usermod {
       }
     }
 
-    if (shutdownStarted && now - shutdownStartedAt > SHUTDOWN_GRACE_MS) {
+    // Read-side snapshot under commandMux (disconnect callback and
+    // OTA restore write these from other tasks).
+    bool shutdownSnapshot;
+    uint32_t shutdownAtSnapshot;
+    portENTER_CRITICAL(&commandMux);
+    shutdownSnapshot = shutdownStarted;
+    shutdownAtSnapshot = shutdownStartedAt;
+    portEXIT_CRITICAL(&commandMux);
+    if (shutdownSnapshot && now - shutdownAtSnapshot > SHUTDOWN_GRACE_MS) {
       stopBleProvisioning();
       return;
     }
 
-    if (!windowNeverExpires && !shutdownStarted &&
+    if (!windowNeverExpires && !shutdownSnapshot &&
         bleServer != nullptr &&
         bleServer->getConnectedCount() == 0 &&
         now - bleStartedAt > ADVERTISE_TIMEOUT_MS) {

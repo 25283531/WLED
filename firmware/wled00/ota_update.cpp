@@ -1,7 +1,9 @@
 #include "ota_update.h"
 #include "wled.h"
 #include "lumi_log.h"
+#ifdef ESP32
 #include <atomic>
+#endif
 
 #ifdef ESP32
 #include <esp_app_format.h>
@@ -77,6 +79,7 @@ bool otaUploadInProgress() { return s_otaInProgress; }
 // and hold it until success-reboot, failure, abort or timeout.
 namespace {
   enum OtaOwner : uint8_t { OTA_OWNER_NONE = 0, OTA_OWNER_MULTIPART = 1, OTA_OWNER_CHUNK = 2 };
+#ifdef ESP32
   std::atomic<uint8_t> s_otaOwner{OTA_OWNER_NONE};
   bool otaAcquire(OtaOwner owner) {
     uint8_t expected = OTA_OWNER_NONE;
@@ -87,6 +90,19 @@ namespace {
     s_otaOwner.compare_exchange_strong(expected, OTA_OWNER_NONE);
   }
   bool otaOwnedBy(OtaOwner owner) { return s_otaOwner.load() == (uint8_t)owner; }
+#else
+  // ESP8266: single-core, OTA handlers run on the one async task.
+  uint8_t s_otaOwner = OTA_OWNER_NONE;
+  bool otaAcquire(OtaOwner owner) {
+    if (s_otaOwner != OTA_OWNER_NONE) return false;
+    s_otaOwner = (uint8_t)owner;
+    return true;
+  }
+  void otaRelease(OtaOwner owner) {
+    if (s_otaOwner == (uint8_t)owner) s_otaOwner = OTA_OWNER_NONE;
+  }
+  bool otaOwnedBy(OtaOwner owner) { return s_otaOwner == (uint8_t)owner; }
+#endif
 }
 // AI: end
 
@@ -243,6 +259,7 @@ static void endOTA(AsyncWebServerRequest *request) {
 
   DEBUG_PRINTF_P(PSTR("EndOTA %x --> %x (%d)\n"), (uintptr_t)request,(uintptr_t) context, context ? context->uploadComplete : 0);
   if (context) {
+    bool otaSucceeded = false;
     if (context->updateStarted) {  // We initialized the update
       // We use Update.end() because not all forms of Update() support an abort.
       // If the upload is incomplete, Update.end(false) should error out.
@@ -254,6 +271,7 @@ static void endOTA(AsyncWebServerRequest *request) {
         bootloopCheckOTA(); // let the bootloop-checker know there was an OTA update
         #endif
         doReboot = true;
+        otaSucceeded = true;
         context->needsRestart = false;
       } else {
         lumiLogf("[OTA] end failed: %s\n", Update.UPDATE_ERROR());
@@ -268,7 +286,9 @@ static void endOTA(AsyncWebServerRequest *request) {
       WLED::instance().enableWatchdog();
       #endif
     }
-    if (context->otaOwned) otaRelease(OTA_OWNER_MULTIPART);
+    // Success keeps ownership until reboot (like chunked): a new
+    // OTA must not start in the window before doReboot fires.
+    if (context->otaOwned && !otaSucceeded) otaRelease(OTA_OWNER_MULTIPART);
     delete context;
   }
 };

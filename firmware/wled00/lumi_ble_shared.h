@@ -143,14 +143,26 @@ inline void applyAdvertising() {
   if (!NimBLEDevice::isInitialized()) return;
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   if (adv == nullptr) return;
+  // Suppressed and already silent: do not touch NimBLE at all.
+  // setDesired() during OTA runs on AsyncTCP; poll() rebuilds
+  // advertising from loop() once suppression lifts.
+  if (suppressed && !adv->isAdvertising()) return;
   const uint8_t effectiveMask = suppressed ? 0 : desiredMask;
   if (effectiveMask != appliedMask) {
     // Rebuild service UUIDs from owners; never accumulate stale UUIDs.
     const bool wasAdvertising = adv->isAdvertising();
     if (wasAdvertising) adv->stop();
     adv->removeServices();
-    if ((effectiveMask & OWNER_PROVISION) && provisionUuid) adv->addServiceUUID(provisionUuid);
-    if ((effectiveMask & OWNER_AUDIO) && audioUuid) adv->addServiceUUID(audioUuid);
+    // Both UUIDs are 128-bit: Flags(3B) + one UUID(18B) = 21B of
+    // the 31B advertising packet; two would need 37B and NimBLE
+    // drops one or fails start() with BLE_HS_EMSGSIZE. Provisioning
+    // is a temporary window and wins; when it closes, appliedMask
+    // (both bits) != effectiveMask (audio) rebuilds with audio.
+    if ((effectiveMask & OWNER_PROVISION) && provisionUuid) {
+      adv->addServiceUUID(provisionUuid);
+    } else if ((effectiveMask & OWNER_AUDIO) && audioUuid) {
+      adv->addServiceUUID(audioUuid);
+    }
     portENTER_CRITICAL(&s.mux);
     s.appliedMask = effectiveMask;
     portEXIT_CRITICAL(&s.mux);
