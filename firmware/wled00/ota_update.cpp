@@ -295,10 +295,6 @@ static void endOTA(AsyncWebServerRequest *request) {
 
 static bool beginOTA(AsyncWebServerRequest *request, UpdateContext* context)
 {
-  #ifdef ESP8266
-  Update.runAsync(true);
-  #endif
-
   if (!otaAcquire(OTA_OWNER_MULTIPART)) {
       request->send(503);
       setOTAReplied(request);
@@ -310,6 +306,9 @@ static bool beginOTA(AsyncWebServerRequest *request, UpdateContext* context)
       setOTAReplied(request);
       return false; // ownership released by endOTA() via onDisconnect/result
   }
+  #ifdef ESP8266
+  Update.runAsync(true); // only the OTA owner may touch global Update
+  #endif
 
   #if WLED_WATCHDOG_TIMEOUT > 0
   WLED::instance().disableWatchdog();
@@ -575,7 +574,7 @@ namespace {
 String otaChunkBegin(size_t totalSize, bool skipValidation) {
   ChunkLock lock;
   if (!lock.held) return F("OTA busy");
-  if (s_chunk.active || Update.isRunning()) return F("Another update is already in progress");
+  if (s_chunk.active) return F("Another update is already in progress");
   if (totalSize < METADATA_OFFSET + METADATA_SEARCH_RANGE) return F("Missing firmware size");
   size_t freeSpace = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
   if (totalSize > freeSpace) {
@@ -583,6 +582,11 @@ String otaChunkBegin(size_t totalSize, bool skipValidation) {
          + F(" bytes, OTA partition holds ") + String((unsigned)freeSpace);
   }
   if (!otaAcquire(OTA_OWNER_CHUNK)) return F("Another update is already in progress");
+  // Only the token owner may inspect the shared global Update object.
+  if (Update.isRunning()) {
+    otaRelease(OTA_OWNER_CHUNK);
+    return F("Another update is already in progress");
+  }
   #if WLED_WATCHDOG_TIMEOUT > 0
   WLED::instance().disableWatchdog();
   #endif
