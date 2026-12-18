@@ -270,6 +270,7 @@ class DeviceConnectionManager(
             val session = sessions[mac] ?: return
             session.nextUpdateCheckAt = 0L
             session.updateCheckJob?.cancel()
+            val connection = session.connection
             session.updateCheckJob = managerScope.launch {
                 val self = currentCoroutineContext()[Job]
                 val newTag = determineUpdateTag(
@@ -277,6 +278,8 @@ class DeviceConnectionManager(
                     deviceToUse = device,
                     stateInfo = stateInfo,
                     mac = mac,
+                    session = session,
+                    connection = connection,
                     now = timeProvider(),
                 )
                 val tag = if (device.skipUpdateTag.isNotEmpty() && device.skipUpdateTag == newTag) {
@@ -290,7 +293,10 @@ class DeviceConnectionManager(
                 // scheduleModifiedUpdateCheck 登记新任务也持同一把锁，
                 // 两者互斥后提交即原子。
                 synchronized(lock) {
-                    if (sessions[mac]?.updateCheckJob === self) {
+                    // 地址变更换 connection 后旧检查结果同样作废
+                    if (sessions[mac]?.updateCheckJob === self &&
+                        sessions[mac]?.connection === connection
+                    ) {
                         updateDevice(mac) { current ->
                             current.copy(updateVersionTag = tag)
                         }
@@ -346,6 +352,10 @@ class DeviceConnectionManager(
         updateDevice(mac) { it.copy(websocketStatus = status) }
     }
 
+    /** 本帧的 Session/connection 是否仍是当前登记的（删除重加或地址变更换 connection 后为 false）。 */
+    private fun isCurrentFrame(mac: String, session: DeviceSession, connection: DeviceConnection): Boolean =
+        synchronized(lock) { sessions[mac] === session && session.connection === connection }
+
     private suspend fun onIncomingStateInfo(mac: String, connection: DeviceConnection, stateInfo: DeviceStateInfo) {
         val session = synchronized(lock) {
             sessions[mac]?.takeIf { it.connection === connection }
@@ -398,17 +408,26 @@ class DeviceConnectionManager(
         }
         val updatedDevice = deviceBeforeRepo.copy(repositoryId = repoId)
 
-        persistMetadataChanges(mac, currentDevice, name, branch, repoId)
-        persistThrottledLastSeen(mac, now)
+        // 元数据持久化前再复核身份：repositoryId 合并后到此处之间
+        // 地址可能已变更，旧帧的 originalName/branch/repositoryId
+        // 不应再写 DB。persistMetadataChanges 内部每次写前还会
+        // 逐项复核，缩小挂起期间身份变化的窗口。
+        if (!isCurrentFrame(mac, session, connection)) return
+        persistMetadataChanges(mac, session, connection, currentDevice, name, branch, repoId)
+        persistThrottledLastSeen(mac, session, connection, now)
 
-        val updateTag = determineUpdateTag(current, updatedDevice, stateInfo, mac, now)
+        val updateTag = determineUpdateTag(current, updatedDevice, stateInfo, mac, session, connection, now)
         // determineUpdateTag 挂起期间若已有更新帧落内存（序号已变），
         // 本帧的 tag 已过期，跳过写入免覆盖新帧的结果，新帧自己的
         // 检查会写最终 tag。序号核对与写入同一临界区，与入帧落
         // 内存互斥；Session 已被替换（删除重加）同样跳过，防旧
-        // Session 的序号与新 Session 撞号误提交。
+        // Session 的序号与新 Session 撞号误提交。地址变更时
+        // Session 不变、只换 connection，须一并核对 connection，
+        // 否则旧连接帧的 tag 仍会写入当前设备。
         synchronized(lock) {
-            if (sessions[mac] === session && session.incomingFrameRevision == frameRevision) {
+            if (sessions[mac] === session && session.connection === connection &&
+                session.incomingFrameRevision == frameRevision
+            ) {
                 updateDevice(mac) { item ->
                     val finalTag = if (item.device.skipUpdateTag.isNotEmpty() &&
                         item.device.skipUpdateTag == updateTag
@@ -452,23 +471,32 @@ class DeviceConnectionManager(
 
     private suspend fun persistMetadataChanges(
         mac: String,
+        session: DeviceSession,
+        connection: DeviceConnection,
         currentDevice: Device,
         name: String,
         branch: Branch,
         repoId: Long,
     ) {
+        // 每次写 DB 前复核本帧身份：写操作会挂起，挂起期间地址
+        // 变更后旧帧的后续字段不应再落库。单次写本身与身份变化
+        // 仍非原子（需带版本条件的持久化才能严格保证），此处把
+        // 窗口压到单字段写入时长。
+        if (!isCurrentFrame(mac, session, connection)) return
         if (name.isNotBlank() && name != currentDevice.originalName) {
             runCatchingNonCancellation({ "Failed to update originalName for $mac" }) {
                 store.updateOriginalName(mac, name)
             }
         }
 
+        if (!isCurrentFrame(mac, session, connection)) return
         if (branch != currentDevice.branch) {
             runCatchingNonCancellation({ "Failed to update branch for $mac" }) {
                 store.updateBranch(mac, branch)
             }
         }
 
+        if (!isCurrentFrame(mac, session, connection)) return
         if (repoId != currentDevice.repositoryId) {
             runCatchingNonCancellation({ "Failed to update repositoryId for $mac" }) {
                 store.updateRepositoryId(mac, repoId)
@@ -476,9 +504,14 @@ class DeviceConnectionManager(
         }
     }
 
-    private suspend fun persistThrottledLastSeen(mac: String, now: Long) {
+    private suspend fun persistThrottledLastSeen(
+        mac: String,
+        session: DeviceSession,
+        connection: DeviceConnection,
+        now: Long,
+    ) {
         val shouldPersist = synchronized(lock) {
-            val session = sessions[mac] ?: return
+            if (sessions[mac] !== session || session.connection !== connection) return
             if (now - session.lastSeenPersisted >= config.lastSeenPersistIntervalMs) {
                 session.lastSeenPersisted = now
                 true
@@ -522,11 +555,18 @@ class DeviceConnectionManager(
         deviceToUse: Device,
         stateInfo: DeviceStateInfo,
         mac: String,
+        session: DeviceSession,
+        connection: DeviceConnection,
         now: Long,
     ): String? {
         val metadataChanged = hasMetadataChanged(current, deviceToUse, stateInfo)
         val shouldSkipCheck = synchronized(lock) {
-            val session = sessions[mac] ?: return current.updateVersionTag
+            // 身份已变（删除重加/地址变更换 connection）则不读不写
+            // nextUpdateCheckAt：旧连接的检查不能改新连接共用的
+            // 缓存时间，否则新连接的更新检查会被误跳过。
+            if (sessions[mac] !== session || session.connection !== connection) {
+                return current.updateVersionTag
+            }
             if (!metadataChanged && now < session.nextUpdateCheckAt) {
                 true
             } else {
@@ -543,7 +583,9 @@ class DeviceConnectionManager(
         val resolvedTag = runCatchingNonCancellation({ "Failed to check update for $mac" }) {
             val tag = updateTagResolver.checkForUpdate(deviceToUse, stateInfo)
             synchronized(lock) {
-                sessions[mac]?.nextUpdateCheckAt = now + config.updateCheckCacheTtlMs
+                if (sessions[mac] === session && session.connection === connection) {
+                    session.nextUpdateCheckAt = now + config.updateCheckCacheTtlMs
+                }
             }
             checkSucceeded = true
             tag

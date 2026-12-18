@@ -624,11 +624,19 @@ class DeviceHomeViewModel(
                         try {
                             val target = devices.value
                                 .firstOrNull { it.device.macAddress == mac }
-                                ?: return@async
+                            if (target == null) {
+                                logger.w { "Skip custom graphic for $mac: target device not found" }
+                                return@async
+                            }
                             stage = "upload"
                             val uploaded = deviceApiFactory.create(target.device)
                                 .uploadFile(bytes, fileName)
-                            if (uploaded.code in 200..299) {
+                            if (uploaded.code !in 200..299) {
+                                // HTTP 非 2xx 不抛异常，不记日志就无据可查
+                                logger.e {
+                                    "Failed to apply custom graphic to $mac at stage: upload, HTTP ${uploaded.code}"
+                                }
+                            } else {
                                 stage = "switch effect"
                                 deviceConnectionManager.sendSegmentPatch(mac) { segment ->
                                     segment.copy(
