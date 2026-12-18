@@ -1572,8 +1572,8 @@ class AudioReactive : public Usermod {
       char deviceName[16];
       snprintf_P(deviceName, sizeof(deviceName), PSTR("%s-%02X%02X"), WLED_PRODUCT_NAME, mac[4], mac[5]);
 
-      lumiBle::state().audioConnect = &bleAudioOnConnect;
-      lumiBle::state().audioDisconnect = &bleAudioOnDisconnect;
+      lumiBle::registerAudioCallbacks(&bleAudioOnConnect, &bleAudioOnDisconnect);
+      lumiBle::registerServiceUuid(lumiBle::OWNER_AUDIO, BLE_AUDIO_SERVICE_UUID);
       NimBLEServer* server = lumiBle::ensureServer(deviceName);
       if (server == nullptr) { bleStarted = false; return; }
       NimBLEService* service = server->createService(BLE_AUDIO_SERVICE_UUID);
@@ -1584,7 +1584,6 @@ class AudioReactive : public Usermod {
       service->start();
 
       NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
-      advertising->addServiceUUID(BLE_AUDIO_SERVICE_UUID);
       advertising->enableScanResponse(true);   // device name travels in the scan response
       lumiBle::setDesired(lumiBle::OWNER_AUDIO, true);
       DEBUGSR_PRINT(F("AR: BLE sound sync ready as "));
