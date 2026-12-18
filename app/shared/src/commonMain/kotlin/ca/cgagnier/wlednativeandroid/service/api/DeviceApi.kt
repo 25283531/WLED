@@ -140,7 +140,11 @@ suspend fun DeviceApi.updateDevice(
     return updateDevice(bytes, binaryPath.name)
 }
 
-class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpClient) : DeviceApi {
+class KtorDeviceApi(
+    private val baseUrl: String,
+    private val httpClient: HttpClient,
+    private val fallbackHttpClient: HttpClient? = null,
+) : DeviceApi {
 
     private fun normalizeUrl(path: String): String {
         val base = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
@@ -153,9 +157,21 @@ class KtorDeviceApi(private val baseUrl: String, private val httpClient: HttpCli
         // 设备重启前后 info 必须现查：禁止共用客户端的缓存应答，
         // 也不复用重启前池子里的旧连接（对端已消失时会在死连接上耗满读超时，
         // OTA 第 3 步探活因此迟迟看不到新版本）。
-        val response = httpClient.get(normalizeUrl("json/info")) {
-            header(HttpHeaders.CacheControl, "no-cache")
-            header(HttpHeaders.Connection, "close")
+        val response = try {
+            httpClient.get(normalizeUrl("json/info")) {
+                header(HttpHeaders.CacheControl, "no-cache")
+                header(HttpHeaders.Connection, "close")
+            }
+        } catch (e: Exception) {
+            // Fresh-client probe failed: fall back to the shared
+            // client once before giving up (also keeps unit tests
+            // on their mock engine).
+            val fallback = fallbackHttpClient ?: throw e
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            fallback.get(normalizeUrl("json/info")) {
+                header(HttpHeaders.CacheControl, "no-cache")
+                header(HttpHeaders.Connection, "close")
+            }
         }
         return if (response.status.isSuccess()) {
             ApiResponse(code = response.status.value, body = response.body<Info>())
@@ -533,15 +549,23 @@ class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
      */
     fun create(address: String, timeout: Long): DeviceApi {
         val timeoutMillis = timeout * MILLIS_PER_SECOND
-        val baseClient = freshDeviceHttpClient() ?: defaultHttpClient
-        val customHttpClient = baseClient.config {
+        fun withTimeout(client: HttpClient) = client.config {
             install(HttpTimeout) {
                 requestTimeoutMillis = timeoutMillis
                 connectTimeoutMillis = timeoutMillis
                 socketTimeoutMillis = timeoutMillis
             }
         }
-        return KtorDeviceApi(normalizeAddress(address), customHttpClient)
+        val fresh = freshDeviceHttpClient()
+        return if (fresh != null) {
+            KtorDeviceApi(
+                normalizeAddress(address),
+                withTimeout(fresh),
+                fallbackHttpClient = withTimeout(defaultHttpClient),
+            )
+        } else {
+            KtorDeviceApi(normalizeAddress(address), withTimeout(defaultHttpClient))
+        }
     }
 
     /**
