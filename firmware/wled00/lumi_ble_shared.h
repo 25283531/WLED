@@ -42,6 +42,12 @@ struct State {
   // regardless of usermod onUpdateBegin(false) call order.
   bool otaRestorePending = false;
   uint32_t otaRestoreAt = 0;
+  // OTA stop not yet completed (advMutex timeout or stop failure in
+  // setOtaSuppressed): poll() retries from loop() until advertising
+  // is verifiably stopped. otaSuppressed alone does NOT mean BLE is
+  // already silent.
+  bool otaStopPending = false;
+  uint32_t otaStopRetryAt = 0;
   const char* provisionUuid = nullptr;
   const char* audioUuid = nullptr;
   // AI: end
@@ -173,69 +179,67 @@ inline void scheduleRestart(uint32_t delayMs) {
   portEXIT_CRITICAL(&s.mux);
 }
 
+// True while advertising must not be (re)built yet: OTA suppression,
+// the OTA-failure restore window, or disconnect backoff -- whichever
+// deadline is latest wins. setDesired() only records desiredMask in
+// these windows; poll() performs the rebuild from loop().
+inline bool advertisingDeferred() {
+  State& s = state();
+  const uint32_t now = millis();
+  bool deferred;
+  portENTER_CRITICAL(&s.mux);
+  deferred = s.otaSuppressed
+    || (s.otaRestorePending && (int32_t)(now - s.otaRestoreAt) < 0)
+    || (s.restartPending && (int32_t)(now - s.restartAt) < 0);
+  portEXIT_CRITICAL(&s.mux);
+  return deferred;
+}
+
 inline void applyAdvertising() {
   State& s = state();
-  // OTA restore window: only poll() after the deadline may touch
-  // NimBLE advertising. setDesired() from AsyncTCP (either usermod
-  // order) just records desiredMask until then.
-  {
-    const uint32_t now = millis();
-    bool deferred;
-    portENTER_CRITICAL(&s.mux);
-    deferred = s.otaRestorePending && (int32_t)(now - s.otaRestoreAt) < 0;
-    portEXIT_CRITICAL(&s.mux);
-    if (deferred) return;
-  }
+  // OTA suppression is unconditional: never touch NimBLE advertising
+  // from here while suppressed, even if a failed/pending OTA stop
+  // left it running -- that stop is retried by poll(), and the
+  // post-OTA rebuild also happens in poll() after the restore
+  // window. setDesired() during OTA runs on AsyncTCP.
+  if (advertisingDeferred()) return;
   BleLock lock(advMutex());
   if (!lock.held) { scheduleRestart(200); return; }
-  // Re-check restore window under advMutex: setOtaSuppressed(false)
-  // may have opened it while this call waited for the mutex.
-  {
-    const uint32_t now = millis();
-    bool deferred;
-    portENTER_CRITICAL(&s.mux);
-    deferred = s.otaRestorePending && (int32_t)(now - s.otaRestoreAt) < 0;
-    portEXIT_CRITICAL(&s.mux);
-    if (deferred) return;
-  }
+  // Re-check under advMutex: suppression / restore window / backoff
+  // may have begun while this call waited for the mutex.
+  if (advertisingDeferred()) return;
   // Re-read state under advMutex: no stale snapshot can overwrite a
   // newer desiredMask, rebuilds are fully serialized.
   uint8_t desiredMask, appliedMask;
-  bool suppressed;
   const char* provisionUuid;
   const char* audioUuid;
   portENTER_CRITICAL(&s.mux);
   desiredMask = s.desiredMask;
   appliedMask = s.appliedMask;
-  suppressed = s.otaSuppressed;
   provisionUuid = s.provisionUuid;
   audioUuid = s.audioUuid;
   portEXIT_CRITICAL(&s.mux);
   if (!NimBLEDevice::isInitialized()) return;
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   if (adv == nullptr) return;
-  // Suppressed and already silent: do not touch NimBLE at all.
-  // setDesired() during OTA runs on AsyncTCP; poll() rebuilds
-  // advertising from loop() once suppression lifts.
-  if (suppressed && !adv->isAdvertising()) return;
-  const uint8_t effectiveMask = suppressed ? 0 : desiredMask;
+  const uint8_t effectiveMask = desiredMask; // suppression handled above
   if (effectiveMask != appliedMask) {
-    // Rebuild service UUIDs from owners; never accumulate stale UUIDs.
-    const bool wasAdvertising = adv->isAdvertising();
-    bool ok = true;
-    if (wasAdvertising) ok = adv->stop() && ok;
-    ok = adv->removeServices() && ok;
+    // Rebuild service UUIDs from owners; never accumulate stale
+    // UUIDs. Strictly staged: any step failing aborts the rebuild
+    // (never modify the service list while still advertising),
+    // leaves appliedMask untouched, and poll() retries in 1 s.
+    if (adv->isAdvertising() && !adv->stop()) { scheduleRestart(1000); return; }
+    if (!adv->removeServices()) { scheduleRestart(1000); return; }
     // Both UUIDs are 128-bit: Flags(3B) + one UUID(18B) = 21B of
     // the 31B advertising packet; two would need 37B and NimBLE
     // drops one or fails start() with BLE_HS_EMSGSIZE. Provisioning
     // is a temporary window and wins; when it closes, appliedMask
     // (both bits) != effectiveMask (audio) rebuilds with audio.
     if ((effectiveMask & OWNER_PROVISION) && provisionUuid) {
-      ok = adv->addServiceUUID(provisionUuid) && ok;
+      if (!adv->addServiceUUID(provisionUuid)) { scheduleRestart(1000); return; }
     } else if ((effectiveMask & OWNER_AUDIO) && audioUuid) {
-      ok = adv->addServiceUUID(audioUuid) && ok;
+      if (!adv->addServiceUUID(audioUuid)) { scheduleRestart(1000); return; }
     }
-    if (!ok) { scheduleRestart(1000); return; } // appliedMask untouched: retry rebuild
     portENTER_CRITICAL(&s.mux);
     s.appliedMask = effectiveMask;
     portEXIT_CRITICAL(&s.mux);
@@ -253,13 +257,31 @@ inline void setDesired(Owner owner, bool want) {
   applyAdvertising(); // no-ops inside OTA restore window / suppression
 }
 
+// Perform the OTA stop; caller must hold advMutex. Returns true only
+// when advertising is verifiably stopped (disconnect has been issued
+// to every current peer). desiredMask is preserved so pre-OTA owners
+// come back on restore; appliedMask is forced to rebuild UUIDs.
+inline bool performOtaStopLocked() {
+  State& s = state();
+  NimBLEServer* server;
+  portENTER_CRITICAL(&s.mux);
+  server = s.server;
+  s.appliedMask = 0xFF;
+  portEXIT_CRITICAL(&s.mux);
+  NimBLEDevice::stopAdvertising();
+  if (server != nullptr) {
+    for (uint16_t handle : server->getPeerDevices()) server->disconnect(handle);
+  }
+  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  return adv == nullptr || !adv->isAdvertising();
+}
+
 // OTA: stop advertising, suppress restarts, drop current client so
 // the single radio + heap go to the upload. Restore is deferred to
 // poll() (loop context, 1 s backoff): onUpdateBegin(false) runs on
 // AsyncTCP and must not restart advertising inline.
 inline void setOtaSuppressed(bool suppressed) {
   State& s = state();
-  NimBLEServer* server;
   bool transition;
   const uint32_t restoreAt = millis() + 1000;
   portENTER_CRITICAL(&s.mux);
@@ -273,37 +295,72 @@ inline void setOtaSuppressed(bool suppressed) {
     s.otaRestorePending = true;
     s.restartAt = restoreAt;
     s.restartPending = true;
+    s.otaStopPending = false; // OTA over: restore path takes over
   }
-  server = s.server;
   portEXIT_CRITICAL(&s.mux);
   if (suppressed && transition && NimBLEDevice::isInitialized()) {
     // Serialize with applyAdvertising() so stop/disconnect cannot
-    // interleave with a rebuild on another task.
+    // interleave with a rebuild on another task. On lock timeout do
+    // NOT touch NimBLE unlocked: record the pending stop and let
+    // poll() retry from loop() until it verifiably completes.
     BleLock lock(advMutex());
-    NimBLEDevice::stopAdvertising();
-    if (server != nullptr) {
-      for (uint16_t handle : server->getPeerDevices()) server->disconnect(handle);
+    const bool stopped = lock.held && performOtaStopLocked();
+    if (!stopped) {
+      const uint32_t retryAt = millis() + 200;
+      portENTER_CRITICAL(&s.mux);
+      if (s.otaSuppressed) { // still suppressed: keep retrying
+        s.otaStopPending = true;
+        s.otaStopRetryAt = retryAt;
+        s.appliedMask = 0xFF;
+      }
+      portEXIT_CRITICAL(&s.mux);
     }
-    // Force UUID rebuild on restore; desiredMask is preserved so the
-    // pre-OTA owners come back, no zombie provisioning advertising.
-    portENTER_CRITICAL(&s.mux);
-    s.appliedMask = 0xFF;
-    portEXIT_CRITICAL(&s.mux);
   }
 }
 
-// Call from loop(): deferred advertising restart after disconnect
-// or OTA-failure restore.
+// Call from loop(): retry a pending OTA stop, and deferred
+// advertising restart after disconnect / OTA-failure restore.
 inline void poll() {
   State& s = state();
   const uint32_t now = millis();
+  // Pending OTA stop first: non-blocking lock attempt, retry every
+  // 200 ms until advertising is verifiably stopped. Never operate
+  // NimBLE without advMutex.
+  bool stopDue;
+  portENTER_CRITICAL(&s.mux);
+  stopDue = s.otaSuppressed && s.otaStopPending
+    && (int32_t)(now - s.otaStopRetryAt) >= 0;
+  portEXIT_CRITICAL(&s.mux);
+  if (stopDue) {
+    BleLock lock(advMutex(), 0);
+    bool stopped = false;
+    if (lock.held) {
+      // Re-check under advMutex: suppression may have lifted while
+      // waiting; then the restore path owns advertising again.
+      bool stillSuppressed;
+      portENTER_CRITICAL(&s.mux);
+      stillSuppressed = s.otaSuppressed && s.otaStopPending;
+      portEXIT_CRITICAL(&s.mux);
+      if (stillSuppressed) stopped = performOtaStopLocked();
+      else stopped = true; // nothing left to stop for OTA
+    }
+    const uint32_t retryAt = millis() + 200;
+    portENTER_CRITICAL(&s.mux);
+    if (stopped) s.otaStopPending = false;
+    else if (s.otaSuppressed) s.otaStopRetryAt = retryAt;
+    portEXIT_CRITICAL(&s.mux);
+    return; // suppressed (or just lifted): no restart this pass
+  }
+  // Unified restore condition: BOTH the OTA restore window and the
+  // disconnect backoff must have expired (latest deadline wins), and
+  // suppression must be off. Flags are only cleared when the rebuild
+  // actually runs, so neither deadline can be bypassed or lost.
   bool due = false;
   portENTER_CRITICAL(&s.mux);
-  if (s.otaRestorePending && (int32_t)(now - s.otaRestoreAt) >= 0) {
+  if (!s.otaSuppressed && (s.otaRestorePending || s.restartPending)
+      && (!s.otaRestorePending || (int32_t)(now - s.otaRestoreAt) >= 0)
+      && (!s.restartPending || (int32_t)(now - s.restartAt) >= 0)) {
     s.otaRestorePending = false;
-    due = true;
-  }
-  if (s.restartPending && (int32_t)(now - s.restartAt) >= 0) {
     s.restartPending = false;
     due = true;
   }
