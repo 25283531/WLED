@@ -37,6 +37,16 @@ enum OtaStopError : uint8_t {
   OTA_STOP_ERR_PEERS = 3        // disconnect issued, peers not yet gone
 };
 
+// Disconnect-issued peer table capacity. Both LumiIsle envs set
+// CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1; if a future env raises the
+// connection limit past the table, fail the build instead of
+// silently re-issuing disconnect() to unrecorded handles.
+constexpr uint8_t OTA_PEER_TABLE_SIZE = 8;
+#ifdef CONFIG_BT_NIMBLE_MAX_CONNECTIONS
+static_assert(CONFIG_BT_NIMBLE_MAX_CONNECTIONS <= OTA_PEER_TABLE_SIZE,
+              "OTA peer table smaller than NimBLE max connections");
+#endif
+
 using ConnectFn = void (*)(NimBLEServer*, NimBLEConnInfo&);
 using DisconnectFn = void (*)(NimBLEServer*, NimBLEConnInfo&, int);
 
@@ -72,10 +82,15 @@ struct State {
   uint16_t otaStopRetries = 0;
   uint32_t otaStopLastLogAt = 0;
   uint8_t otaStopLastError = OTA_STOP_OK;
+  // First-failure log flag, independent of the retry counter (which
+  // does not grow on STOPPED watchdog failures): first failure logs
+  // immediately, later failures at most one line per 5 s.
+  bool otaStopFailureLogged = false;
+  uint16_t otaStopWatchdogRecoveries = 0; // peer/advertising reappeared after STOPPED
   // Peers already sent disconnect() this OTA session, so retries do
   // not re-issue disconnect to the same handle every 200 ms. Removed
   // by the disconnect callback; cleared on suppression transitions.
-  uint16_t otaPeerIssued[8] = {};
+  uint16_t otaPeerIssued[OTA_PEER_TABLE_SIZE] = {};
   uint8_t otaPeerIssuedCount = 0;
   const char* provisionUuid = nullptr;
   const char* audioUuid = nullptr;
@@ -93,7 +108,7 @@ class Dispatcher : public NimBLEServerCallbacks {
     provisionFn = s.provisionConnect;
     audioFn = s.audioConnect;
     suppressed = s.otaSuppressed;
-    if (suppressed && s.otaPeerIssuedCount < 8) {
+    if (suppressed && s.otaPeerIssuedCount < OTA_PEER_TABLE_SIZE) {
       // Record before disconnecting so OTA stop retries do not
       // re-issue disconnect to this handle.
       s.otaPeerIssued[s.otaPeerIssuedCount++] = info.getConnHandle();
@@ -237,11 +252,11 @@ inline void scheduleRestart(uint32_t delayMs) {
 // True while advertising must not be (re)built yet for the given
 // desired/applied snapshot. OTA suppression and the OTA-failure
 // restore window defer everything (AsyncTCP must not touch NimBLE).
-// Disconnect backoff defers opening/rebuilding, but a pure closing
-// transition (desired is a proper subset of applied: an owner went
-// away, none was added) runs immediately so e.g. the provisioning
-// UUID stops being broadcast without waiting out the backoff.
-// appliedMask 0xFF (unknown) is never a closing transition.
+// Disconnect backoff defers opening/rebuilding. Only a full close
+// (desiredMask == 0) runs immediately: closing one owner while the
+// other keeps advertising would stop/start the surviving UUID
+// (only one 128-bit UUID fits the packet, provisioning wins), so
+// partial closes wait out the backoff like rebuilds do.
 inline bool advertisingDeferredFor(uint8_t desiredMask, uint8_t appliedMask) {
   State& s = state();
   const uint32_t now = millis();
@@ -250,9 +265,8 @@ inline bool advertisingDeferredFor(uint8_t desiredMask, uint8_t appliedMask) {
   deferred = s.otaSuppressed
     || (s.otaRestorePending && (int32_t)(now - s.otaRestoreAt) < 0);
   if (!deferred && s.restartPending && (int32_t)(now - s.restartAt) < 0) {
-    const bool closing = appliedMask != 0xFF && desiredMask != appliedMask
-      && (desiredMask & ~appliedMask) == 0;
-    deferred = !closing;
+    (void)appliedMask;
+    deferred = desiredMask != 0;
   }
   portEXIT_CRITICAL(&s.mux);
   return deferred;
@@ -296,6 +310,23 @@ inline void applyAdvertising() {
     return;
   }
   const uint8_t effectiveMask = desiredMask; // suppression handled above
+  // Advertised UUID owner for a mask (provisioning wins the single
+  // 128-bit slot). If closing/opening an owner does not change the
+  // UUID actually on air, only the logical mask moves: never
+  // stop/start a UUID that stays broadcast.
+  auto advertisedOwner = [provisionUuid, audioUuid](uint8_t mask) -> uint8_t {
+    if ((mask & OWNER_PROVISION) && provisionUuid) return OWNER_PROVISION;
+    if ((mask & OWNER_AUDIO) && audioUuid) return OWNER_AUDIO;
+    return 0;
+  };
+  if (effectiveMask != appliedMask && appliedMask != 0xFF
+      && advertisedOwner(effectiveMask) != 0
+      && advertisedOwner(effectiveMask) == advertisedOwner(appliedMask)) {
+    portENTER_CRITICAL(&s.mux);
+    s.appliedMask = effectiveMask;
+    portEXIT_CRITICAL(&s.mux);
+    appliedMask = effectiveMask;
+  }
   if (effectiveMask != appliedMask) {
     // Rebuild service UUIDs from owners; never accumulate stale
     // UUIDs. Strictly staged: any step failing aborts the rebuild
@@ -346,7 +377,7 @@ inline bool performOtaStopLocked(uint8_t* errorOut, uint8_t* peerCountOut) {
   NimBLEDevice::stopAdvertising();
   uint8_t peerCount = 0;
   if (server != nullptr) {
-    uint16_t toDisconnect[8];
+    uint16_t toDisconnect[OTA_PEER_TABLE_SIZE];
     uint8_t disconnectCount = 0;
     for (uint16_t handle : server->getPeerDevices()) {
       peerCount++;
@@ -356,8 +387,8 @@ inline bool performOtaStopLocked(uint8_t* errorOut, uint8_t* peerCountOut) {
         if (s.otaPeerIssued[i] == handle) { issued = true; break; }
       }
       if (!issued) {
-        if (s.otaPeerIssuedCount < 8) s.otaPeerIssued[s.otaPeerIssuedCount++] = handle;
-        if (disconnectCount < 8) toDisconnect[disconnectCount++] = handle;
+        if (s.otaPeerIssuedCount < OTA_PEER_TABLE_SIZE) s.otaPeerIssued[s.otaPeerIssuedCount++] = handle;
+        if (disconnectCount < OTA_PEER_TABLE_SIZE) toDisconnect[disconnectCount++] = handle;
       }
       portEXIT_CRITICAL(&s.mux);
     }
@@ -379,7 +410,11 @@ inline bool performOtaStopLocked(uint8_t* errorOut, uint8_t* peerCountOut) {
 // Never touches NimBLE without the mutex. Updates the silence state
 // machine and rate-limited diagnostics (first failure, then at most
 // one line per 5 s; success logs retries + elapsed once).
-inline bool tryOtaStopOnce(uint32_t lockTimeoutMs) {
+// requireFreshConfirm: the OTA barrier must only pass on a silence
+// check performed by this call. The poll() watchdog may retain a
+// previous STOPPED verdict when the mutex is busy; the barrier may
+// not (lock failure = unconfirmed, never success).
+inline bool tryOtaStopOnce(uint32_t lockTimeoutMs, bool requireFreshConfirm = false) {
   State& s = state();
   if (!NimBLEDevice::isInitialized()) {
     portENTER_CRITICAL(&s.mux);
@@ -391,17 +426,18 @@ inline bool tryOtaStopOnce(uint32_t lockTimeoutMs) {
     portEXIT_CRITICAL(&s.mux);
     return true;
   }
-  uint8_t prevState;
-  portENTER_CRITICAL(&s.mux);
-  prevState = s.otaBleState;
-  portEXIT_CRITICAL(&s.mux);
   BleLock lock(advMutex(), lockTimeoutMs);
   bool stopped = false;
   uint8_t error = OTA_STOP_ERR_LOCK;
   uint8_t peerCount = 0;
+  uint8_t prevState;
   if (lock.held) {
+    // Read prevState under advMutex, not before acquiring it: a
+    // concurrent poll()/barrier attempt may have moved the state
+    // while this call waited for the mutex.
     bool stillSuppressed;
     portENTER_CRITICAL(&s.mux);
+    prevState = s.otaBleState;
     stillSuppressed = s.otaSuppressed;
     portEXIT_CRITICAL(&s.mux);
     if (!stillSuppressed) return false; // restore path owns advertising
@@ -423,14 +459,21 @@ inline bool tryOtaStopOnce(uint32_t lockTimeoutMs) {
     } else {
       stopped = performOtaStopLocked(&error, &peerCount);
     }
-  } else if (prevState == OTA_BLE_STOPPED) {
-    // Watchdog re-check could not get the mutex (someone else is
-    // mid-operation): stay STOPPED, just re-check later, no diag.
-    const uint32_t retryAt = millis() + 200;
+  } else {
     portENTER_CRITICAL(&s.mux);
-    if (s.otaSuppressed && s.otaBleState == OTA_BLE_STOPPED) s.otaStopRetryAt = retryAt;
+    prevState = s.otaBleState;
+    const bool watchdogRetain = !requireFreshConfirm && s.otaSuppressed
+      && prevState == OTA_BLE_STOPPED;
+    if (watchdogRetain) s.otaStopRetryAt = millis() + 200;
     portEXIT_CRITICAL(&s.mux);
-    return true;
+    if (watchdogRetain) {
+      // Watchdog re-check could not get the mutex (someone else is
+      // mid-operation): stay STOPPED, re-check later, no diag. The
+      // barrier (requireFreshConfirm) never takes this path.
+      return true;
+    }
+    // Lock failure with fresh confirmation required (or not yet
+    // STOPPED): fall through as a failed attempt, never success.
   }
   const uint32_t now = millis();
   bool logFailure = false, logSuccess = false;
@@ -442,6 +485,8 @@ inline bool tryOtaStopOnce(uint32_t lockTimeoutMs) {
     return stopped;
   }
   if (prevState != OTA_BLE_STOPPED && s.otaStopRetries < 0xFFFF) s.otaStopRetries++;
+  if (prevState == OTA_BLE_STOPPED && error != OTA_STOP_OK
+      && s.otaStopWatchdogRecoveries < 0xFFFF) s.otaStopWatchdogRecoveries++;
   retries = s.otaStopRetries;
   elapsed = now - s.otaStopStartedAt;
   s.otaStopLastError = error;
@@ -454,8 +499,9 @@ inline bool tryOtaStopOnce(uint32_t lockTimeoutMs) {
     if (s.otaBleState != OTA_BLE_STOP_FAILED) s.otaBleState = OTA_BLE_STOP_PENDING;
     s.otaStopPending = true;
     s.otaStopRetryAt = now + 200;
-    logFailure = retries <= 1 || (int32_t)(now - s.otaStopLastLogAt) >= 5000;
-    if (logFailure) s.otaStopLastLogAt = now;
+    logFailure = !s.otaStopFailureLogged
+      || (int32_t)(now - s.otaStopLastLogAt) >= 5000;
+    if (logFailure) { s.otaStopFailureLogged = true; s.otaStopLastLogAt = now; }
   }
   portEXIT_CRITICAL(&s.mux);
   if (logSuccess) {
@@ -485,15 +531,22 @@ inline uint8_t otaBleStopState() {
 inline bool waitOtaBleSilent(uint32_t timeoutMs) {
   State& s = state();
   bool suppressed;
+  uint32_t startedAt;
   portENTER_CRITICAL(&s.mux);
   suppressed = s.otaSuppressed;
+  startedAt = s.otaStopStartedAt;
   portEXIT_CRITICAL(&s.mux);
   if (!suppressed) return true; // no BLE usermod suppressed anything
-  const uint32_t deadline = millis() + timeoutMs;
+  // Unified budget: timeoutMs covers the whole stop, measured from
+  // the suppression transition (setOtaSuppressed only makes a
+  // non-blocking first attempt), not stacked on top of it. Every
+  // attempt requires fresh confirmation; lock failure never passes.
+  const uint32_t deadline = startedAt + timeoutMs;
   for (;;) {
-    if (otaBleStopState() == OTA_BLE_STOPPED && tryOtaStopOnce(0)) return true;
-    if ((int32_t)(millis() - deadline) >= 0) break;
-    if (tryOtaStopOnce(200)) return true;
+    const int32_t remaining = (int32_t)(deadline - millis());
+    const uint32_t lockWait = remaining > 200 ? 200
+                            : remaining > 0 ? (uint32_t)remaining : 0;
+    if (tryOtaStopOnce(lockWait, true)) return true;
     if ((int32_t)(millis() - deadline) >= 0) break;
     delay(20);
   }
@@ -532,6 +585,8 @@ inline void setOtaSuppressed(bool suppressed) {
     s.otaStopStartedAt = now;
     s.otaStopRetryAt = now;
     s.otaStopRetries = 0;
+    s.otaStopFailureLogged = false;
+    s.otaStopWatchdogRecoveries = 0;
     s.otaStopLastLogAt = 0;
     s.otaStopLastError = OTA_STOP_OK;
     s.otaPeerIssuedCount = 0;
@@ -552,7 +607,10 @@ inline void setOtaSuppressed(bool suppressed) {
     // interleave with a rebuild on another task. On lock timeout do
     // NOT touch NimBLE unlocked: the pending state is recorded and
     // poll() / waitOtaBleSilent() retry until verifiably silent.
-    tryOtaStopOnce(2000);
+    // Non-blocking first attempt only: the OTA entry point's
+    // waitOtaBleSilent() owns the unified time budget, so the two
+    // usermods plus barrier cannot stack multi-second waits.
+    tryOtaStopOnce(0);
   }
 }
 
