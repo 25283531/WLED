@@ -6,6 +6,7 @@
 
  // applies chosen setment properties to legacy values
 void setValuesFromSegment(uint8_t s) {
+  if (strip.getSegmentsNum() == 0) return; // no segments yet (early boot / heap): dereferencing _segments[0] panics
   const Segment& seg = strip.getSegment(s);
   colPri[0] = R(seg.colors[0]);
   colPri[1] = G(seg.colors[0]);

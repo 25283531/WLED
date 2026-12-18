@@ -574,7 +574,8 @@ class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
      * @param device The device to create the API for.
      * @param timeout The custom timeout in seconds.
      */
-    fun create(device: Device, timeout: Long): DeviceApi = create(device.getDeviceUrl(), timeout)
+    fun create(device: Device, timeout: Long, freshConnection: Boolean = false): DeviceApi =
+        create(device.getDeviceUrl(), timeout, freshConnection)
 
     private fun normalizeAddress(address: String): String =
         if (!address.startsWith("http://") && !address.startsWith("https://")) {

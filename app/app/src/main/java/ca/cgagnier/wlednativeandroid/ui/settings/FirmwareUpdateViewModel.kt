@@ -323,7 +323,11 @@ class FirmwareUpdateViewModel(
                             val watcher = launch {
                                 while (true) {
                                     kotlinx.coroutines.delay(RESTART_POLL_INTERVAL_MS)
-                                    if (_state.value.progress >= 100) {
+                                    // Probe regardless of reported progress: chunked OTA's
+                                    // final ack can be lost in the reboot, leaving progress
+                                    // stuck below 100 while the device is already back on
+                                    // the new release (version check prevents false hits).
+                                    if (_state.value.progress >= 90) {
                                         launch {
                                             if (isDeviceOnRelease(latestDevice(device), release)) {
                                                 watcherConfirmed = true
@@ -444,7 +448,7 @@ class FirmwareUpdateViewModel(
         // 不能只指望 Ktor 的 HttpTimeout 配置在预配置引擎上生效。
         val info = withTimeoutOrNull(INFO_POLL_HARD_TIMEOUT_MS) {
             try {
-                deviceApiFactory.create(device.device, INFO_POLL_TIMEOUT_SECONDS).getInfo().body
+                deviceApiFactory.create(device.device, INFO_POLL_TIMEOUT_SECONDS, freshConnection = true).getInfo().body
             } catch (e: CancellationException) {
                 throw e
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
