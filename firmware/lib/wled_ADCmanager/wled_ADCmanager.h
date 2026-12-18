@@ -47,7 +47,7 @@ private:
   static bool _pinToChannel(uint8_t pin, adc_channel_t* ch);
 
   bool _initContinuousADC();
-  void _endContinuousADC();
+  bool _endContinuousADC(); // false = driver not confirmed released, ctx/handle kept
   void _drainToCache();
   bool _oneshotRead(adc_channel_t ch, int* outRaw);
   bool _initCali();

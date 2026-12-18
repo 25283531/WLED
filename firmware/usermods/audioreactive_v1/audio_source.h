@@ -377,18 +377,16 @@ class I2SSource : public AudioSource {
       }
       if (err != ESP_OK) {
         DEBUGSR_PRINTF("AR: Failed to configure I2S channel: %d\n", err);
-        i2s_del_channel(_rx_handle);
-        _rx_handle = nullptr;
-        deinitialize();
+        if (i2s_del_channel(_rx_handle) == ESP_OK) _rx_handle = nullptr;
+        deinitialize(); // retries disable/delete if the channel survived
         return;
       }
 
       err = i2s_channel_enable(_rx_handle);
       if (err != ESP_OK) {
         DEBUGSR_PRINTF("AR: Failed to enable I2S channel: %d\n", err);
-        i2s_del_channel(_rx_handle);
-        _rx_handle = nullptr;
-        deinitialize();
+        if (i2s_del_channel(_rx_handle) == ESP_OK) _rx_handle = nullptr;
+        deinitialize(); // retries disable/delete if the channel survived
         return;
       }
 
@@ -498,13 +496,22 @@ class I2SSource : public AudioSource {
 
     virtual bool deinitialize() {
       _initialized = false;
-      free(_rawBuf); _rawBuf = nullptr;
 #if ESP_IDF_VERSION_MAJOR >= 5
       if (_rx_handle != nullptr) {
-        i2s_channel_disable(_rx_handle);
-        i2s_del_channel(_rx_handle);
+        esp_err_t err = i2s_channel_disable(_rx_handle);
+        // INVALID_STATE = never enabled (partial init): safe to delete.
+        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+          DEBUGSR_PRINTF("AR: i2s_channel_disable failed: %d\n", err);
+          return false; // keep handle + GPIO ownership, caller retries
+        }
+        err = i2s_del_channel(_rx_handle);
+        if (err != ESP_OK) {
+          DEBUGSR_PRINTF("AR: i2s_del_channel failed: %d\n", err);
+          return false; // keep handle + GPIO ownership, caller retries
+        }
         _rx_handle = nullptr;
       }
+      free(_rawBuf); _rawBuf = nullptr;
       // release the pins (idempotent: lazy cycles may call this after
       // a failed initialise as well as after a successful one)
       if (_wsPin != I2S_PIN_NO_CHANGE) PinManager::deallocatePin(_wsPin, PinOwner::UM_Audioreactive);
@@ -514,6 +521,7 @@ class I2SSource : public AudioSource {
       _wsPin = _sdPin = _ckPin = _mclkPin = I2S_PIN_NO_CHANGE;
       return true;
 #else
+      free(_rawBuf); _rawBuf = nullptr;
       esp_err_t err = i2s_driver_uninstall(I2S_NUM_0);
       if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
         DEBUGSR_PRINTF("Failed to uninstall i2s driver: %d\n", err);
@@ -869,6 +877,7 @@ class ES8388Source : public I2SSource {
 
 class ES7210Source : public I2SSource {
   private:
+    bool _codecConfigured = false; // only sleep-write the codec if init actually configured it
     void _es7210I2cWrite(uint8_t reg, uint8_t val) {
       Wire.beginTransmission(ES7210_ADDR);
       Wire.write(reg);
@@ -964,11 +973,13 @@ class ES7210Source : public I2SSource {
         return;
       }
       _es7210InitAdc();
+      _codecConfigured = true;
       I2SSource::initialize(i2swsPin, i2ssdPin, i2sckPin, mclkPin);
     }
 
     bool deinitialize() {
       bool ok = I2SSource::deinitialize();
+      if (!_codecConfigured) return ok; // never probed/configured: do not write I2C to an absent codec
       // Codec sleep (ES7210 datasheet): 0x4B/0x4C MIC1/2+3/4 power-down
       // default 0xFF = bias/ADC/PGA off (init writes 0x0F to power on);
       // 0x01 clock-off 0x3F = all ADC clocks off (init's setup value).
@@ -977,6 +988,7 @@ class ES7210Source : public I2SSource {
       _es7210I2cWrite(0x4B, 0xFF);
       _es7210I2cWrite(0x4C, 0xFF);
       _es7210I2cWrite(0x01, 0x3F);
+      _codecConfigured = false;
       return ok;
     }
 };
@@ -1005,8 +1017,19 @@ class AdcContinuousSource : public AudioSource {
       }
       _audioPin = audioPin;
 
+      // Heap sample buffer (512 x int16 = 1 KB): a VLA here ate a third
+      // of the 3592-byte FFT task stack on the single-core C3.
+      _rawBuf = (int16_t*)malloc((size_t)_blockSize * sizeof(int16_t));
+      _rawBufSamples = _rawBuf ? (uint16_t)_blockSize : 0;
+      if (_rawBuf == nullptr) {
+        DEBUGSR_PRINTF("Failed to allocate ADC sample buffer for analog audio input: %d\n", _audioPin);
+        PinManager::deallocatePin(_audioPin, PinOwner::UM_Audioreactive);
+        _audioPin = -1;
+        return;
+      }
       if (!WLEDAdcManager::instance().begin((uint8_t)_audioPin, (uint32_t)_sampleRate, (uint16_t)_blockSize)) {
         DEBUGSR_PRINTF("Failed to initialize ADC manager for analog audio input: %d\n", _audioPin);
+        free(_rawBuf); _rawBuf = nullptr; _rawBufSamples = 0;
         PinManager::deallocatePin(_audioPin, PinOwner::UM_Audioreactive);
         _audioPin = -1;
         return;
@@ -1015,8 +1038,8 @@ class AdcContinuousSource : public AudioSource {
     }
 
     void getSamples(FFTsampleType *buffer, uint16_t num_samples) {
-      if (_initialized && num_samples > 0) {
-        int16_t rawBuf[num_samples];
+      if (_initialized && num_samples > 0 && _rawBuf != nullptr && num_samples <= _rawBufSamples) {
+        int16_t* rawBuf = _rawBuf; // heap buffer, not a VLA on the FFT stack
         // One FFT frame is 512 samples @22.05kHz = 23ms, but a single
         // readSamples() call waits at most 9ms (mutex lock cap). Loop in
         // chunks until the frame is full or 30ms elapse; a single 5ms
@@ -1052,7 +1075,8 @@ class AdcContinuousSource : public AudioSource {
       // Stop DMA first, then release the pin. If the ADC manager lock
       // times out the driver is still running: report failure and keep
       // the pin/ownership so the caller retries instead of leaking DMA.
-      if (!WLEDAdcManager::instance().end(100)) return false;
+      if (!WLEDAdcManager::instance().end(100)) return false; // keep pin + buffer, caller retries
+      free(_rawBuf); _rawBuf = nullptr; _rawBufSamples = 0;
       if (_audioPin >= 0) PinManager::deallocatePin(_audioPin, PinOwner::UM_Audioreactive);
       _audioPin = -1;
       _initialized = false;
@@ -1091,6 +1115,8 @@ class AdcContinuousSource : public AudioSource {
     }
 
     int8_t _audioPin = -1;
+    int16_t* _rawBuf = nullptr;
+    uint16_t _rawBufSamples = 0;
     int _lastADCsample = 0; // for filtering
 };
 #endif // AR_ANALOG_MIC_ADC_CONTINUOUS

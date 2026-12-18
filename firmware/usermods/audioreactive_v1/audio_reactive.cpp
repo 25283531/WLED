@@ -1022,9 +1022,11 @@ class AudioReactive : public Usermod {
     unsigned long lastMicStartAttempt = 0;
     enum class MicState : uint8_t { STOPPED, RUNNING, STOPPING, STOP_FAILED };
     MicState micState = MicState::STOPPED;
-    SemaphoreHandle_t micMutex = nullptr; // serialises start/stop across loop vs async_tcp (OTA/config)
-    bool pendingMicReconfigure = false;   // config changed: stop then restart in loop, not in async_tcp
-    uint8_t micStartFailures = 0;         // stop retrying after 3, until source/config changes
+    SemaphoreHandle_t micMutex = nullptr; // created once in setup(); serialises loop vs async_tcp (OTA)
+    volatile bool pendingMicReconfigure = false; // set on async_tcp (config), executed in loop
+    volatile bool pendingMicRestartAfterOta = false; // OTA end (async_tcp) only flags; loop restarts
+    volatile uint8_t micStartFailures = 0; // stop retrying after 3, until source/config changes
+    uint32_t lastMicStartBlockingMs = 0;   // measured synchronous start cost (delays not yet split)
     uint32_t micStopHeapBefore = 0;
     // AI: end
 #endif
@@ -1629,6 +1631,24 @@ class AudioReactive : public Usermod {
       return true;
     }
 
+    // Failed-start rollback must obey the same ownership rule as the
+    // normal stop path: only delete the source / free FFT buffers after
+    // deinitialize() confirms the driver is released. On failure keep
+    // the object and buffers and let stopMicrophoneStep() retry from
+    // STOP_FAILED (reconcile finishes the release before any restart).
+    void releaseAfterFailedStart() {
+      disableSoundProcessing = true;
+      micActive = false;
+      if (audioSource && !audioSource->deinitialize()) {
+        micState = MicState::STOP_FAILED;
+        lumiLogf("[LumiAudio] lazy mic start rollback: driver release failed, keeping ownership for retry\n");
+        return;
+      }
+      if (audioSource) { delete audioSource; audioSource = nullptr; }
+      freeFFTBuffers();
+      micState = MicState::STOPPED;
+    }
+
     bool startMicrophone() {
       if (micState == MicState::RUNNING) return true;
       if (micState != MicState::STOPPED) return false; // stopping/failed: finish release first
@@ -1636,6 +1656,7 @@ class AudioReactive : public Usermod {
       unsigned long now = millis();
       if (lastMicStartAttempt != 0 && (now - lastMicStartAttempt) < 2000) return false;
       lastMicStartAttempt = now;
+      const unsigned long startBlockingTs = now; // start is still synchronous (~350 ms of delays)
       const uint32_t heapBefore = ESP.getFreeHeap();
       const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
       if (heapBefore < 36 * 1024 || largest < 14 * 1024) {
@@ -1726,9 +1747,9 @@ class AudioReactive : public Usermod {
       if (!audioSource || !audioSource->isInitialized()) {
         micStartFailures++;
         lumiLogf("[LumiAudio] lazy mic start failed: dmType=%u pin=%d freeHeap=%u\n", dmType, audioPin, ESP.getFreeHeap());
-        if (audioSource) { audioSource->deinitialize(); delete audioSource; audioSource = nullptr; }
-        freeFFTBuffers();
-        disableSoundProcessing = true;
+        releaseAfterFailedStart();
+        lastMicStartBlockingMs = millis() - startBlockingTs;
+        lumiLogf("[LumiAudio] lazy mic start blockingMs=%u (failed)\n", lastMicStartBlockingMs);
         return false;
       }
       fftTaskStopRequested = false;
@@ -1737,17 +1758,17 @@ class AudioReactive : public Usermod {
       if (created != pdPASS || FFT_Task == nullptr) {
         micStartFailures++;
         FFT_Task = nullptr;
-        audioSource->deinitialize(); delete audioSource; audioSource = nullptr;
-        freeFFTBuffers();
-        disableSoundProcessing = true;
-        lumiLogf("[LumiAudio] lazy mic start failed: FFT task, freeHeap=%u\n", ESP.getFreeHeap());
+        releaseAfterFailedStart();
+        lastMicStartBlockingMs = millis() - startBlockingTs;
+        lumiLogf("[LumiAudio] lazy mic start failed: FFT task, freeHeap=%u blockingMs=%u\n", ESP.getFreeHeap(), lastMicStartBlockingMs);
         return false;
       }
       micActive = true;
       micState = MicState::RUNNING;
       micStartFailures = 0;
       disableSoundProcessing = false;
-      lumiLogf("[LumiAudio] lazy mic started dmType=%u pin=%d freeHeap %u -> %u\n", dmType, audioPin, heapBefore, ESP.getFreeHeap());
+      lastMicStartBlockingMs = millis() - startBlockingTs;
+      lumiLogf("[LumiAudio] lazy mic started dmType=%u pin=%d freeHeap %u -> %u blockingMs=%u\n", dmType, audioPin, heapBefore, ESP.getFreeHeap(), lastMicStartBlockingMs);
       return true;
     }
 
@@ -1764,8 +1785,11 @@ class AudioReactive : public Usermod {
         micState = MicState::STOPPING;
         return false;
       }
-      // STOPPING / STOP_FAILED: wait for the FFT task's exit report.
-      if (FFT_Task != nullptr && !fftTaskExited) return false;
+      // STOPPING / STOP_FAILED: wait for the FFT task's exit report AND
+      // confirm it actually suspended. On dual-core C01 the volatile
+      // flag can be visible before vTaskSuspend() takes effect; deleting
+      // a still-running task would race its buffer/driver access.
+      if (FFT_Task != nullptr && (!fftTaskExited || eTaskGetState(FFT_Task) != eSuspended)) return false;
       if (FFT_Task != nullptr) { vTaskDelete(FFT_Task); FFT_Task = nullptr; }
       if (audioSource && !audioSource->deinitialize()) {
         if (micState != MicState::STOP_FAILED)
@@ -1796,9 +1820,13 @@ class AudioReactive : public Usermod {
     }
 
     void reconcileMicrophone() {
-      if (micMutex == nullptr) micMutex = xSemaphoreCreateMutex();
+      // micMutex is created once in setup(); never lazily here or in the
+      // OTA callback (two contexts could create two different mutexes).
       if (micMutex == nullptr || xSemaphoreTake(micMutex, 0) != pdTRUE) return; // OTA path holds it
-      if (pendingMicReconfigure) {
+      pendingMicRestartAfterOta = false; // loop is now handling the post-OTA restart
+      if (micState == MicState::STOPPING || micState == MicState::STOP_FAILED) {
+        stopMicrophoneStep(); // finish releasing before any restart, even if mic is wanted again
+      } else if (pendingMicReconfigure) {
         if (micState == MicState::STOPPED) { pendingMicReconfigure = false; micStartFailures = 0; }
         else stopMicrophoneStep();
       } else if (microphoneWanted()) {
@@ -1864,6 +1892,8 @@ class AudioReactive : public Usermod {
         audioSyncEnabled = 2;
         enabled = true;
       }
+      if (micMutex == nullptr) micMutex = xSemaphoreCreateMutex(); // once in setup(), before async_tcp callbacks
+      if (micMutex == nullptr) lumiLogf("[LumiAudio] micMutex creation failed: mic lifecycle disabled\n");
       if (enabled) reconcileMicrophone();
       // AI: end
 #endif
@@ -2139,10 +2169,22 @@ class AudioReactive : public Usermod {
         // OTA: fully release ADC/I2S, FFT task/stack and buffers so
         // flash writing gets the heap and the single C3 core. This runs
         // on async_tcp: take the same mutex loop() uses (bounded).
-        if (micMutex == nullptr) micMutex = xSemaphoreCreateMutex();
+        bool micStopped = false;
         if (micMutex && xSemaphoreTake(micMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
-          stopMicrophoneBlocking();
+          micStopped = stopMicrophoneBlocking();
           xSemaphoreGive(micMutex);
+        } else {
+          lumiLogf("[LumiAudio] OTA: micMutex unavailable/timeout, cannot confirm mic release\n");
+        }
+        if (!micStopped) {
+          // Explicit failure, not silent success: onUpdateBegin() cannot
+          // abort the OTA, so keep audio processing off, request FFT
+          // exit, and leave state STOPPING/STOP_FAILED for loop() to
+          // finish releasing after OTA. Buffers/driver may still be
+          // allocated during flash write; that risk is logged, not hidden.
+          disableSoundProcessing = true;
+          fftTaskStopRequested = true;
+          lumiLogf("[LumiAudio] OTA WARNING: mic not confirmed released (state=%u), proceeding with audio stopped\n", (unsigned)micState);
         }
         if (udpSyncConnected) {
           udpSyncConnected = false;
@@ -2150,7 +2192,7 @@ class AudioReactive : public Usermod {
         }
       } else {
         connected();       // resume UDP
-        reconcileMicrophone();  // restart mic only if it is selected
+        pendingMicRestartAfterOta = true; // loop() restarts mic if selected; never start drivers on async_tcp
       }
       // AI: end
       micDataReal = 0.0f;                     // just to be sure
@@ -2590,7 +2632,16 @@ class AudioReactive : public Usermod {
       configComplete &= getJsonValue(top[FPSTR(_dynamics)][F("fall")],  decayTime);
 #endif
       configComplete &= getJsonValue(top["sync"]["port"], audioSyncPort);
-      configComplete &= getJsonValue(top["sync"]["mode"], audioSyncEnabled);
+      {
+        bool syncModeReceived = getJsonValue(top["sync"]["mode"], audioSyncEnabled);
+        configComplete &= syncModeReceived;
+        // A fresh sync.mode selection (even unchanged) is a new user
+        // intent: clear the start-failure give-up counter so the mic
+        // can be retried without toggling away and back.
+#ifdef ARDUINO_ARCH_ESP32
+        if (syncModeReceived) micStartFailures = 0;
+#endif
+      }
 
       if (initDone) {
         // add/remove custom/audioreactive palettes
