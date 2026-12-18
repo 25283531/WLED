@@ -138,6 +138,18 @@ object EffectCatalog {
         EffectInfo(108, "Cyl Wave PDE", "实时波动方程涟漪", EffectCategory.TWO_D, EffectMood.MUSIC, 120, 185, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "108"),
         EffectInfo(109, "Cyl Ferrofluid", "音频磁流体尖峰", EffectCategory.TWO_D, EffectMood.MUSIC, 115, 185, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "109"),
         EffectInfo(110, "Cyl Gravity Well", "星际引力井轨道", EffectCategory.TWO_D, EffectMood.MUSIC, 120, 180, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "110"),
+        EffectInfo(111, "Cyl Firefly Sync", "仲夏萤火虫同步", EffectCategory.TWO_D, EffectMood.AURORA, 90, 185, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "111"),
+        EffectInfo(112, "Cyl Petal Snow", "樱吹雪·暴风积雪", EffectCategory.TWO_D, EffectMood.AURORA, 110, 150, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "112"),
+        EffectInfo(113, "Cyl Jellyfish", "深海发光水母", EffectCategory.TWO_D, EffectMood.AURORA, 85, 160, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "113"),
+        EffectInfo(114, "Cyl Hoarfrost", "冰霜结晶与融化", EffectCategory.TWO_D, EffectMood.AURORA, 110, 160, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "114"),
+        EffectInfo(115, "Cyl Opal Sunbeam", "欧泊珠光·暖阳壁炉", EffectCategory.TWO_D, EffectMood.AURORA, 55, 170, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "115"),
+        EffectInfo(116, "Cyl Champagne", "香槟气泡塔", EffectCategory.TWO_D, EffectMood.AURORA, 115, 180, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "116"),
+        EffectInfo(117, "Cyl Paint Pour", "流体颜料倾倒", EffectCategory.TWO_D, EffectMood.AURORA, 110, 170, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "117"),
+        EffectInfo(118, "Cyl Tetris 360", "360° 自动俄罗斯方块", EffectCategory.TWO_D, EffectMood.AURORA, 145, 140, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "118"),
+        EffectInfo(119, "Cyl Storm Lightning", "柱面分叉闪电风暴", EffectCategory.TWO_D, EffectMood.MUSIC, 125, 180, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "119"),
+        EffectInfo(120, "Cyl Dandelion", "蒲公英音浪", EffectCategory.TWO_D, EffectMood.MUSIC, 105, 185, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "120"),
+        EffectInfo(121, "Cyl Sound Paint", "声控颜料泼溅", EffectCategory.TWO_D, EffectMood.MUSIC, 125, 190, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "121"),
+        EffectInfo(122, "Cyl Wall Wash", "靠墙双面洗墙模式", EffectCategory.TWO_D, EffectMood.AURORA, 75, 140, "Default", listOf(0xFFD9A0, 0x7FE7FF, 0xFF7AC8), false, "122"),
     )
 
     private val byId: Map<Int, EffectInfo> = all.associateBy { it.id }

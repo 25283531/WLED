@@ -8190,6 +8190,1497 @@ void mode_cyl_gravity_well(void) {
 }
 static const char _data_FX_MODE_CYL_GRAVITY_WELL[] PROGMEM = "Cyl Gravity Well@Orbit Speed,Gravity,Trails;;!;2f;sx=120,ix=180,c1=180";
 
+// =============================================================================
+// 爆款趋势与全场景圆柱灯效系列（12 款，FX ID 111..122）
+// 分类：
+//   · 居家治愈与自然爆款（5 款）：111 萤火虫同步 / 112 樱吹雪·积雪 / 113 深海发光水母 / 114 冰霜结晶 / 115 欧泊珠光·暖阳
+//   · 趣味物理与创意视觉（4 款）：116 香槟气泡塔 / 117 流体颜料倾倒 / 118 360°俄罗斯方块 / 119 柱面分叉闪电
+//   · 音乐律动与实用双面（3 款）：120 蒲公英音浪 / 121 声控颜料泼溅 / 122 靠墙双面洗墙模式
+//
+// 特性：
+//   - 100% 纯整数/定点数运算（适配 ESP32-C3 无硬件 FPU），高帧率流畅渲染
+//   - 100% 行列百分比坐标 + 360° 环向闭环（x % SEG_W），同一份代码通吃 G01 (17×21) / C01 (9×23)
+// =============================================================================
+
+static inline uint8_t cylFastHash8(uint16_t v) {
+  v ^= v >> 7;
+  v = (uint16_t)(v * 2053u + 13849u);
+  return (uint8_t)(v ^ (v >> 8));
+}
+
+static inline uint8_t cylSub8(uint8_t a, uint8_t b) {
+  return (a > b) ? (uint8_t)(a - b) : 0u;
+}
+
+static inline CRGB cylBlendRGB(const CRGB &a, const CRGB &b, uint8_t t) {
+  uint16_t inv = (uint16_t)(255u - t);
+  return CRGB(
+    (uint8_t)(((uint16_t)a.r * inv + (uint16_t)b.r * t) >> 8),
+    (uint8_t)(((uint16_t)a.g * inv + (uint16_t)b.g * t) >> 8),
+    (uint8_t)(((uint16_t)a.b * inv + (uint16_t)b.b * t) >> 8)
+  );
+}
+
+static inline CRGB cylHsvRGB(uint8_t h, uint8_t s, uint8_t v) {
+  uint8_t reg = (uint8_t)(h / 43u);
+  uint8_t rem = (uint8_t)((h - reg * 43u) * 6u);
+  uint8_t p = (uint8_t)(((uint16_t)v * (255u - s)) >> 8);
+  uint8_t q = (uint8_t)(((uint16_t)v * (255u - (((uint16_t)s * rem) >> 8))) >> 8);
+  uint8_t t = (uint8_t)(((uint16_t)v * (255u - (((uint16_t)s * (255u - rem)) >> 8))) >> 8);
+  switch (reg) {
+    case 0:  return CRGB(v, t, p);
+    case 1:  return CRGB(q, v, p);
+    case 2:  return CRGB(p, v, t);
+    case 3:  return CRGB(p, q, v);
+    case 4:  return CRGB(t, p, v);
+    default: return CRGB(v, p, q);
+  }
+}
+
+// =============================================================================
+// 【居家治愈 · 1】111. 仲夏萤火虫同步闪烁 (Cyl Firefly Sync)
+//  Kuramoto 耦合振子萤火虫群：12 只暖金萤火虫在 360° 柱面上柔和漫游，
+//  互相靠近时相位耦合、逐渐同步呼吸闪烁
+// =============================================================================
+void mode_cyl_firefly_sync(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols == 0 || rows == 0) return;
+
+  static const uint8_t kCount = 12;
+  struct FireflyState {
+    uint16_t x[kCount];   // 0..65535 (0..255.996 wrap angle)
+    uint16_t y[kCount];   // 0..65535 (0..255.996 height)
+    int16_t  vx[kCount];
+    int16_t  vy[kCount];
+    uint16_t phi[kCount]; // oscillator phase 0..65535
+    uint16_t omg[kCount]; // natural frequency
+    uint8_t  init;
+  };
+  if (!SEGENV.allocateData(sizeof(FireflyState))) { FX_FALLBACK_STATIC; }
+  FireflyState *st = reinterpret_cast<FireflyState*>(SEGENV.data);
+
+  if (SEGENV.call == 0 || st->init != 0xA5) {
+    for (uint8_t i = 0; i < kCount; i++) {
+      st->x[i]   = (uint16_t)(i * 5461u + cylFastHash8(i * 19u) * 16u);
+      st->y[i]   = (uint16_t)(5000u + (uint16_t)cylFastHash8(i * 37u + 7u) * 215u);
+      st->vx[i]  = (int16_t)((int16_t)cylFastHash8(i * 53u) - 128);
+      st->vy[i]  = (int16_t)(((int16_t)cylFastHash8(i * 71u) - 128) >> 1);
+      st->phi[i] = (uint16_t)(cylFastHash8(i * 97u) * 257u);
+      st->omg[i] = (uint16_t)(380u + (cylFastHash8(i * 113u) & 0x7Fu) * 2u);
+    }
+    st->init = 0xA5;
+  }
+
+  const uint8_t driftSpd = (uint8_t)(2 + (SEGMENT.speed >> 5));
+  const uint8_t coupling = SEGMENT.intensity; // 0..255 sync strength
+  const uint8_t theme    = SEGMENT.custom1;   // 0..84 forest gold, 85..169 cyan biolum, 170..255 sakura warm
+  const uint32_t now     = strip.now;
+
+  // Update positions & Kuramoto phase coupling
+  for (uint8_t i = 0; i < kCount; i++) {
+    int16_t ax = (cylSinS8((uint8_t)((now >> 6) + i * 41u)) * driftSpd) >> 5;
+    int16_t ay = (cylCosS8((uint8_t)((now >> 7) + i * 29u)) * driftSpd) >> 6;
+    st->vx[i] = (int16_t)((st->vx[i] * 15) / 16 + ax);
+    st->vy[i] = (int16_t)((st->vy[i] * 15) / 16 + ay);
+    st->x[i]  = (uint16_t)(st->x[i] + (int32_t)st->vx[i] * 2);
+    int32_t ny = (int32_t)st->y[i] + (int32_t)st->vy[i] * 2;
+    if (ny < 3500)  { ny = 3500;  st->vy[i] = -st->vy[i]; }
+    if (ny > 62000) { ny = 62000; st->vy[i] = -st->vy[i]; }
+    st->y[i] = (uint16_t)ny;
+
+    // Kuramoto coupling with nearby fireflies
+    int32_t pull = 0;
+    const uint8_t xi = (uint8_t)(st->x[i] >> 8);
+    const uint8_t yi = (uint8_t)(st->y[i] >> 8);
+    for (uint8_t j = 0; j < kCount; j++) {
+      if (j == i) continue;
+      uint8_t dx = lumiWrapD(xi, (uint8_t)(st->x[j] >> 8));
+      uint8_t dy = (uint8_t)abs((int)yi - (int)(st->y[j] >> 8));
+      if (dx < 52 && dy < 64) {
+        uint8_t dphi = (uint8_t)((uint16_t)(st->phi[j] - st->phi[i]) >> 8);
+        pull += cylSinS8(dphi);
+      }
+    }
+    int32_t dStep = (int32_t)st->omg[i] + ((pull * (int32_t)coupling) >> 8);
+    if (dStep < 120) dStep = 120;
+    if (dStep > 1400) dStep = 1400;
+    st->phi[i] = (uint16_t)(st->phi[i] + (uint16_t)dStep);
+  }
+
+  CRGB bgBot, bgTop, glowCore, glowHalo;
+  if (theme < 85) {
+    bgBot = CRGB(4, 18, 12);   bgTop = CRGB(2, 8, 24);
+    glowCore = CRGB(255, 240, 120); glowHalo = CRGB(175, 210, 28);
+  } else if (theme < 170) {
+    bgBot = CRGB(1, 8, 16);    bgTop = CRGB(3, 3, 18);
+    glowCore = CRGB(160, 255, 245); glowHalo = CRGB(24, 185, 220);
+  } else {
+    bgBot = CRGB(12, 4, 10);   bgTop = CRGB(4, 3, 14);
+    glowCore = CRGB(255, 220, 185); glowHalo = CRGB(245, 115, 145);
+  }
+
+  const uint8_t radAng = cylMinAngW(cols, 38);
+  const uint8_t radY   = 38;
+  const uint8_t guard  = lumiGuard(LUMI_MAXV);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t yp = cylPosY(y, rows);
+    CRGB bg = cylBlendRGB(bgBot, bgTop, yp);
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ang = cylAngleX(x, cols);
+      CRGB px = bg;
+      for (uint8_t i = 0; i < kCount; i++) {
+        uint8_t ph = (uint8_t)(st->phi[i] >> 8);
+        uint8_t s  = sin8_t(ph);
+        // Smooth pulse: bright during crest of sine wave
+        uint8_t pulse = (s > 80) ? (uint8_t)(60u + (((uint16_t)(s - 80) * 195u) / 175u)) : 45;
+        if (pulse < 6) continue;
+
+        uint8_t dx = lumiWrapD(ang, (uint8_t)(st->x[i] >> 8));
+        uint8_t dy = (uint8_t)abs((int)yp - (int)(st->y[i] >> 8));
+        if (dx >= radAng || dy >= radY) continue;
+
+        uint16_t d2 = ((uint16_t)dx * 255u / radAng);
+        uint16_t e2 = ((uint16_t)dy * 255u / radY);
+        uint16_t r2 = (d2 * d2 + e2 * e2) >> 8;
+        if (r2 >= 255) continue;
+        uint8_t falloff = (uint8_t)(255 - r2);
+        falloff = scale8(falloff, falloff);
+        uint8_t bri = scale8(falloff, pulse);
+        CRGB fc = cylBlendRGB(glowHalo, glowCore, falloff);
+        fc.nscale8(bri);
+        cylAddColor(px, fc);
+      }
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_FIREFLY_SYNC[] PROGMEM = "Cyl Firefly Sync@Drift Speed,Sync Strength,Theme;;!;2;sx=90,ix=185,c1=30";
+
+
+// =============================================================================
+// 【居家治愈 · 2】112. 樱吹雪 / 暴风积雪 (Cyl Petal Snow)
+//  3 层景深花瓣/雪花在 360° 环绕阵风中螺旋飘落，底部缓慢堆积变厚，
+//  积满后阵风卷起重新飘散（c1 切换樱花/冬雪/秋枫）
+// =============================================================================
+void mode_cyl_petal_snow(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols == 0 || rows == 0) return;
+
+  static const uint8_t kFlakes = 20;
+  static const uint8_t kBins   = 16; // circular drift bins around 360°
+  struct SnowState {
+    uint16_t x[kFlakes];
+    uint16_t y[kFlakes];
+    uint8_t  layer[kFlakes]; // 0=far, 1=mid, 2=near
+    uint8_t  drift[kBins];   // 0..95 accumulated height
+    uint8_t  gustTimer;
+    uint8_t  init;
+  };
+  if (!SEGENV.allocateData(sizeof(SnowState))) { FX_FALLBACK_STATIC; }
+  SnowState *st = reinterpret_cast<SnowState*>(SEGENV.data);
+
+  if (SEGENV.call == 0 || st->init != 0xB6) {
+    for (uint8_t i = 0; i < kFlakes; i++) {
+      st->x[i]     = (uint16_t)(cylFastHash8(i * 23u + 1u) * 257u);
+      st->y[i]     = (uint16_t)(cylFastHash8(i * 41u + 9u) * 257u);
+      st->layer[i] = i % 3;
+    }
+    for (uint8_t b = 0; b < kBins; b++) st->drift[b] = 18;
+    st->gustTimer = 0;
+    st->init = 0xB6;
+  }
+
+  const uint8_t fallBase = (uint8_t)(160 + (SEGMENT.speed * 3));
+  const uint8_t windAmt  = SEGMENT.intensity;
+  const uint8_t season   = SEGMENT.custom1; // 0..84 Sakura, 85..169 Snow, 170..255 Autumn
+  const uint32_t now     = strip.now;
+
+  // Check if drift is deep -> trigger sweeping gale
+  uint16_t avgDrift = 0;
+  for (uint8_t b = 0; b < kBins; b++) avgDrift += st->drift[b];
+  avgDrift /= kBins;
+  if (avgDrift > 72 && st->gustTimer == 0) st->gustTimer = 45;
+  if (st->gustTimer > 0) {
+    st->gustTimer--;
+    for (uint8_t b = 0; b < kBins; b++) {
+      if (st->drift[b] > 14) st->drift[b] = (uint8_t)(st->drift[b] - 2);
+    }
+  }
+
+  // Smooth circular drift height
+  uint8_t tmpDrift[kBins];
+  for (uint8_t b = 0; b < kBins; b++) {
+    uint8_t l = st->drift[(b + kBins - 1) % kBins];
+    uint8_t r = st->drift[(b + 1) % kBins];
+    tmpDrift[b] = (uint8_t)((st->drift[b] * 2u + l + r) >> 2);
+  }
+  for (uint8_t b = 0; b < kBins; b++) st->drift[b] = tmpDrift[b];
+
+  const int16_t globalWind = (int16_t)((cylSinS8((uint8_t)(now >> 6)) * (int16_t)windAmt) >> 7)
+                           + (st->gustTimer ? 380 : 90);
+
+  for (uint8_t i = 0; i < kFlakes; i++) {
+    uint8_t lyr = st->layer[i];
+    int16_t vx = (int16_t)((globalWind * (int16_t)(lyr + 2)) >> 1)
+               + cylSinS8((uint8_t)((now >> 5) + i * 37u)) * 2;
+    int32_t vy = (st->gustTimer > 15)
+               ? (int32_t)(180 + lyr * 120) // gale blows flakes upward!
+               : -(int32_t)((fallBase * (lyr + 2)) >> 2);
+
+    st->x[i] = (uint16_t)(st->x[i] + vx);
+    int32_t ny = (int32_t)st->y[i] + vy;
+    uint8_t bin = (uint8_t)((st->x[i] >> 12) & 0x0F);
+    uint16_t floorY = (uint16_t)st->drift[bin] * 256u;
+
+    if (ny <= (int32_t)floorY) {
+      if (st->drift[bin] < 88 && st->gustTimer == 0) st->drift[bin] = (uint8_t)(st->drift[bin] + 2);
+      st->y[i] = (uint16_t)(62000u + (cylFastHash8((uint16_t)(now + i * 17u)) & 0x0Fu) * 200u);
+      st->x[i] = (uint16_t)(cylFastHash8((uint16_t)((now >> 2) + i * 53u)) * 257u);
+    } else if (ny >= 65535) {
+      st->y[i] = 65000;
+    } else {
+      st->y[i] = (uint16_t)ny;
+    }
+  }
+
+  CRGB bgBot, bgTop, driftCol, pNear, pFar;
+  if (season < 85) {
+    // Sakura Cherry Blossom night
+    bgBot = CRGB(24, 8, 22);    bgTop = CRGB(10, 6, 26);
+    driftCol = CRGB(235, 130, 175);
+    pNear = CRGB(255, 200, 225); pFar = CRGB(210, 85, 145);
+  } else if (season < 170) {
+    // Winter Snowdrift
+    bgBot = CRGB(6, 16, 36);    bgTop = CRGB(2, 6, 22);
+    driftCol = CRGB(185, 220, 255);
+    pNear = CRGB(245, 252, 255); pFar = CRGB(110, 175, 240);
+  } else {
+    // Autumn Maple Leaves
+    bgBot = CRGB(22, 8, 2);     bgTop = CRGB(8, 4, 14);
+    driftCol = CRGB(225, 95, 18);
+    pNear = CRGB(255, 175, 40); pFar = CRGB(210, 50, 12);
+  }
+
+  const uint8_t radAng = cylMinAngW(cols, 24);
+  const uint8_t radY   = 22;
+  const uint8_t guard  = lumiGuard(LUMI_MAXV);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t yp = cylPosY(y, rows);
+    CRGB bg = cylBlendRGB(bgBot, bgTop, yp);
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ang = cylAngleX(x, cols);
+      // Interpolate circular drift height
+      uint8_t b0 = (uint8_t)(ang >> 4);
+      uint8_t b1 = (uint8_t)((b0 + 1) & 0x0F);
+      uint8_t frac = (uint8_t)((ang & 0x0F) << 4);
+      uint8_t dH = (uint8_t)(((uint16_t)st->drift[b0] * (255u - frac) + (uint16_t)st->drift[b1] * frac) >> 8);
+
+      CRGB px = bg;
+      if (yp <= dH) {
+        uint8_t surf = (yp + 12 >= dH) ? 255 : (uint8_t)(165 + (yp * 80u) / (dH + 1u));
+        px = driftCol;
+        px.nscale8(surf);
+      } else if (yp < dH + 16) {
+        uint8_t blend = (uint8_t)((dH + 16 - yp) * 12);
+        px = cylBlendRGB(bg, driftCol, blend);
+      }
+
+      for (uint8_t i = 0; i < kFlakes; i++) {
+        uint8_t dx = lumiWrapD(ang, (uint8_t)(st->x[i] >> 8));
+        uint8_t dy = (uint8_t)abs((int)yp - (int)(st->y[i] >> 8));
+        if (dx >= radAng || dy >= radY) continue;
+        uint8_t r = (uint8_t)((dx * 128u / radAng) + (dy * 128u / radY));
+        if (r >= 180) continue;
+        uint8_t fall = (uint8_t)(180 - r);
+        uint8_t lyrBri = (st->layer[i] == 2) ? 255 : ((st->layer[i] == 1) ? 175 : 105);
+        CRGB fc = cylBlendRGB(pFar, pNear, st->layer[i] * 127);
+        fc.nscale8(scale8(fall, lyrBri));
+        cylAddColor(px, fc);
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_PETAL_SNOW[] PROGMEM = "Cyl Petal Snow@Fall Speed,Wind Gust,Season;;!;2;sx=110,ix=150,c1=30";
+
+
+// =============================================================================
+// 【居家治愈 · 3】113. 深海发光水母 (Cyl Jellyfish)
+//  3 只半透明深海发光水母在圆柱水缸内周期性舒张伞盖、拖曳摆动触须绕柱上浮
+// =============================================================================
+void mode_cyl_jellyfish(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols == 0 || rows == 0) return;
+
+  const uint32_t t    = (strip.now * (uint32_t)(28 + (SEGMENT.speed >> 1))) >> 10;
+  const uint8_t pulseAmt = (uint8_t)(90 + (SEGMENT.intensity >> 1));
+  const uint8_t palMode  = SEGMENT.custom1;
+  const uint8_t guard    = lumiGuard(LUMI_MAXV);
+
+  static const uint8_t kJellies = 3;
+  uint8_t jx[kJellies], jy[kJellies], jPulse[kJellies], jHue[kJellies];
+  for (uint8_t i = 0; i < kJellies; i++) {
+    uint8_t cyc = (uint8_t)((t * (3u + i) / 2u) + i * 85u);
+    uint8_t p   = sin8_t(cyc);
+    // Upward thrust during contraction crest
+    uint8_t swimY = (uint8_t)((t * (2u + (i & 1u)) / 3u) + i * 86u + (p >> 4));
+    jx[i]     = (uint8_t)(i * 85u + (t / (3u + i)) + (cylSinS8((uint8_t)((t >> 1) + i * 64u)) >> 3));
+    jy[i]     = swimY;
+    jPulse[i] = p;
+    jHue[i]   = (uint8_t)(palMode + i * 42u);
+  }
+
+  const uint8_t bellW = cylMinAngW(cols, 34);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t yp = cylPosY(y, rows);
+    // Deep ocean vertical gradient with soft caustic shimmer at top
+    CRGB bg = cylBlendRGB(CRGB(1, 5, 18), CRGB(4, 24, 48), yp);
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ang = cylAngleX(x, cols);
+      CRGB px = bg;
+
+      // Subtle rising ocean caustics near top
+      if (yp > 170) {
+        uint8_t caust = sin8_t((uint8_t)(ang * 3u + (t >> 1))) ;
+        caust = scale8(scale8(caust, caust), (uint8_t)(yp - 170));
+        cylAddColor(px, CRGB(0, caust >> 2, caust >> 1));
+      }
+
+      for (uint8_t i = 0; i < kJellies; i++) {
+        // Vertical distance with wraparound so jellyfish smoothly re-enter from bottom
+        int16_t dy = (int16_t)yp - (int16_t)jy[i];
+        if (dy > 128)  dy -= 256;
+        if (dy < -128) dy += 256;
+
+        // Bell radius breathes with pulse
+        uint8_t curW = (uint8_t)(bellW - scale8(bellW >> 2, scale8(jPulse[i], pulseAmt)));
+        uint8_t dx   = lumiWrapD(ang, jx[i]);
+
+        CRGB bellCol, tentCol;
+        if (palMode < 85) {
+          bellCol = (i == 0) ? CRGB(70, 235, 255) : ((i == 1) ? CRGB(210, 110, 255) : CRGB(90, 255, 200));
+          tentCol = (i == 0) ? CRGB(25, 130, 235) : ((i == 1) ? CRGB(145, 45, 220) : CRGB(35, 170, 175));
+        } else if (palMode < 170) {
+          bellCol = (i == 0) ? CRGB(255, 145, 210) : ((i == 1) ? CRGB(120, 215, 255) : CRGB(255, 195, 130));
+          tentCol = (i == 0) ? CRGB(205, 55, 145)  : ((i == 1) ? CRGB(45, 125, 235)  : CRGB(220, 105, 55));
+        } else {
+          bellCol = cylHsvRGB(jHue[i], 165, 255);
+          tentCol = cylHsvRGB((uint8_t)(jHue[i] + 24), 220, 210);
+        }
+
+        // 1) Translucent dome bell (dy in -6 .. +28)
+        if (dy >= -6 && dy <= 28 && dx <= curW) {
+          uint8_t ny = (uint8_t)((dy + 6) * 255u / 34u); // 0=rim, 255=apex
+          uint8_t domeW = (uint8_t)(curW - scale8(curW, scale8(ny, ny) >> 1));
+          if (domeW < 6) domeW = 6;
+          if (dx <= domeW) {
+            uint8_t edge = (uint8_t)(255u - (uint16_t)dx * 255u / domeW);
+            // Bright bioluminescent rim + soft translucent dome interior
+            uint8_t rimGlow = (ny < 64) ? (uint8_t)(255u - ny * 2u) : 130;
+            uint8_t bri = scale8(edge, rimGlow);
+            CRGB c = cylBlendRGB(tentCol, bellCol, qadd8(edge, 60));
+            c.nscale8(bri);
+            cylAddColor(px, c);
+          }
+        }
+
+        // 2) Flowing trailing tentacles (dy in -68 .. -4)
+        if (dy < -4 && dy >= -68) {
+          uint8_t distDown = (uint8_t)(-dy - 4); // 0..64
+          int8_t sway = (int8_t)(cylSinS8((uint8_t)(distDown * 4u - t * 3u + i * 71u)) >> 4);
+          uint8_t tAng = (uint8_t)(jx[i] + sway);
+          uint8_t tdx  = lumiWrapD(ang, tAng);
+          // 3 delicate tentacle strands spaced within bell width
+          uint8_t strandW = cylMinAngW(cols, 14);
+          uint8_t tentBri = 0;
+          if (tdx < strandW) {
+            tentBri = (uint8_t)(255u - (uint16_t)tdx * 255u / strandW);
+          } else {
+            uint8_t sideOff = (uint8_t)(curW >> 1);
+            uint8_t dL = lumiWrapD(ang, (uint8_t)(tAng - sideOff));
+            uint8_t dR = lumiWrapD(ang, (uint8_t)(tAng + sideOff));
+            uint8_t dS = (dL < dR) ? dL : dR;
+            if (dS < strandW) tentBri = (uint8_t)(185u - (uint16_t)dS * 185u / strandW);
+          }
+          if (tentBri > 0) {
+            uint8_t fade = (uint8_t)(255u - distDown * 4u);
+            uint8_t shimmer = (uint8_t)(165u + (sin8_t((uint8_t)(distDown * 5u - t * 4u)) >> 2));
+            CRGB tc = tentCol;
+            tc.nscale8(scale8(scale8(tentBri, fade), shimmer));
+            cylAddColor(px, tc);
+          }
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_JELLYFISH[] PROGMEM = "Cyl Jellyfish@Swim Speed,Bell Pulse,Palette;;!;2;sx=85,ix=160,c1=30";
+
+
+// =============================================================================
+// 【居家治愈 · 4】114. 冰霜结晶与融化 (Cyl Hoarfrost)
+//  程序化冰晶枝杈从柱底与柱顶双向蔓延生长，冻满后从边缘回暖融化并滴落融水
+// =============================================================================
+void mode_cyl_hoarfrost(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  const uint32_t n    = (uint32_t)cols * (uint32_t)rows;
+  if (n == 0 || n > 1024) { FX_FALLBACK_STATIC; }
+
+  // State: 4-byte header + frost[n] (0..255) + drops[8]
+  const size_t need = 4 + n + 24;
+  if (!SEGENV.allocateData(need)) { FX_FALLBACK_STATIC; }
+  uint8_t *buf   = reinterpret_cast<uint8_t*>(SEGENV.data);
+  uint8_t *frost = buf + 4;
+  uint8_t *drops = buf + 4 + n; // 8 drops * 3 bytes (x_ang, y_pos, active)
+
+  uint8_t &phase = buf[0]; // 0=freezing, 1=hold, 2=thawing
+  uint8_t &timer = buf[1];
+  uint8_t &seed  = buf[2];
+
+  if (SEGENV.call == 0 || buf[3] != 0xC7) {
+    memset(frost, 0, n);
+    memset(drops, 0, 24);
+    for (uint16_t x = 0; x < cols; x++) {
+      if ((x % 3) == 0) {
+        frost[x] = 220;                      // top cap seeds
+        frost[(rows - 1) * cols + x] = 220;  // bottom cap seeds
+      }
+    }
+    phase = 0;
+    timer = 0;
+    seed  = 17;
+    buf[3] = 0xC7;
+  }
+
+  const uint8_t growRate = (uint8_t)(1 + (SEGMENT.speed >> 5));
+  const uint8_t branchiness = SEGMENT.intensity;
+  const uint8_t tone = SEGMENT.custom1;
+
+  if (phase == 0) {
+    // Organic dendritic crystal growth with 360° horizontal wrap
+    uint32_t frozenCount = 0;
+    for (uint8_t step = 0; step < growRate; step++) {
+      seed = (uint8_t)(seed + 37);
+      for (uint16_t y = 0; y < rows; y++) {
+        for (uint16_t x = 0; x < cols; x++) {
+          uint32_t idx = (uint32_t)y * cols + x;
+          uint8_t v = frost[idx];
+          if (v > 0) {
+            if (v < 255) frost[idx] = qadd8(v, 10);
+            if (v > 180) frozenCount++;
+            continue;
+          }
+          // Count frozen neighbors (wrapped X)
+          uint16_t xl = (x == 0) ? (cols - 1) : (x - 1);
+          uint16_t xr = (x + 1 == cols) ? 0 : (x + 1);
+          uint8_t nb = 0;
+          if (frost[(uint32_t)y * cols + xl] > 110) nb++;
+          if (frost[(uint32_t)y * cols + xr] > 110) nb++;
+          if (y > 0 && frost[(uint32_t)(y - 1) * cols + x] > 110) nb += 2;
+          if (y + 1 < rows && frost[(uint32_t)(y + 1) * cols + x] > 110) nb += 2;
+          if (nb > 0) {
+            uint8_t h = cylFastHash8((uint16_t)(idx * 29u + seed * 13u + strip.now));
+            uint8_t thresh = (uint8_t)(242 - (nb * 8) - (branchiness >> 4));
+            if (h > thresh) frost[idx] = 48;
+          }
+        }
+      }
+    }
+    if (frozenCount >= (n * 82u) / 100u) {
+      phase = 1;
+      timer = 24;
+    }
+  } else if (phase == 1) {
+    if (timer > 0) timer--;
+    else phase = 2;
+  } else {
+    // Warm thaw from center outward + meltwater drops falling
+    uint32_t rem = 0;
+    for (uint16_t y = 0; y < rows; y++) {
+      uint8_t distMid = (uint8_t)abs((int)cylPosY(y, rows) - 128);
+      uint8_t melt = (uint8_t)(4 + ((128 - distMid) >> 4) + (growRate >> 1));
+      for (uint16_t x = 0; x < cols; x++) {
+        uint32_t idx = (uint32_t)y * cols + x;
+        if (frost[idx] > 0) {
+          frost[idx] = cylSub8(frost[idx], melt);
+          if (frost[idx] > 10) rem++;
+        }
+      }
+    }
+    // Spawn & fall meltwater drops
+    for (uint8_t d = 0; d < 8; d++) {
+      uint8_t *dp = drops + d * 3;
+      if (dp[2] == 0) {
+        if ((cylFastHash8((uint16_t)(strip.now + d * 43u)) & 0x0F) == 0) {
+          dp[0] = cylFastHash8((uint16_t)(strip.now + d * 97u));
+          dp[1] = (uint8_t)(160 + (cylFastHash8(d * 31u) & 0x3Fu));
+          dp[2] = 1;
+        }
+      } else {
+        if (dp[1] <= 9) dp[2] = 0;
+        else dp[1] = (uint8_t)(dp[1] - 9);
+      }
+    }
+    if (rem < (n * 6u) / 100u) {
+      memset(frost, 0, n);
+      memset(drops, 0, 24);
+      for (uint16_t x = 0; x < cols; x++) {
+        if ((x % 3) == (seed % 3)) {
+          frost[x] = 220;
+          frost[(rows - 1) * cols + x] = 220;
+        }
+      }
+      phase = 0;
+    }
+  }
+
+  CRGB bgCol = (phase == 2) ? CRGB(12, 10, 20) : CRGB(2, 6, 18);
+  CRGB iceEdge = (tone < 128) ? CRGB(45, 165, 255) : CRGB(130, 120, 255);
+  CRGB iceCore = (tone < 128) ? CRGB(230, 248, 255) : CRGB(240, 225, 255);
+  const uint8_t dropW = cylMinAngW(cols, 18);
+  const uint8_t guard = lumiGuard(LUMI_MAXV);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t yp = cylPosY(y, rows);
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ang = cylAngleX(x, cols);
+      uint8_t v = frost[(uint32_t)y * cols + x];
+      CRGB px = bgCol;
+      if (v > 0) {
+        // Subtle crystalline sparkle
+        uint8_t spk = sin8_t((uint8_t)((strip.now >> 4) + x * 31u + y * 53u));
+        CRGB fc = (v < 160) ? cylBlendRGB(bgCol, iceEdge, (uint8_t)((v * 255u) / 160u))
+                            : cylBlendRGB(iceEdge, iceCore, (uint8_t)(((v - 160u) * 255u) / 95u));
+        if (v > 180 && spk > 225) cylAddColor(fc, CRGB(55, 70, 85));
+        px = fc;
+      }
+      if (phase == 2) {
+        for (uint8_t d = 0; d < 8; d++) {
+          uint8_t *dp = drops + d * 3;
+          if (!dp[2]) continue;
+          uint8_t dx = lumiWrapD(ang, dp[0]);
+          uint8_t dy = (uint8_t)abs((int)yp - (int)dp[1]);
+          if (dx < dropW && dy < 20) {
+            uint8_t b = (uint8_t)(255u - (dx * 120u / dropW) - dy * 6u);
+            cylAddColor(px, CRGB(scale8(120, b), scale8(225, b), b));
+          }
+        }
+      }
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_HOARFROST[] PROGMEM = "Cyl Hoarfrost@Grow Speed,Branching,Ice Tone;;!;2;sx=110,ix=160,c1=40";
+
+
+// =============================================================================
+// 【居家治愈 · 5】115. 欧泊珠光 / 树影暖阳 / 暖炉烛光 (Cyl Opal Sunbeam)
+//  对标 Philips Hue 高级氛围灯效：极低颗粒感、丝滑呼吸，c1 切换欧泊珠光 / 树影暖阳 / 壁炉余烬
+// =============================================================================
+void mode_cyl_opal_sunbeam(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols == 0 || rows == 0) return;
+
+  const uint32_t t    = (strip.now * (uint32_t)(12 + (SEGMENT.speed >> 2))) >> 10;
+  const uint8_t depth = (uint8_t)(90 + (SEGMENT.intensity >> 1));
+  const uint8_t style = SEGMENT.custom1; // 0..84 Opal, 85..169 Sunbeam, 170..255 Fireplace
+  const uint8_t guard = lumiGuard(LUMI_MAXV);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t yp = cylPosY(y, rows);
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ang = cylAngleX(x, cols);
+      CRGB px;
+
+      if (style < 85) {
+        // 1) Opal Pearlescent Shimmer (silky warm white + pastel turquoise/lavender sheen)
+        uint8_t w1 = sin8_t((uint8_t)(ang + (yp >> 1) + (t >> 1)));
+        uint8_t w2 = sin8_t((uint8_t)(ang * 2u - yp + (t * 3u / 4u)));
+        uint8_t m  = (uint8_t)((w1 + w2) >> 1);
+        CRGB base  = CRGB(245, 226, 204);
+        CRGB sheen = cylBlendRGB(CRGB(145, 228, 225), CRGB(220, 175, 245), w1);
+        px = cylBlendRGB(base, sheen, scale8(m, depth));
+      } else if (style < 170) {
+        // 2) Forest Sunbeam (warm golden shafts drifting across soft amber-sage foliage shadow)
+        uint8_t sway  = sin8_t((uint8_t)((t >> 1) + (yp >> 2)));
+        uint8_t beam1 = sin8_t((uint8_t)(ang * 2u + (yp >> 1) - (t >> 1) + (sway >> 3)));
+        uint8_t beam2 = sin8_t((uint8_t)(ang * 3u - (yp >> 2) + (t >> 2)));
+        uint8_t sun   = scale8(beam1, (uint8_t)(140 + (beam2 >> 1)));
+        sun = scale8(sun, sun);
+        CRGB shade = cylBlendRGB(CRGB(28, 22, 10), CRGB(58, 42, 16), yp);
+        CRGB gold  = CRGB(255, 212, 118);
+        px = cylBlendRGB(shade, gold, qadd8(scale8(sun, depth), 35));
+      } else {
+        // 3) Cozy Hearth Fireplace (360° warm flickering flame + gentle rising embers)
+        uint8_t f1 = sin8_t((uint8_t)(ang * 2u + t * 2u - yp * 2u));
+        uint8_t f2 = sin8_t((uint8_t)(ang * 3u - t * 3u - yp * 3u));
+        uint8_t heat = (uint8_t)(((uint16_t)(255 - yp) * 210u) >> 8);
+        uint8_t flick = (uint8_t)((f1 + f2) >> 2);
+        uint8_t v = qadd8(heat, scale8(flick, depth));
+        if (yp > 190) v = scale8(v, (uint8_t)(255 - (yp - 190) * 3));
+        px = CRGB(lumiRamp5(0x0A0200, 0x911600, 0xEB4E06, 0xFFA51C, 0xFFE891, v));
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_OPAL_SUNBEAM[] PROGMEM = "Cyl Opal Sunbeam@Flow Speed,Softness,Style;;!;2;sx=55,ix=170,c1=30";
+
+
+// =============================================================================
+// 【趣味物理 · 6】116. 香槟气泡塔 (Cyl Champagne)
+//  金色香槟从灯顶倾倒，柱内液面晃动上升并伴随升腾微气泡与绵密泡沫顶层，
+//  满杯后缓缓排空并留下挂壁流痕
+// =============================================================================
+void mode_cyl_champagne(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols == 0 || rows == 0) return;
+
+  static const uint8_t kBubbles = 18;
+  struct ChampState {
+    uint16_t level; // 0..65535 (0..255.99 height)
+    uint8_t  mode;  // 0=pouring, 1=fizz_hold, 2=draining
+    uint8_t  hold;
+    uint8_t  bx[kBubbles];
+    uint8_t  by[kBubbles];
+    uint8_t  bspd[kBubbles];
+    uint8_t  init;
+  };
+  if (!SEGENV.allocateData(sizeof(ChampState))) { FX_FALLBACK_STATIC; }
+  ChampState *st = reinterpret_cast<ChampState*>(SEGENV.data);
+
+  if (SEGENV.call == 0 || st->init != 0xD4) {
+    st->level = 16000;
+    st->mode  = 0;
+    st->hold  = 0;
+    for (uint8_t i = 0; i < kBubbles; i++) {
+      st->bx[i]   = cylFastHash8(i * 31u + 5u);
+      st->by[i]   = (uint8_t)(cylFastHash8(i * 47u) & 0x3Fu);
+      st->bspd[i] = (uint8_t)(3 + (i % 5));
+    }
+    st->init = 0xD4;
+  }
+
+  const uint16_t rate  = (uint16_t)(160 + SEGMENT.speed * 3u);
+  const uint8_t fizz   = SEGMENT.intensity;
+  const uint8_t drink  = SEGMENT.custom1; // 0..84 Champagne Gold, 85..169 Rose Wine, 170..255 Mint Soda
+  const uint32_t now   = strip.now;
+
+  if (st->mode == 0) {
+    if (st->level + rate >= 56500u) { st->level = 56500u; st->mode = 1; st->hold = 35; }
+    else st->level += rate;
+  } else if (st->mode == 1) {
+    if (st->hold > 0) st->hold--;
+    else st->mode = 2;
+  } else {
+    uint16_t drain = (uint16_t)(rate + (rate >> 1));
+    if (st->level <= 4500u + drain) { st->level = 4500u; st->mode = 0; }
+    else st->level -= drain;
+  }
+
+  const uint8_t lvlY = (uint8_t)(st->level >> 8);
+  for (uint8_t i = 0; i < kBubbles; i++) {
+    uint16_t ny = (uint16_t)st->by[i] + st->bspd[i];
+    if (ny >= lvlY || lvlY < 10) {
+      st->by[i] = (uint8_t)(cylFastHash8((uint16_t)(now + i * 19u)) & 0x0Fu);
+      st->bx[i] = cylFastHash8((uint16_t)((now >> 1) + i * 73u));
+    } else {
+      st->by[i] = (uint8_t)ny;
+    }
+  }
+
+  CRGB liqBot, liqTop, foamCol, streamCol;
+  if (drink < 85) {
+    liqBot = CRGB(210, 128, 12); liqTop = CRGB(255, 200, 62);
+    foamCol = CRGB(255, 248, 224); streamCol = CRGB(255, 225, 110);
+  } else if (drink < 170) {
+    liqBot = CRGB(195, 32, 82);  liqTop = CRGB(255, 118, 155);
+    foamCol = CRGB(255, 225, 238); streamCol = CRGB(255, 145, 180);
+  } else {
+    liqBot = CRGB(14, 175, 155); liqTop = CRGB(85, 245, 210);
+    foamCol = CRGB(228, 255, 248); streamCol = CRGB(135, 255, 225);
+  }
+
+  const uint8_t pourAng = (uint8_t)(now >> 5);
+  const uint8_t pourW   = cylMinAngW(cols, 20);
+  const uint8_t bubW    = cylMinAngW(cols, 16);
+  const uint8_t guard   = lumiGuard(LUMI_MAXV);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t yp = cylPosY(y, rows);
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ang = cylAngleX(x, cols);
+      // Sloshing meniscus wave around 360°
+      int8_t slosh = (int8_t)(cylSinS8((uint8_t)(ang * 2u + (now >> 4))) >> (st->mode == 0 ? 4 : 5));
+      int16_t surfY = (int16_t)lvlY + slosh;
+      if (surfY < 0) surfY = 0;
+      if (surfY > 250) surfY = 250;
+
+      CRGB px = CRGB(3, 3, 6);
+      if ((int16_t)yp < surfY) {
+        // Inside liquid body
+        uint8_t depthFrac = (surfY > 0) ? (uint8_t)((uint16_t)yp * 255u / (uint16_t)surfY) : 0;
+        px = cylBlendRGB(liqBot, liqTop, depthFrac);
+        // Foam head right below surface
+        uint8_t foamH = (uint8_t)(16 + (fizz >> 4));
+        if ((int16_t)yp >= surfY - (int16_t)foamH) {
+          uint8_t fFrac = (uint8_t)(((int16_t)yp - (surfY - (int16_t)foamH)) * 255u / foamH);
+          px = cylBlendRGB(px, foamCol, fFrac);
+        }
+        // Rising effervescent bubbles
+        for (uint8_t i = 0; i < kBubbles; i++) {
+          uint8_t dx = lumiWrapD(ang, st->bx[i]);
+          uint8_t dy = (uint8_t)abs((int)yp - (int)st->by[i]);
+          if (dx < bubW && dy < 16) {
+            uint8_t b = scale8((uint8_t)(255u - dy * 14u), fizz);
+            cylAddColor(px, CRGB(b, b, scale8(b, 210)));
+          }
+        }
+      } else {
+        // Above liquid: pouring stream (mode 0) or glistening drain streaks (mode 2)
+        if (st->mode == 0) {
+          uint8_t dx = lumiWrapD(ang, pourAng);
+          if (dx < pourW) {
+            uint8_t sb = (uint8_t)(255u - (uint16_t)dx * 255u / pourW);
+            CRGB sc = streamCol;
+            sc.nscale8(sb);
+            cylAddColor(px, sc);
+          }
+        } else if (st->mode == 2) {
+          uint8_t streak = sin8_t((uint8_t)(ang * 5u + (yp >> 2)));
+          if (streak > 210 && yp < surfY + 75) {
+            uint8_t fade = (uint8_t)(255u - (yp - surfY) * 3u);
+            CRGB sc = liqTop;
+            sc.nscale8(scale8((uint8_t)((streak - 210u) * 5u), fade));
+            cylAddColor(px, sc);
+          }
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_CHAMPAGNE[] PROGMEM = "Cyl Champagne@Pour Speed,Fizz Bubbles,Drink;;!;2;sx=115,ix=180,c1=30";
+
+
+// =============================================================================
+// 【趣味物理 · 7】117. 流体颜料倾倒 (Cyl Paint Pour)
+//  高饱和液态颜料从柱顶倾倒，蜿蜒流淌、分叉并带着圆润水滴头，颜色重叠处实时混合
+// =============================================================================
+void mode_cyl_paint_pour(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D() || !cylComputeHeapOk()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  const uint32_t n    = (uint32_t)cols * (uint32_t)rows;
+  if (n == 0 || n > 512) { FX_FALLBACK_STATIC; }
+
+  static const uint8_t kDrips = 10;
+  // State: canvas RGB (n*3 bytes) + drips (10 * 5 bytes) + header (4 bytes)
+  const size_t need = 4 + n * 3 + kDrips * 5;
+  if (!SEGENV.allocateData(need)) { FX_FALLBACK_STATIC; }
+  uint8_t *buf    = reinterpret_cast<uint8_t*>(SEGENV.data);
+  uint8_t *canvas = buf + 4;
+  uint8_t *drips  = canvas + n * 3; // per drip: x_ang, y_pos, hue, speed, wobble
+
+  if (SEGENV.call == 0 || buf[0] != 0xE5) {
+    memset(canvas, 0, n * 3);
+    for (uint8_t i = 0; i < kDrips; i++) {
+      uint8_t *d = drips + i * 5;
+      d[0] = (uint8_t)(i * 25u + 11u);
+      d[1] = (uint8_t)(160u + (cylFastHash8(i * 29u) & 0x5Fu));
+      d[2] = (uint8_t)(i * 38u);
+      d[3] = (uint8_t)(2 + (i % 3));
+      d[4] = cylFastHash8(i * 61u);
+    }
+    buf[0] = 0xE5;
+    buf[1] = 0;
+  }
+
+  const uint8_t spdScale = (uint8_t)(1 + (SEGMENT.speed >> 6));
+  const uint8_t gloss    = SEGMENT.intensity;
+  const uint8_t palShift = SEGMENT.custom1;
+  const uint32_t now     = strip.now;
+
+  // Very gentle vertical drip-fade so wet paint lingers richly
+  for (uint32_t i = 0; i < n * 3; i++) {
+    if (canvas[i] > 2) canvas[i] = (uint8_t)(canvas[i] - ((canvas[i] > 60) ? 2 : 1));
+  }
+
+  // Advance drips downward with organic wandering
+  for (uint8_t i = 0; i < kDrips; i++) {
+    uint8_t *d = drips + i * 5;
+    int8_t wander = (int8_t)(cylSinS8((uint8_t)((now >> 5) + d[4] + d[1] * 2u)) >> 5);
+    d[0] = (uint8_t)(d[0] + wander);
+    uint8_t step = (uint8_t)(d[3] * spdScale);
+    if (d[1] <= step + 4) {
+      // Respawn fresh pour at top
+      buf[1] = (uint8_t)(buf[1] + 29);
+      d[0] = cylFastHash8((uint16_t)(now + buf[1] * 17u));
+      d[1] = 252;
+      d[2] = (uint8_t)(buf[1] * 13u + palShift);
+      d[3] = (uint8_t)(2 + (cylFastHash8(buf[1]) % 3));
+      d[4] = cylFastHash8((uint16_t)(buf[1] * 7u));
+    } else {
+      d[1] = (uint8_t)(d[1] - step);
+    }
+
+    // Stamp wet paint onto canvas grid (wrapped X)
+    uint16_t cx = (uint16_t)(((uint32_t)d[0] * cols) >> 8) % cols;
+    uint16_t cy = (uint16_t)(((uint32_t)(255 - d[1]) * (rows - 1)) / 255u);
+    CRGB col = cylHsvRGB((uint8_t)(d[2] + palShift), 225, 245);
+
+    for (int8_t ox = -1; ox <= 1; ox++) {
+      uint16_t pxX = cylWrapX((int16_t)cx + ox, cols);
+      uint8_t w = (ox == 0) ? 210 : 95;
+      uint32_t idx = ((uint32_t)cy * cols + pxX) * 3;
+      // Paint blending (mixes colors where drips overlap)
+      canvas[idx + 0] = (uint8_t)(((uint16_t)canvas[idx + 0] * (255u - w) + (uint16_t)col.r * w) >> 8);
+      canvas[idx + 1] = (uint8_t)(((uint16_t)canvas[idx + 1] * (255u - w) + (uint16_t)col.g * w) >> 8);
+      canvas[idx + 2] = (uint8_t)(((uint16_t)canvas[idx + 2] * (255u - w) + (uint16_t)col.b * w) >> 8);
+    }
+  }
+
+  const uint8_t headW = cylMinAngW(cols, 18);
+  const uint8_t guard = lumiGuard(LUMI_MAXV);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t yp = cylPosY(y, rows);
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ang = cylAngleX(x, cols);
+      uint32_t idx = ((uint32_t)y * cols + x) * 3;
+      CRGB px(canvas[idx], canvas[idx + 1], canvas[idx + 2]);
+      // Glossy wet-paint specular highlight on fat drop heads
+      for (uint8_t i = 0; i < kDrips; i++) {
+        uint8_t *d = drips + i * 5;
+        uint8_t dx = lumiWrapD(ang, d[0]);
+        uint8_t dy = (uint8_t)abs((int)yp - (int)d[1]);
+        if (dx < headW && dy < 16) {
+          uint8_t sp = scale8((uint8_t)(255u - dy * 14u), gloss >> 1);
+          cylAddColor(px, CRGB(sp, sp, sp));
+        }
+      }
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_PAINT_POUR[] PROGMEM = "Cyl Paint Pour@Drip Speed,Wet Gloss,Hue Shift;;!;2;sx=110,ix=170,c1=20";
+
+
+// =============================================================================
+// 【趣味物理 · 8】118. 360° 自动俄罗斯方块 (Cyl Tetris 360)
+//  圆柱面首尾闭合构成 360° 环形棋盘，AI 自动选位落块，凑齐整圈环向闪光消行！
+// =============================================================================
+void mode_cyl_tetris_360(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  const uint32_t n    = (uint32_t)cols * (uint32_t)rows;
+  if (n == 0 || n > 1024) { FX_FALLBACK_STATIC; }
+
+  // Board stores 0=empty, 1..7=tetromino color index; header 16 bytes
+  const size_t need = 16 + n;
+  if (!SEGENV.allocateData(need)) { FX_FALLBACK_STATIC; }
+  uint8_t *hdr   = reinterpret_cast<uint8_t*>(SEGENV.data);
+  uint8_t *board = hdr + 16;
+
+  // 7 classic tetrominoes as 4 (dx, dy) offsets
+  static const int8_t kShapes[7][4][2] = {
+    {{0,0},{1,0},{2,0},{3,0}},   // I
+    {{0,0},{1,0},{0,1},{1,1}},   // O
+    {{0,0},{1,0},{2,0},{1,1}},   // T
+    {{0,0},{1,0},{1,1},{2,1}},   // S
+    {{1,0},{2,0},{0,1},{1,1}},   // Z
+    {{0,0},{0,1},{1,1},{2,1}},   // J
+    {{2,0},{0,1},{1,1},{2,1}}    // L
+  };
+  static const uint32_t kColors[7] = {
+    0x00F0FF, // I cyan
+    0xFFD800, // O yellow
+    0xB830FF, // T purple
+    0x20E860, // S green
+    0xFF3040, // Z red
+    0x2868FF, // J blue
+    0xFF8818  // L orange
+  };
+
+  auto cellOccupied = [&](int16_t x, int16_t y) -> bool {
+    if (y >= (int16_t)rows) return true; // bottom floor
+    if (y < 0) return false;
+    uint16_t wx = cylWrapX(x, cols);
+    return board[(uint32_t)y * cols + wx] != 0;
+  };
+
+  auto fits = [&](uint8_t shape, int16_t px, int16_t py) -> bool {
+    for (uint8_t k = 0; k < 4; k++) {
+      if (cellOccupied(px + kShapes[shape][k][0], py + kShapes[shape][k][1])) return false;
+    }
+    return true;
+  };
+
+  uint8_t &shape     = hdr[0];
+  int8_t  &px        = reinterpret_cast<int8_t&>(hdr[1]);
+  int8_t  &py        = reinterpret_cast<int8_t&>(hdr[2]);
+  int8_t  &targetX   = reinterpret_cast<int8_t&>(hdr[3]);
+  uint8_t &tick      = hdr[4];
+  uint8_t &clearRow  = hdr[5]; // 255 = none
+  uint8_t &clearFlash= hdr[6];
+  uint8_t &rng       = hdr[7];
+
+  auto spawnPiece = [&]() {
+    rng = (uint8_t)(rng * 5u + 13u + (strip.now & 0x0Fu));
+    shape = rng % 7;
+    py = 0;
+    // AI picks the column with lowest landing height (greedy flat-stacking)
+    int16_t bestY = -1;
+    uint16_t bestX = 0;
+    for (uint16_t cx = 0; cx < cols; cx++) {
+      int16_t ty = 0;
+      while (ty < (int16_t)rows && fits(shape, (int16_t)cx, ty + 1)) ty++;
+      if (ty > bestY) { bestY = ty; bestX = cx; }
+    }
+    targetX = (int8_t)bestX;
+    px = (int8_t)((bestX + cols / 3) % cols);
+    if (!fits(shape, px, 0)) {
+      // Board full -> celebratory wipe & restart
+      memset(board, 0, n);
+    }
+  };
+
+  if (SEGENV.call == 0 || hdr[8] != 0xF8) {
+    memset(board, 0, n);
+    // Pre-seed bottom ~35% with a lively partial 360-degree stack so ring-clears happen quickly
+    uint16_t seedRows = (rows >= 8) ? (rows / 3) : 2;
+    for (uint16_t r = rows - seedRows; r < rows; r++) {
+      uint16_t gap1 = cylFastHash8((uint16_t)(r * 37u + 5u)) % cols;
+      uint16_t gap2 = (gap1 + cols / 2) % cols;
+      for (uint16_t cx = 0; cx < cols; cx++) {
+        if (cx == gap1 || (r < rows - 2 && cx == gap2)) continue;
+        board[(uint32_t)r * cols + cx] = (uint8_t)(1 + (cylFastHash8((uint16_t)(r * 19u + cx * 7u)) % 7));
+      }
+    }
+    rng = 42;
+    tick = 0;
+    clearRow = 255;
+    clearFlash = 0;
+    hdr[8] = 0xF8;
+    spawnPiece();
+  }
+
+  const uint8_t stepDiv = (uint8_t)(1 + ((255 - SEGMENT.speed) >> 5));
+  tick++;
+
+  if (clearFlash > 0) {
+    clearFlash--;
+    if (clearFlash == 0 && clearRow < rows) {
+      // Collapse cleared full 360° ring
+      for (int16_t r = clearRow; r > 0; r--) {
+        memcpy(board + (uint32_t)r * cols, board + (uint32_t)(r - 1) * cols, cols);
+      }
+      memset(board, 0, cols);
+      clearRow = 255;
+    }
+  } else if (tick >= stepDiv) {
+    tick = 0;
+    // Steer horizontally toward AI target column (shortest circular path)
+    if (px != targetX) {
+      int16_t diff = ((int16_t)targetX - (int16_t)px + (int16_t)cols) % (int16_t)cols;
+      int16_t nx = (diff <= (int16_t)(cols / 2)) ? (px + 1) : (px - 1);
+      nx = (int16_t)cylWrapX(nx, cols);
+      if (fits(shape, nx, py)) px = (int8_t)nx;
+    }
+    // Drop piece 1 row
+    if (fits(shape, px, py + 1)) {
+      py++;
+    } else {
+      // Lock piece onto 360° cylindrical board
+      for (uint8_t k = 0; k < 4; k++) {
+        int16_t by = py + kShapes[shape][k][1];
+        if (by >= 0 && by < (int16_t)rows) {
+          uint16_t bx = cylWrapX(px + kShapes[shape][k][0], cols);
+          board[(uint32_t)by * cols + bx] = (uint8_t)(shape + 1);
+        }
+      }
+      // Check for full 360° ring clear
+      for (int16_t r = (int16_t)rows - 1; r >= 0; r--) {
+        bool full = true;
+        for (uint16_t cx = 0; cx < cols; cx++) {
+          if (board[(uint32_t)r * cols + cx] == 0) { full = false; break; }
+        }
+        if (full) { clearRow = (uint8_t)r; clearFlash = 8; break; }
+      }
+      spawnPiece();
+    }
+  }
+
+  const uint8_t guard = lumiGuard(LUMI_MAXV);
+  const uint8_t glow  = SEGMENT.intensity;
+  const uint8_t shift = SEGMENT.custom1;
+
+  for (uint16_t y = 0; y < rows; y++) {
+    for (uint16_t x = 0; x < cols; x++) {
+      CRGB pxCol(2, 3, 9);
+      uint8_t cell = board[(uint32_t)y * cols + x];
+      if (cell > 0 && cell <= 7) {
+        pxCol = CRGB(kColors[cell - 1]);
+        if (shift > 16) pxCol = cylHsvRGB((uint8_t)(cell * 36u + shift), 225, 240);
+      }
+      if (clearFlash > 0 && y == clearRow) {
+        pxCol = (clearFlash & 1) ? CRGB(255, 255, 255) : CRGB(120, 240, 255);
+      }
+      pxCol.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, pxCol);
+    }
+  }
+
+  // Draw active falling tetromino with bright highlight
+  CRGB actCol = (shift > 16) ? cylHsvRGB((uint8_t)((shape + 1) * 36u + shift), 185, 255)
+                             : CRGB(kColors[shape]);
+  actCol = cylBlendRGB(actCol, CRGB(255, 255, 255), glow >> 2);
+  actCol.nscale8(guard);
+  for (uint8_t k = 0; k < 4; k++) {
+    int16_t by = py + kShapes[shape][k][1];
+    if (by >= 0 && by < (int16_t)rows) {
+      uint16_t bx = cylWrapX(px + kShapes[shape][k][0], cols);
+      SEGMENT.setPixelColorXY(bx, (uint16_t)by, actCol);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_TETRIS_360[] PROGMEM = "Cyl Tetris 360@Drop Speed,Piece Glow,Palette;;!;2;sx=145,ix=140,c1=0";
+
+
+// =============================================================================
+// 【趣味物理 · 9】119. 柱面分叉闪电风暴 (Cyl Storm Lightning)
+//  暗夜雷云底色上，真实分叉电弧沿 360° 柱面蜿蜒劈下，带主闪、二次回击与余晖，
+//  开启麦克风时重低音鼓点可直接触发劈雷！
+// =============================================================================
+void mode_cyl_storm_lightning(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols == 0 || rows == 0) return;
+
+  static const uint8_t kSteps = 24;
+  struct StormState {
+    uint8_t boltX[kSteps];   // main bolt angle 0..255 at each height slice
+    uint8_t branchX[kSteps]; // secondary forked branch angle
+    uint8_t branchStart;
+    uint8_t flash;           // 0..255 bolt intensity
+    uint8_t cloudFlash;      // 0..255 ambient cloud flash
+    uint8_t cooldown;
+    uint8_t restrike;
+    uint8_t init;
+  };
+  if (!SEGENV.allocateData(sizeof(StormState))) { FX_FALLBACK_STATIC; }
+  StormState *st = reinterpret_cast<StormState*>(SEGENV.data);
+
+  auto spawnBolt = [&](uint16_t seedVal) {
+    uint8_t cx = cylFastHash8(seedVal);
+    st->branchStart = (uint8_t)(6 + (cylFastHash8(seedVal + 13u) & 0x07u));
+    uint8_t bx = cx;
+    for (uint8_t i = 0; i < kSteps; i++) {
+      st->boltX[i] = cx;
+      int8_t jag = (int8_t)((cylFastHash8((uint16_t)(seedVal + i * 29u)) & 0x1Fu) - 16);
+      cx = (uint8_t)(cx + jag);
+      if (i == st->branchStart) bx = cx;
+      st->branchX[i] = bx;
+      if (i >= st->branchStart) {
+        int8_t bjag = (int8_t)((cylFastHash8((uint16_t)(seedVal + i * 47u + 9u)) & 0x1Fu) - 10);
+        bx = (uint8_t)(bx + bjag);
+      }
+    }
+    st->flash      = 255;
+    st->cloudFlash = 210;
+    st->restrike   = 1;
+  };
+
+  if (SEGENV.call == 0 || st->init != 0x9E) {
+    st->flash = 0; st->cloudFlash = 0; st->cooldown = 2; st->restrike = 0;
+    spawnBolt(77);
+    st->init = 0x9E;
+  }
+
+  uint8_t bass = 0, mid = 0, high = 0, peak = 0;
+  bool hasAudio = cylReadAudio3(bass, mid, high, peak);
+
+  const uint8_t freq    = SEGMENT.speed;
+  const uint8_t stormIx = SEGMENT.intensity;
+  const uint8_t tone    = SEGMENT.custom1; // 0..84 electric blue, 85..169 violet plasma, 170..255 golden thunder
+  const uint32_t now    = strip.now;
+
+  // Decay flash & trigger secondary re-strike
+  if (st->flash > 0) {
+    st->flash = cylSub8(st->flash, 32);
+    if (st->flash < 55 && st->restrike > 0) {
+      st->flash = 230;
+      st->cloudFlash = 165;
+      st->restrike = 0;
+    }
+  }
+  if (st->cloudFlash > 0) st->cloudFlash = cylSub8(st->cloudFlash, 18);
+
+  bool trigger = false;
+  if (hasAudio && bass > (uint8_t)(220 - (stormIx >> 1)) && st->cooldown == 0) {
+    trigger = true;
+  } else if (st->cooldown == 0) {
+    uint8_t chance = (uint8_t)(12 + (freq >> 3));
+    if (cylFastHash8((uint16_t)(now & 0xFFFFu)) < chance) trigger = true;
+  }
+  if (st->cooldown > 0) st->cooldown--;
+
+  if (trigger) {
+    spawnBolt((uint16_t)(now ^ (now >> 7)));
+    st->cooldown = (uint8_t)(14 + ((255 - freq) >> 3));
+  }
+
+  CRGB boltTint = (tone < 85) ? CRGB(115, 200, 255) : ((tone < 170) ? CRGB(195, 115, 255) : CRGB(255, 205, 105));
+  const uint8_t boltW = cylMinAngW(cols, 18);
+  const uint8_t guard = lumiGuard(LUMI_MAXV);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t yp = cylPosY(y, rows);
+    const uint8_t slice = (uint8_t)(((uint16_t)(255 - yp) * (kSteps - 1)) / 255u);
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ang = cylAngleX(x, cols);
+      // Brooding midnight storm cloud layer
+      uint8_t cld = sin8_t((uint8_t)(ang * 2u + (now >> 6) + (yp >> 1)));
+      uint8_t cBri = (uint8_t)(12 + scale8(cld, 28) + scale8(st->cloudFlash, (yp > 140) ? 140 : 65));
+      CRGB px(scale8(boltTint.r, cBri >> 1), scale8(boltTint.g, cBri >> 1), qadd8(12, scale8(boltTint.b, cBri)));
+
+      if (st->flash > 8) {
+        uint8_t dxMain = lumiWrapD(ang, st->boltX[slice]);
+        if (dxMain < boltW) {
+          uint8_t core = (uint8_t)(255u - (uint16_t)dxMain * 255u / boltW);
+          uint8_t b = scale8(core, st->flash);
+          CRGB bc = cylBlendRGB(boltTint, CRGB(255, 255, 255), core);
+          bc.nscale8(b);
+          cylAddColor(px, bc);
+        }
+        if (slice >= st->branchStart && slice < kSteps - 3) {
+          uint8_t dxBr = lumiWrapD(ang, st->branchX[slice]);
+          if (dxBr < boltW) {
+            uint8_t b = scale8((uint8_t)(200u - (uint16_t)dxBr * 200u / boltW), st->flash);
+            CRGB bc = boltTint;
+            bc.nscale8(b);
+            cylAddColor(px, bc);
+          }
+        }
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_STORM_LIGHTNING[] PROGMEM = "Cyl Storm Lightning@Storm Rate,Sensitivity,Bolt Color;;!;2f;sx=125,ix=180,c1=30";
+
+
+// =============================================================================
+// 【律动新花样 · 10】120. 蒲公英音浪 (Cyl Dandelion · Audio)
+//  参考 Govee 蒲公英音乐模式：鼓点/人声绽放暖光花蕊，向 360° 柱面吹散轻盈发光绒毛
+// =============================================================================
+void mode_cyl_dandelion(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols == 0 || rows == 0) return;
+
+  static const uint8_t kSeeds = 16;
+  struct DandState {
+    uint16_t x[kSeeds];
+    uint16_t y[kSeeds];
+    int16_t  vx[kSeeds];
+    int16_t  vy[kSeeds];
+    uint8_t  life[kSeeds];
+    uint8_t  hue[kSeeds];
+    uint8_t  bloom;
+    uint8_t  init;
+  };
+  if (!SEGENV.allocateData(sizeof(DandState))) { FX_FALLBACK_STATIC; }
+  DandState *st = reinterpret_cast<DandState*>(SEGENV.data);
+
+  if (SEGENV.call == 0 || st->init != 0xA9) {
+    for (uint8_t i = 0; i < kSeeds; i++) {
+      st->x[i]    = (uint16_t)(i * 4096u);
+      st->y[i]    = 32768;
+      st->vx[i]   = (int16_t)((int16_t)(i * 23u) - 180);
+      st->vy[i]   = (int16_t)(120 + (i % 5) * 60);
+      st->life[i] = (uint8_t)(80 + i * 10u);
+      st->hue[i]  = (uint8_t)(28 + (i & 3) * 14u);
+    }
+    st->bloom = 140;
+    st->init  = 0xA9;
+  }
+
+  uint8_t bass = 0, mid = 0, high = 0, peak = 0;
+  bool hasAudio = cylReadAudio3(bass, mid, high, peak);
+  const uint32_t now = strip.now;
+  const uint8_t breezeSpd = (uint8_t)(2 + (SEGMENT.speed >> 5));
+  const uint8_t sens      = SEGMENT.intensity;
+  const uint8_t theme     = SEGMENT.custom1;
+
+  uint8_t energy = hasAudio ? scale8(qadd8(bass, mid >> 1), sens)
+                            : (uint8_t)(95 + (sin8_t((uint8_t)(now >> 4)) >> 1));
+  if (energy > st->bloom) st->bloom = energy;
+  else st->bloom = cylSub8(st->bloom, 8);
+
+  const uint8_t coreAng = (uint8_t)(now >> 6);
+  const uint8_t coreY   = 118;
+
+  // Release seeds on beats or periodic breeze
+  for (uint8_t i = 0; i < kSeeds; i++) {
+    if (st->life[i] <= 5) {
+      if (energy > 115 || (i & 3) == ((now >> 6) & 3)) {
+        st->x[i]    = (uint16_t)coreAng * 256u;
+        st->y[i]    = (uint16_t)coreY * 256u;
+        uint8_t dir = cylFastHash8((uint16_t)(now + i * 37u));
+        st->vx[i]   = (int16_t)((cylCosS8(dir) * (int16_t)(3 + breezeSpd)) >> 1);
+        st->vy[i]   = (int16_t)(((cylSinS8(dir) + 60) * (int16_t)(3 + breezeSpd)) >> 1);
+        st->life[i] = 250;
+        st->hue[i]  = (uint8_t)(theme + (dir & 0x2Fu));
+      }
+    } else {
+      st->life[i] = (uint8_t)(st->life[i] - 4);
+      st->vx[i]   = (int16_t)((st->vx[i] * 15) / 16 + 14); // gentle spiral breeze
+      st->vy[i]   = (int16_t)((st->vy[i] * 15) / 16 + 10); // gentle upward float
+      st->x[i]    = (uint16_t)(st->x[i] + st->vx[i]);
+      int32_t ny  = (int32_t)st->y[i] + st->vy[i];
+      if (ny < 0) ny = 0;
+      if (ny > 65535) { ny = 65535; st->life[i] = 0; }
+      st->y[i]    = (uint16_t)ny;
+    }
+  }
+
+  CRGB bgBot = (theme < 128) ? CRGB(8, 12, 24) : CRGB(18, 6, 22);
+  CRGB bgTop = CRGB(2, 4, 14);
+  CRGB coreCol = (theme < 85) ? CRGB(255, 228, 140) : ((theme < 170) ? CRGB(155, 245, 255) : CRGB(255, 180, 225));
+  const uint8_t seedW = cylMinAngW(cols, 20);
+  const uint8_t guard = lumiGuard(LUMI_MAXV);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t yp = cylPosY(y, rows);
+    CRGB bg = cylBlendRGB(bgBot, bgTop, yp);
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ang = cylAngleX(x, cols);
+      CRGB px = bg;
+
+      // Blooming dandelion flower head at center
+      uint8_t cdx = lumiWrapD(ang, coreAng);
+      uint8_t cdy = (uint8_t)abs((int)yp - (int)coreY);
+      uint8_t coreR = (uint8_t)(24 + (st->bloom >> 4));
+      if (cdx < coreR && cdy < coreR) {
+        uint8_t d = (uint8_t)((cdx * 128u / coreR) + (cdy * 128u / coreR));
+        if (d < 160) {
+          uint8_t b = scale8((uint8_t)(160 - d), st->bloom);
+          CRGB cc = cylBlendRGB(coreCol, CRGB(255, 255, 255), b >> 1);
+          cc.nscale8(b);
+          cylAddColor(px, cc);
+        }
+      }
+
+      // Drifting glowing pappus seeds
+      for (uint8_t i = 0; i < kSeeds; i++) {
+        if (st->life[i] < 10) continue;
+        uint8_t dx = lumiWrapD(ang, (uint8_t)(st->x[i] >> 8));
+        uint8_t dy = (uint8_t)abs((int)yp - (int)(st->y[i] >> 8));
+        if (dx >= seedW || dy >= 20) continue;
+        uint8_t b = (uint8_t)(255u - (dx * 120u / seedW) - dy * 6u);
+        b = scale8(b, st->life[i]);
+        CRGB sc = (theme < 85) ? CRGB(255, 235, 165) : cylHsvRGB(st->hue[i], 145, 255);
+        sc.nscale8(b);
+        cylAddColor(px, sc);
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_DANDELION[] PROGMEM = "Cyl Dandelion@Breeze Speed,Sensitivity,Theme;;!;2f;sx=105,ix=185,c1=30";
+
+
+// =============================================================================
+// 【律动新花样 · 11】121. 声控颜料泼溅 (Cyl Sound Paint · Audio)
+//  低/中/高频对应三种高饱和液态颜料，随节拍泼溅到 360° 柱面并受重力向下滴流混合
+// =============================================================================
+void mode_cyl_sound_paint(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D() || !cylComputeHeapOk()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  const uint32_t n    = (uint32_t)cols * (uint32_t)rows;
+  if (n == 0 || n > 512) { FX_FALLBACK_STATIC; }
+
+  const size_t need = 4 + n * 3;
+  if (!SEGENV.allocateData(need)) { FX_FALLBACK_STATIC; }
+  uint8_t *hdr    = reinterpret_cast<uint8_t*>(SEGENV.data);
+  uint8_t *canvas = hdr + 4;
+
+  if (SEGENV.call == 0 || hdr[0] != 0x7D) {
+    memset(canvas, 0, n * 3);
+    hdr[0] = 0x7D;
+    hdr[1] = 0;
+    hdr[2] = 0;
+  }
+
+  uint8_t bass = 0, mid = 0, high = 0, peak = 0;
+  bool hasAudio = cylReadAudio3(bass, mid, high, peak);
+  const uint32_t now = strip.now;
+  const uint8_t dripDiv = (uint8_t)(1 + ((255 - SEGMENT.speed) >> 6));
+  const uint8_t sens    = SEGMENT.intensity;
+  const uint8_t shift   = SEGMENT.custom1;
+
+  // Gravity advect paint downward every dripDiv frames
+  hdr[1]++;
+  if (hdr[1] >= dripDiv) {
+    hdr[1] = 0;
+    for (int16_t y = (int16_t)rows - 1; y > 0; y--) {
+      for (uint16_t x = 0; x < cols; x++) {
+        uint32_t dst = ((uint32_t)y * cols + x) * 3;
+        uint32_t src = ((uint32_t)(y - 1) * cols + x) * 3;
+        // Blend downward drip (60% keep, 36% flow from above -> organic wet gravity)
+        canvas[dst + 0] = (uint8_t)(((uint16_t)canvas[dst + 0] * 145u + (uint16_t)canvas[src + 0] * 100u) >> 8);
+        canvas[dst + 1] = (uint8_t)(((uint16_t)canvas[dst + 1] * 145u + (uint16_t)canvas[src + 1] * 100u) >> 8);
+        canvas[dst + 2] = (uint8_t)(((uint16_t)canvas[dst + 2] * 145u + (uint16_t)canvas[src + 2] * 100u) >> 8);
+      }
+    }
+    for (uint16_t x = 0; x < cols; x++) {
+      uint32_t top = (uint32_t)x * 3;
+      canvas[top + 0] = scale8(canvas[top + 0], 215);
+      canvas[top + 1] = scale8(canvas[top + 1], 215);
+      canvas[top + 2] = scale8(canvas[top + 2], 215);
+    }
+  }
+
+  auto splat = [&](uint8_t hue, uint8_t energy, uint8_t bandIdx) {
+    if (energy < 70) return;
+    hdr[2] = (uint8_t)(hdr[2] + 37 + bandIdx * 19);
+    uint16_t cx = cylFastHash8((uint16_t)(now + hdr[2] * 13u)) % cols;
+    uint16_t cy = (uint16_t)((cylFastHash8((uint16_t)((now >> 1) + hdr[2] * 29u)) * (rows * 3u / 4u)) >> 8);
+    CRGB col = cylHsvRGB((uint8_t)(hue + shift), 235, qadd8(120, energy >> 1));
+    for (int8_t dy = -1; dy <= 1; dy++) {
+      int16_t py = (int16_t)cy + dy;
+      if (py < 0 || py >= (int16_t)rows) continue;
+      for (int8_t dx = -1; dx <= 1; dx++) {
+        uint16_t pxX = cylWrapX((int16_t)cx + dx, cols);
+        uint8_t w = (dx == 0 && dy == 0) ? 235 : 130;
+        uint32_t idx = ((uint32_t)py * cols + pxX) * 3;
+        canvas[idx + 0] = (uint8_t)(((uint16_t)canvas[idx + 0] * (255u - w) + (uint16_t)col.r * w) >> 8);
+        canvas[idx + 1] = (uint8_t)(((uint16_t)canvas[idx + 1] * (255u - w) + (uint16_t)col.g * w) >> 8);
+        canvas[idx + 2] = (uint8_t)(((uint16_t)canvas[idx + 2] * (255u - w) + (uint16_t)col.b * w) >> 8);
+      }
+    }
+  };
+
+  if (hasAudio) {
+    splat(225, scale8(bass, sens), 0); // Magenta/Red for Bass
+    splat(135, scale8(mid,  sens), 1); // Cyan/Teal for Mid
+    splat(40,  scale8(high, sens), 2); // Gold/Yellow for Treble
+  } else {
+    // Rhythmic autonomous splash demo when mic silent
+    uint8_t beat = (uint8_t)((now >> 5) & 0x0F);
+    if (beat == 0)  splat(225, 200, 0);
+    if (beat == 5)  splat(135, 185, 1);
+    if (beat == 10) splat(42,  195, 2);
+  }
+
+  const uint8_t guard = lumiGuard(LUMI_MAXV);
+  for (uint16_t y = 0; y < rows; y++) {
+    for (uint16_t x = 0; x < cols; x++) {
+      uint32_t idx = ((uint32_t)y * cols + x) * 3;
+      CRGB px(canvas[idx], canvas[idx + 1], canvas[idx + 2]);
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_SOUND_PAINT[] PROGMEM = "Cyl Sound Paint@Drip Flow,Sensitivity,Hue Shift;;!;2f;sx=125,ix=190,c1=0";
+
+
+// =============================================================================
+// 【圆柱实用双面 · 12】122. 靠墙双面洗墙模式 (Cyl Wall Wash 2-in-1)
+//  背面 180° 输出高亮度柔和洗墙光晕打亮墙面，正面 180° 朝向用户呈现柔和不刺眼的
+//  流光微粒动效；c1 可 0..360° 自由旋转背面朝向，无需物理转动灯体！
+// =============================================================================
+void mode_cyl_wall_wash(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) FX_FALLBACK_STATIC;
+  const uint16_t cols = SEG_W;
+  const uint16_t rows = SEG_H;
+  if (cols == 0 || rows == 0) return;
+
+  const uint32_t t       = (strip.now * (uint32_t)(18 + (SEGMENT.speed >> 2))) >> 10;
+  const uint8_t frontBri = (uint8_t)(75 + (SEGMENT.intensity >> 1)); // gentle front brightness
+  const uint8_t wallDir  = SEGMENT.custom1;                          // 0..255 rotates wall-facing side 360°
+  const uint8_t guard    = lumiGuard(LUMI_MAXV);
+
+  for (uint16_t y = 0; y < rows; y++) {
+    const uint8_t yp = cylPosY(y, rows);
+    // Warm sunset / aurora smooth wall-wash vertical gradient on back 180°
+    uint8_t washWave = sin8_t((uint8_t)((t >> 1) + (yp >> 2)));
+    CRGB wallBot = cylBlendRGB(CRGB(255, 115, 38), CRGB(255, 165, 78), washWave);
+    CRGB wallTop = cylBlendRGB(CRGB(255, 185, 120), CRGB(255, 225, 175), washWave);
+    CRGB wallCol = cylBlendRGB(wallBot, wallTop, yp);
+
+    for (uint16_t x = 0; x < cols; x++) {
+      const uint8_t ang = cylAngleX(x, cols);
+      // Distance from wall-facing center (0 = directly facing wall, 128 = directly facing user)
+      uint8_t dWall = lumiWrapD(ang, wallDir);
+
+      // Front 180°: refined low-glare twilight horizon + slow floating ember motes
+      uint8_t fWave = sin8_t((uint8_t)(ang * 2u - t + (yp >> 1)));
+      uint8_t mote  = sin8_t((uint8_t)(ang * 4u + yp * 3u - t * 2u));
+      CRGB frontCol = cylBlendRGB(CRGB(28, 16, 46), CRGB(12, 34, 62), yp);
+      CRGB accent   = cylBlendRGB(CRGB(255, 165, 95), CRGB(115, 215, 255), fWave);
+      if (mote > 205) {
+        uint8_t mb = (uint8_t)((mote - 205u) * 5u);
+        accent.nscale8(mb);
+        cylAddColor(frontCol, accent);
+      }
+      frontCol.nscale8(frontBri);
+
+      // Smooth cosine feather across the 90° side transition zone (dWall in 48..80)
+      CRGB px;
+      if (dWall <= 48) {
+        px = wallCol;
+      } else if (dWall >= 80) {
+        px = frontCol;
+      } else {
+        uint8_t blend = (uint8_t)(((uint16_t)(dWall - 48) * 255u) / 32u);
+        px = cylBlendRGB(wallCol, frontCol, blend);
+      }
+
+      px.nscale8(guard);
+      SEGMENT.setPixelColorXY(x, y, px);
+    }
+  }
+}
+static const char _data_FX_MODE_CYL_WALL_WASH[] PROGMEM = "Cyl Wall Wash@Glow Flow,Front Dim,Wall Angle;;!;2;sx=75,ix=140,c1=128";
+
 // AI: end
 
 
@@ -12694,6 +14185,18 @@ void WS2812FX::setupEffectData() {
   addEffect(FX_MODE_CYL_WAVE_PDE,        &mode_cyl_wave_pde,        _data_FX_MODE_CYL_WAVE_PDE); // audio
   addEffect(FX_MODE_CYL_FERROFLUID,      &mode_cyl_ferrofluid,      _data_FX_MODE_CYL_FERROFLUID); // audio
   addEffect(FX_MODE_CYL_GRAVITY_WELL,    &mode_cyl_gravity_well,    _data_FX_MODE_CYL_GRAVITY_WELL); // audio
+  addEffect(FX_MODE_CYL_FIREFLY_SYNC, &mode_cyl_firefly_sync, _data_FX_MODE_CYL_FIREFLY_SYNC);
+  addEffect(FX_MODE_CYL_PETAL_SNOW, &mode_cyl_petal_snow, _data_FX_MODE_CYL_PETAL_SNOW);
+  addEffect(FX_MODE_CYL_JELLYFISH, &mode_cyl_jellyfish, _data_FX_MODE_CYL_JELLYFISH);
+  addEffect(FX_MODE_CYL_HOARFROST, &mode_cyl_hoarfrost, _data_FX_MODE_CYL_HOARFROST);
+  addEffect(FX_MODE_CYL_OPAL_SUNBEAM, &mode_cyl_opal_sunbeam, _data_FX_MODE_CYL_OPAL_SUNBEAM);
+  addEffect(FX_MODE_CYL_CHAMPAGNE, &mode_cyl_champagne, _data_FX_MODE_CYL_CHAMPAGNE);
+  addEffect(FX_MODE_CYL_PAINT_POUR, &mode_cyl_paint_pour, _data_FX_MODE_CYL_PAINT_POUR);
+  addEffect(FX_MODE_CYL_TETRIS_360, &mode_cyl_tetris_360, _data_FX_MODE_CYL_TETRIS_360);
+  addEffect(FX_MODE_CYL_STORM_LIGHTNING, &mode_cyl_storm_lightning, _data_FX_MODE_CYL_STORM_LIGHTNING); // audio
+  addEffect(FX_MODE_CYL_DANDELION, &mode_cyl_dandelion, _data_FX_MODE_CYL_DANDELION); // audio
+  addEffect(FX_MODE_CYL_SOUND_PAINT, &mode_cyl_sound_paint, _data_FX_MODE_CYL_SOUND_PAINT); // audio
+  addEffect(FX_MODE_CYL_WALL_WASH, &mode_cyl_wall_wash, _data_FX_MODE_CYL_WALL_WASH);
   addEffect(FX_MODE_2DNOISE, &mode_2Dnoise, _data_FX_MODE_2DNOISE);
 
   //non audio

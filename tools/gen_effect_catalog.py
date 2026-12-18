@@ -307,6 +307,18 @@ DEFAULTS = {
     "Cyl Wave PDE": (120, 185, "Default"),
     "Cyl Ferrofluid": (115, 185, "Default"),
     "Cyl Gravity Well": (120, 180, "Default"),
+    "Cyl Firefly Sync": (90, 185, "Default"),
+    "Cyl Petal Snow": (110, 150, "Default"),
+    "Cyl Jellyfish": (85, 160, "Default"),
+    "Cyl Hoarfrost": (110, 160, "Default"),
+    "Cyl Opal Sunbeam": (55, 170, "Default"),
+    "Cyl Champagne": (115, 180, "Default"),
+    "Cyl Paint Pour": (110, 170, "Default"),
+    "Cyl Tetris 360": (145, 140, "Default"),
+    "Cyl Storm Lightning": (125, 180, "Default"),
+    "Cyl Dandelion": (105, 185, "Default"),
+    "Cyl Sound Paint": (125, 190, "Default"),
+    "Cyl Wall Wash": (75, 140, "Default"),
 }
 
 

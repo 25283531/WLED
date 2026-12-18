@@ -91,6 +91,18 @@ object EffectParams {
         108 to listOf("滴落频率", "灵敏度", "共振强度", "", "", "", "", ""), // Cyl Wave PDE
         109 to listOf("磁场旋转", "灵敏度", "金属质感", "", "", "", "", ""), // Cyl Ferrofluid
         110 to listOf("轨道速度", "引力强度", "拖尾", "", "", "", "", ""), // Cyl Gravity Well
+        111 to listOf("漫游速度", "同步耦合度", "丛林金·海蓝·樱粉", "", "", "", "", ""), // Cyl Firefly Sync
+        112 to listOf("飘落速度", "阵风强度", "樱花·冬雪·秋枫", "", "", "", "", ""), // Cyl Petal Snow
+        113 to listOf("游动速度", "伞盖收缩幅度", "深海荧光·粉蓝·彩虹", "", "", "", "", ""), // Cyl Jellyfish
+        114 to listOf("结霜速度", "分叉密度", "冰蓝·极光紫", "", "", "", "", ""), // Cyl Hoarfrost
+        115 to listOf("流速", "层次柔和度", "欧泊·暖阳·壁炉", "", "", "", "", ""), // Cyl Opal Sunbeam
+        116 to listOf("倾倒速度", "气泡绵密度", "香槟金·桃红·薄荷苏打", "", "", "", "", ""), // Cyl Champagne
+        117 to listOf("流淌速度", "湿润高光", "色系偏移", "", "", "", "", ""), // Cyl Paint Pour
+        118 to listOf("下落速度", "方块高光", "经典色·霓虹色", "", "", "", "", ""), // Cyl Tetris 360
+        119 to listOf("雷暴频率", "音频灵敏度", "电蓝·紫电·金雷", "", "", "", "", ""), // Cyl Storm Lightning
+        120 to listOf("微风速度", "音频灵敏度", "暖金·星蓝·粉紫", "", "", "", "", ""), // Cyl Dandelion
+        121 to listOf("重力流速", "音频灵敏度", "色相偏移", "", "", "", "", ""), // Cyl Sound Paint
+        122 to listOf("光影流速", "正面柔光亮度", "洗墙朝向", "", "", "", "", ""), // Cyl Wall Wash
     )
     fun label(effectId: Int?, index: Int): String = effectId?.let { labels[it]?.getOrNull(index) }.orEmpty()
 }

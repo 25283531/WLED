@@ -270,7 +270,19 @@ extern byte realtimeMode;           // used in getMappedPixelIndex()
 #define FX_MODE_CYL_WAVE_PDE            108  // 实时波动方程涟漪 (算力律动)
 #define FX_MODE_CYL_FERROFLUID          109  // 音频磁流体尖峰 (算力律动)
 #define FX_MODE_CYL_GRAVITY_WELL        110  // 星际引力井轨道 (算力律动)
-#define MODE_COUNT                     111
+#define FX_MODE_CYL_FIREFLY_SYNC       111  // 仲夏萤火虫同步
+#define FX_MODE_CYL_PETAL_SNOW         112  // 樱吹雪·暴风积雪
+#define FX_MODE_CYL_JELLYFISH          113  // 深海发光水母
+#define FX_MODE_CYL_HOARFROST          114  // 冰霜结晶与融化
+#define FX_MODE_CYL_OPAL_SUNBEAM       115  // 欧泊珠光·暖阳壁炉
+#define FX_MODE_CYL_CHAMPAGNE          116  // 香槟气泡塔
+#define FX_MODE_CYL_PAINT_POUR         117  // 流体颜料倾倒
+#define FX_MODE_CYL_TETRIS_360         118  // 360° 自动俄罗斯方块
+#define FX_MODE_CYL_STORM_LIGHTNING    119  // 柱面分叉闪电风暴
+#define FX_MODE_CYL_DANDELION          120  // 蒲公英音浪
+#define FX_MODE_CYL_SOUND_PAINT        121  // 声控颜料泼溅
+#define FX_MODE_CYL_WALL_WASH          122  // 靠墙双面洗墙模式
+#define MODE_COUNT                     123
 
 
 #define TRANSITION_FADE            0x00  // universal

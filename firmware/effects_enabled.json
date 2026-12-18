@@ -549,5 +549,77 @@
   "fx": "FX_MODE_CYL_GRAVITY_WELL",
   "name": "Cyl Gravity Well",
   "fn": null
+ },
+ {
+  "idx": 111,
+  "fx": "FX_MODE_CYL_FIREFLY_SYNC",
+  "name": "Cyl Firefly Sync",
+  "fn": null
+ },
+ {
+  "idx": 112,
+  "fx": "FX_MODE_CYL_PETAL_SNOW",
+  "name": "Cyl Petal Snow",
+  "fn": null
+ },
+ {
+  "idx": 113,
+  "fx": "FX_MODE_CYL_JELLYFISH",
+  "name": "Cyl Jellyfish",
+  "fn": null
+ },
+ {
+  "idx": 114,
+  "fx": "FX_MODE_CYL_HOARFROST",
+  "name": "Cyl Hoarfrost",
+  "fn": null
+ },
+ {
+  "idx": 115,
+  "fx": "FX_MODE_CYL_OPAL_SUNBEAM",
+  "name": "Cyl Opal Sunbeam",
+  "fn": null
+ },
+ {
+  "idx": 116,
+  "fx": "FX_MODE_CYL_CHAMPAGNE",
+  "name": "Cyl Champagne",
+  "fn": null
+ },
+ {
+  "idx": 117,
+  "fx": "FX_MODE_CYL_PAINT_POUR",
+  "name": "Cyl Paint Pour",
+  "fn": null
+ },
+ {
+  "idx": 118,
+  "fx": "FX_MODE_CYL_TETRIS_360",
+  "name": "Cyl Tetris 360",
+  "fn": null
+ },
+ {
+  "idx": 119,
+  "fx": "FX_MODE_CYL_STORM_LIGHTNING",
+  "name": "Cyl Storm Lightning",
+  "fn": null
+ },
+ {
+  "idx": 120,
+  "fx": "FX_MODE_CYL_DANDELION",
+  "name": "Cyl Dandelion",
+  "fn": null
+ },
+ {
+  "idx": 121,
+  "fx": "FX_MODE_CYL_SOUND_PAINT",
+  "name": "Cyl Sound Paint",
+  "fn": null
+ },
+ {
+  "idx": 122,
+  "fx": "FX_MODE_CYL_WALL_WASH",
+  "name": "Cyl Wall Wash",
+  "fn": null
  }
 ]
