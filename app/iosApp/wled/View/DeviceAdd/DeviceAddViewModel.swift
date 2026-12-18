@@ -42,7 +42,8 @@ final class DeviceAddViewModel {
         currentStep = .adding
         do {
             let newDevice = try await firstContactService.fetchAndUpsertDevice(
-                rawAddress: sanitizedAddress
+                rawAddress: sanitizedAddress,
+                timeoutSeconds: 8
             )
             currentStep = .success(device: newDevice)
         } catch let error {

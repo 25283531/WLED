@@ -23,7 +23,7 @@ struct DeviceFirstContactServiceTests {
     /// Runs `fetchAndUpsertDevice` against the stubbed host and returns the `DeviceFirstContactException` it threw.
     private func fetchException() async -> DeviceFirstContactException? {
         do {
-            _ = try await service.fetchAndUpsertDevice(rawAddress: host)
+            _ = try await service.fetchAndUpsertDevice(rawAddress: host, timeoutSeconds: 8)
             Issue.record("Expected fetchAndUpsertDevice to throw DeviceFirstContactException")
             return nil
         } catch {
@@ -35,7 +35,7 @@ struct DeviceFirstContactServiceTests {
         await database.waitUntilReady()
         stubInfo(name: "Kitchen", mac: "001122334455")
 
-        let device = try await service.fetchAndUpsertDevice(rawAddress: host)
+        let device = try await service.fetchAndUpsertDevice(rawAddress: host, timeoutSeconds: 8)
 
         #expect(StubURLProtocol.requests(for: host).map(\.url?.absoluteString) == ["http://\(host)/json/info"])
         let stored = try await repository.findDeviceByMacAddress(address: "001122334455")
@@ -63,7 +63,7 @@ struct DeviceFirstContactServiceTests {
         let service = service
         let host = host
 
-        let task = Task { try await service.fetchAndUpsertDevice(rawAddress: host) }
+        let task = Task { try await service.fetchAndUpsertDevice(rawAddress: host, timeoutSeconds: 8) }
         task.cancel()
 
         await #expect(throws: CancellationError.self) { try await task.value }
