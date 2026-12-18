@@ -7,10 +7,15 @@ on:
     paths: ['app/**', '.github/workflows/android.yml']
     tags: ['app-v*']
   pull_request:
-    paths: ['app/**']
+    paths: ['app/**', '.github/workflows/android.yml']
 
+# 最小权限：构建只读；只有 tag 发布 job 才拿 contents: write。
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 defaults:
   run:
@@ -30,23 +35,83 @@ jobs:
           java-version: '17'
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          # PR 不写缓存，避免污染 main 的 Gradle 缓存。
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      # 可选：在仓库 Settings → Secrets 配置签名后，Release 包会被正式签名
+      # 签名兜底：四个 secret 必须全有或全无；tag 发布必须有正式签名，
+      # 普通构建无签名时回落 debug 并明确告警，不再静默。
       - name: Decode keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+          count=0
+          for v in "$ANDROID_KEYSTORE_BASE64" "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD"; do
+            [ -n "$v" ] && count=$((count+1))
+          done
+          if [ "$count" -eq 4 ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            test -s "$RUNNER_TEMP/release.p12"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+          elif [ "$count" -eq 0 ]; then
+            if [[ "$GITHUB_REF" == refs/tags/app-v* ]]; then
+              echo "::error::tag 发布必须配置正式签名 secrets，拒绝用 debug 签名发布"
+              exit 1
+            fi
+            echo "::warning::未配置正式签名 secrets，release APK 将回落 debug 签名（仅供测试，不能覆盖正式版）"
+          else
+            echo "::error::签名 secrets 配置不完整（$count/4），请补齐或全部移除"
+            exit 1
           fi
+
+      - name: Spotless + Detekt
+        timeout-minutes: 15
+        run: ./gradlew spotlessCheck detekt --continue
 
       - name: Unit tests
         timeout-minutes: 15
         run: ./gradlew :app:testDebugUnitTest :shared:testAndroidHostTest --continue
+
+      # commonTest 必须真跑：核对关键测试类的 JUnit XML 报告存在且无失败，
+      # 防止任务被跳过/改名后 CI 假绿。
+      - name: Verify key tests actually ran
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import glob, sys, xml.etree.ElementTree as ET
+          required = {"DeviceApiFactoryTest", "KoinModuleTest"}
+          found = {}
+          for path in glob.glob("**/build/test-results/**/TEST-*.xml", recursive=True):
+              root = ET.parse(path).getroot()
+              name = root.get("name", "").rsplit(".", 1)[-1]
+              if name in required:
+                  found[name] = (int(root.get("tests", 0)), int(root.get("failures", 0)), int(root.get("errors", 0)))
+          print("key test reports:", found)
+          missing = required - found.keys()
+          bad = {k: v for k, v in found.items() if v[0] == 0 or v[1] or v[2]}
+          if missing or bad:
+              print(f"::error::关键测试未执行或失败 missing={missing} bad={bad}")
+              sys.exit(1)
+          EOF
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-reports
+          path: |
+            app/app/build/reports/tests/**
+            app/shared/build/reports/tests/**
+            app/app/build/test-results/**
+            app/shared/build/test-results/**
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Build debug APK (可直接安装)
         run: ./gradlew :app:assembleDebug
@@ -57,6 +122,10 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
 
       - name: Collect APKs
         run: |
@@ -70,8 +139,18 @@ jobs:
           path: out/*.apk
           retention-days: 30
 
-      - name: Publish GitHub Release (tag app-v*)
-        if: startsWith(github.ref, 'refs/tags/app-v')
-        uses: softprops/action-gh-release@v2
+  release:
+    name: Publish GitHub Release (tag app-v*)
+    if: startsWith(github.ref, 'refs/tags/app-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: out
+      - uses: softprops/action-gh-release@v2
         with:
           files: out/*.apk

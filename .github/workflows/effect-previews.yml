@@ -9,8 +9,13 @@ on:
       - 'tools/gen_effect_gifs.py'
       - '.github/workflows/effect-previews.yml'
 
+# 本工作流要把生成的预览图提交回仓库，是唯一需要 write 的常驻 job。
 permissions:
   contents: write
+
+concurrency:
+  group: effect-previews-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   previews:
@@ -25,10 +30,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/requirements-previews.txt
 
       - name: Install Pillow
-        run: python -m pip install --upgrade pillow
+        run: python -m pip install -r tools/requirements-previews.txt
 
+      # 只覆盖生成器负责的 id（<=84）的 .webp；85-122 圆柱预览无渲染器，
+      # 是外部生成的资产，绝不能 rm *.webp。旧 .gif 一并清掉，App 只加载 WebP。
       - name: Generate previews
         run: |
           rm -f app/app/src/main/assets/effect_previews/*.gif

@@ -47,6 +47,15 @@ android {
     }
 
     val keystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+    // 签名材料必须全有或全无：只给路径不给密码/别名会在打包时才以晦涩错误失败，
+    // 这里配置阶段直接报错。CI 侧同样校验四个 secret。
+    if (!keystorePath.isNullOrBlank()) {
+        val missing =
+            listOf("ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD")
+                .filter { providers.environmentVariable(it).orNull.isNullOrBlank() }
+        require(missing.isEmpty()) { "正式签名配置不完整，缺少环境变量: $missing" }
+        require(file(keystorePath).isFile) { "ANDROID_KEYSTORE_PATH 指向的文件不存在: $keystorePath" }
+    }
     signingConfigs {
         if (!keystorePath.isNullOrBlank()) {
             create("release") {

@@ -111,14 +111,23 @@ struct WledWidgetController: Sendable {
             return nil
         }
 
+        // SKIE 不导出 Kotlin 默认参数，freshConnection 必须显式传。
         let api = database.deviceApiFactory.create(
             address: targetAddress,
-            timeout: Self.requestTimeoutSeconds
+            timeout: Self.requestTimeoutSeconds,
+            freshConnection: false
         )
         let response = try? await api.postJson(
+            // SKIE 不导出 Kotlin 默认参数，JsonPost 全部字段必须显式传。
             state: JsonPost(
                 isOn: desiredIsOn.map(KotlinBoolean.init(bool:)),
+                lumiProvision: nil,
                 brightness: desiredBrightness.map(KotlinInt.init(int:)),
+                savePresetId: nil,
+                presetName: nil,
+                saveAsCommand: nil,
+                command: nil,
+                deletePresetId: nil,
                 verbose: true
             )
         )

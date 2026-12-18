@@ -31,3 +31,7 @@ _ci/
 
 # 本地临时安装的 Python 图像库（Pillow/numpy wheel），不入库
 .pylibs/
+
+# 未接入 Firebase（无 google-services 插件/依赖）；本地若放此文件不要入库
+app/app/google-services.json
+app/iosApp/**/GoogleService-Info.plist

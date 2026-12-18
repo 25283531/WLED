@@ -8,7 +8,7 @@ on:
     tags: ['fw-v*']
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: firmware-${{ github.ref }}
@@ -54,7 +54,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.platformio/.cache
-          key: pio-${{ hashFiles('firmware/platformio.ini', 'firmware/platformio_override.ini') }}
+          key: pio-${{ hashFiles('firmware/platformio.ini', 'firmware/platformio_override.ini', 'firmware/requirements.txt') }}
+          restore-keys: pio-
 
       - run: pip install -r requirements.txt
 
@@ -96,6 +97,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/fw-v')
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:

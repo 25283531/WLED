@@ -8,7 +8,11 @@ on:
     tags: ['app-v*']
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 defaults:
   run:
@@ -58,6 +62,7 @@ jobs:
       - name: Package unsigned IPA
         run: |
           APP=$(find iosApp/build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          test -n "$APP"
           mkdir -p "$GITHUB_WORKSPACE/out/Payload"
           cp -R "$APP" "$GITHUB_WORKSPACE/out/Payload/"
           cd "$GITHUB_WORKSPACE/out" && zip -qry WLED-unsigned.ipa Payload && rm -rf Payload
@@ -69,8 +74,18 @@ jobs:
           path: out/*.ipa
           retention-days: 30
 
-      - name: Publish GitHub Release (tag app-v*)
-        if: startsWith(github.ref, 'refs/tags/app-v')
-        uses: softprops/action-gh-release@v2
+  release:
+    name: Publish GitHub Release (tag app-v*)
+    if: startsWith(github.ref, 'refs/tags/app-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-unsigned-ipa
+          path: out
+      - uses: softprops/action-gh-release@v2
         with:
           files: out/*.ipa

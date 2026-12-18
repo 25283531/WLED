@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""灯效预览 GIF 生成器（32×18 栅格，逐效果一份）
+"""灯效预览 WebP 生成器（32×18 栅格，逐效果一份）
 
 设计要点（2026-11-23 修订）
 --------------------------
@@ -8,7 +8,7 @@
    画成一行会和实际观感完全不一致。
    出图时直接把栅格铺满并做插值柔化，**不绘制灯珠方块与间隙**，
    预览只呈现光效本身，避免出现灯珠布局的格栅。
-2. 文件以效果 id 命名（`<idx>.gif`），id 与固件 `seg.fx` 一一对应，
+2. 文件以效果 id 命名（`<idx>.webp`，App 只加载 WebP），id 与固件 `seg.fx` 一一对应，
    避免"名字对得上、图对不上"的错配。
 3. 每个效果一个渲染函数；同一族（追逐 / 噪声 / 频谱 / 火焰 ...）共用实现，
    参数按效果名调整。这是**示意动画**，不是固件算法的逐像素复刻 ——
@@ -38,7 +38,7 @@ EFFECTS_FILE = os.path.join(ROOT, "firmware", "effects_enabled.json")
 OUT_DIR = os.path.join(ROOT, "app", "app", "src", "main", "assets", "effect_previews")
 
 #: 固件内置的 5×12 点阵字体（wbf 格式）。字幕预览直接用它渲染，
-#: 这样 GIF 里的字形、字高、字距与设备上真正显示的一致。
+#: 这样预览图里的字形、字高、字距与设备上真正显示的一致。
 WLED_FONT_FILE = os.path.join(ROOT, "firmware", "wled00", "src", "font", "font_5x12.h")
 
 # ------------------------------------------------------------------ 画布
@@ -907,7 +907,7 @@ def build_effects() -> dict:
         "Crazy Bees": lambda t: r_dots2d(t, [CYAN, VIOLET], 4, 60),
         "Ghost Rider": lambda t: r_dots2d(t, [WARM, PINK], 6, 61),
         "Blobs": lambda t: r_blobs(t, 1.0, 29),
-        "Scrolling Text": lambda t: r_text_scroll(t, "光屿", WARM),
+        "Scrolling Text": lambda t: r_text_scroll(t, "LUMI", WARM),  # 固件点阵字体无中文字形，用品牌拉丁字示意
         "Distortion Waves": lambda t: r_waves(t, AURORA_STOPS, 1.2),
         "Soap": lambda t: r_waves(t, AURORA_STOPS, 2.0),
         "Octopus": lambda t: r_blobs(t, 0.6, 74),
@@ -1421,9 +1421,10 @@ def build(idx: int, fn, out_dir: str) -> str:
             montage.paste(f, (0, i * CANVAS_H))
         base = montage.quantize(colors=SAVE_COLORS)
         frames = [f.quantize(palette=base, dither=Image.NONE) for f in frames]
-    path = os.path.join(out_dir, f"{idx}.gif")
-    frames[0].save(path, save_all=True, append_images=frames[1:],
-                   duration=int(1000 / FPS), loop=0, optimize=True)
+    path = os.path.join(out_dir, f"{idx}.webp")
+    rgb_frames = [f.convert("RGB") for f in frames]
+    rgb_frames[0].save(path, save_all=True, append_images=rgb_frames[1:],
+                       duration=int(1000 / FPS), loop=0, quality=80, method=6)
     return path
 
 
@@ -1458,7 +1459,7 @@ def main():
         path = build(idx, fn, args.out)
         size = os.path.getsize(path)
         total += size
-        print(f"{idx:4d}.gif {size / 1024:7.1f} KB")
+        print(f"{idx:4d}.webp {size / 1024:7.1f} KB")
     print(f"合计 {total / 1024 / 1024:.2f} MB（{len(selected)} 个）")
 
 
