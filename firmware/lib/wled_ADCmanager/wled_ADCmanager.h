@@ -9,6 +9,7 @@
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
 
 #include <stdint.h>
+#include <atomic>
 #include <Arduino.h>
 #include <driver/gpio.h>
 #include <esp_adc/adc_continuous.h>
@@ -36,15 +37,23 @@ public:
   // sessionOut receives the ownership token of the session this call
   // created (also when init fails but a residual driver is retained for
   // retry); 0 means this call owns nothing and must not call end().
-  bool begin(uint8_t pin, uint32_t sampleRateHz, uint16_t samplesPerFrame, uint32_t* sessionOut = nullptr);
+  // begin() never replaces a live session: while a session exists it
+  // fails (sessionOut=0) until the owner releases it via end(token).
+  bool begin(uint8_t pin, uint32_t sampleRateHz, uint16_t samplesPerFrame, uint64_t* sessionOut = nullptr);
   // Idempotent and ownership-checked: a token that does not match the
   // live session (or 0) releases nothing and returns true, so a caller
   // can never stop another owner's session. false = lock timeout or
   // driver not confirmed released; caller keeps ownership and retries.
-  bool end(uint32_t timeoutMs = 100, uint32_t sessionId = 0);
-  bool hasSession() const { return _ctx != nullptr; }
-  bool isRunning() const { return _state == AdcState::RUNNING; }
-  AdcState state() const { return _state; }
+  bool end(uint32_t timeoutMs = 100, uint64_t sessionId = 0);
+  // Lock-free status reads (atomics): safe from any task, never stall
+  // the caller behind readSamples()/analogRead() holding the mutex.
+  bool hasSession() const { return _hasSession.load(); }
+  bool isRunning() const { return _state.load() == AdcState::RUNNING; }
+  AdcState state() const { return _state.load(); }
+  // Runtime health for the session owner: sampling and not failed.
+  // Transient pauses (analogRead/overflow recycle) read unhealthy;
+  // callers should require persistence before restarting the source.
+  bool isHealthy() const { return isRunning() && !_sessionFailed.load(); }
 
   uint16_t readSamples(int16_t* buffer, uint16_t numSamples, uint32_t timeoutMs = 100);
 
@@ -68,10 +77,12 @@ private:
   struct ContinuousCtx;          // forward declaration
   SemaphoreHandle_t _mutex;
   adc_cali_handle_t _cali;
-  ContinuousCtx*    _ctx;        // nullptr when no session exists
-  AdcState          _state = AdcState::EMPTY;
-  uint32_t          _sessionId = 0;     // token of the live session, 0 = none
-  uint32_t          _nextSessionId = 1; // monotonic, never reused (wrap skips 0)
+  ContinuousCtx*    _ctx;        // nullptr when no session exists (mutex-guarded)
+  std::atomic<AdcState> _state{AdcState::EMPTY};
+  std::atomic<bool> _hasSession{false};
+  std::atomic<bool> _sessionFailed{false}; // mirror of ctx->failed for lock-free health reads
+  uint64_t          _sessionId = 0;     // token of the live session, 0 = none (mutex-guarded)
+  uint64_t          _nextSessionId = 1; // monotonic 64-bit, wrap skips 0
 };
 
 // override of native Arduino functions for compatibility with external usermods

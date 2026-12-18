@@ -3,6 +3,8 @@
 #include "lumi_log.h"
 
 #ifdef ARDUINO_ARCH_ESP32
+#include <freertos/FreeRTOS.h> // explicit: INCLUDE_eTaskGetState must be visible below
+#include <freertos/task.h>
 
 #if ESP_IDF_VERSION_MAJOR >= 5
 #include <driver/i2s_std.h>   // new I2S driver - IDF v5.x and v6.x (legacy driver removed in IDF v6.0)
@@ -1027,9 +1029,10 @@ class AudioReactive : public Usermod {
     // consumes them. Lifecycle counters below are touched by loop()
     // alone (volatile would not make read-modify-write atomic anyway).
     volatile bool pendingMicReconfigure = false; // set on async_tcp (config), executed in loop
-    volatile bool pendingMicRestartAfterOta = false; // OTA end (async_tcp) only flags; loop restarts
     volatile bool pendingMicFailureReset = false; // sync.mode value changed; loop resets the counter
     uint8_t micStartFailures = 0; // loop-only; stop retrying after 3, until source/config changes
+    uint8_t micHealthRestarts = 0; // loop-only; runtime-failure restarts, NOT reset by start success
+    unsigned long micUnhealthySinceMs = 0; // first unhealthy observation (persistence gate)
     uint32_t lastMicStartBlockingMs = 0;   // measured synchronous start cost (delays not yet split)
     unsigned long lastMicStopRetryMs = 0;  // STOP_FAILED release retry backoff
     uint32_t micStopHeapBefore = 0;
@@ -1826,8 +1829,12 @@ class AudioReactive : public Usermod {
     // loop() returns early during OTA, so the step machine would never
     // advance there. Bounded wait, then give up rather than hang OTA.
     bool stopMicrophoneBlocking() {
-      for (int i = 0; i < 200; i++) {
-        if (stopMicrophoneStep(true)) return true; // OTA: no backoff, bounded by this loop
+      // Total-time cap, not iteration count: one step can block ~105 ms
+      // (end(100) lock timeout + delay), so 200 iterations could stall
+      // async_tcp for ~21 s and trip HTTP/WDT timeouts.
+      const uint32_t deadline = millis() + 1000;
+      while ((int32_t)(millis() - deadline) < 0) {
+        if (stopMicrophoneStep(true)) return true; // OTA: no backoff
         delay(5);
       }
       lumiLogf("[LumiAudio] lazy mic stop timed out before OTA\n");
@@ -1838,17 +1845,42 @@ class AudioReactive : public Usermod {
       // micMutex is created once in setup(); never lazily here or in the
       // OTA callback (two contexts could create two different mutexes).
       if (micMutex == nullptr || xSemaphoreTake(micMutex, 0) != pdTRUE) return; // OTA path holds it
-      pendingMicRestartAfterOta = false; // loop is now handling the post-OTA restart
-      if (pendingMicFailureReset) { pendingMicFailureReset = false; micStartFailures = 0; }
+      // Post-OTA restart needs no flag: updateIsRunning clears and this
+      // reconcile runs every loop, restarting the mic if still selected.
+      if (pendingMicFailureReset) { pendingMicFailureReset = false; micStartFailures = 0; micHealthRestarts = 0; }
       if (micState == MicState::STOPPING || micState == MicState::STOP_FAILED) {
         stopMicrophoneStep(); // finish releasing before any restart, even if mic is wanted again
       } else if (pendingMicReconfigure) {
-        if (micState == MicState::STOPPED) { pendingMicReconfigure = false; micStartFailures = 0; }
+        if (micState == MicState::STOPPED) { pendingMicReconfigure = false; micStartFailures = 0; micHealthRestarts = 0; }
         else stopMicrophoneStep();
       } else if (microphoneWanted()) {
-        startMicrophone();
+        // Runtime health closure: a driver that died mid-run (ADC
+        // recycle/analogRead restart failure, overflow recovery
+        // failure) must not leave micState RUNNING over silence.
+        // Require 500 ms persistence so transient pauses (analogRead
+        // one-shot, overflow stop-flush-start) do not trigger restarts.
+        if (micState == MicState::RUNNING && audioSource && !audioSource->isHealthy()) {
+          if (micUnhealthySinceMs == 0) micUnhealthySinceMs = millis();
+          else if ((millis() - micUnhealthySinceMs) >= 500) {
+            micUnhealthySinceMs = 0;
+            if (micHealthRestarts < 3) {
+              micHealthRestarts++;
+              lumiLogf("[LumiAudio] mic unhealthy at runtime, restart %u/3\n", micHealthRestarts);
+              stopMicrophoneStep(); // STOPPING -> release -> startMicrophone()
+            } else {
+              lumiLogf("[LumiAudio] mic unhealthy, health restarts exhausted, staying stopped\n");
+              micStartFailures = 3; // no restart until source/config change
+              stopMicrophoneStep();
+            }
+          }
+        } else {
+          micUnhealthySinceMs = 0;
+          startMicrophone();
+        }
       } else {
         micStartFailures = 0; // source changed away: next mic entry retries fresh
+        micHealthRestarts = 0;
+        micUnhealthySinceMs = 0;
         stopMicrophoneStep();
       }
       xSemaphoreGive(micMutex);
@@ -2208,7 +2240,7 @@ class AudioReactive : public Usermod {
         }
       } else {
         connected();       // resume UDP
-        pendingMicRestartAfterOta = true; // loop() restarts mic if selected; never start drivers on async_tcp
+        // loop() reconcile restarts mic if selected; never start drivers on async_tcp
       }
       // AI: end
       micDataReal = 0.0f;                     // just to be sure

@@ -194,6 +194,11 @@ class AudioSource {
     /* check if the audio source driver was initialized successfully */
     virtual bool isInitialized(void) {return(_initialized);}
 
+    /* runtime health: initialized AND still producing samples.
+       A driver that died mid-run (ADC recycle failure) must not look
+       healthy forever while the lifecycle state stays RUNNING. */
+    virtual bool isHealthy(void) const {return(_initialized);}
+
     /* identify Audiosource type - I2S-ADC or I2S-digital */
     typedef enum{Type_unknown=0, Type_I2SAdc=1, Type_I2SDigital=2} AudioSourceType;  // note: Type_I2SAdc also covers the ADC-continuous source (IDF v5/v6), TODO: should be renamed to Type_Analog
     virtual AudioSourceType getType(void) {return(Type_I2SDigital);}               // default is "I2S digital source" - ADC type overrides this method
@@ -878,14 +883,16 @@ class ES8388Source : public I2SSource {
 class ES7210Source : public I2SSource {
   private:
     bool _codecConfigured = false; // only sleep-write the codec if init actually configured it
-    void _es7210I2cWrite(uint8_t reg, uint8_t val) {
+    bool _es7210I2cWrite(uint8_t reg, uint8_t val) {
       Wire.beginTransmission(ES7210_ADDR);
       Wire.write(reg);
       Wire.write(val);
       uint8_t i2cErr = Wire.endTransmission();
       if (i2cErr != 0) {
         DEBUGSR_PRINTF("AR: ES7210 I2C write failed with error=%d  (addr=0x%X, reg 0x%X, val 0x%X).\n", i2cErr, ES7210_ADDR, reg, val);
+        return false;
       }
+      return true;
     }
 
     uint8_t _es7210I2cRead(uint8_t reg) {
@@ -896,49 +903,51 @@ class ES7210Source : public I2SSource {
       return Wire.read();
     }
 
-    void _es7210UpdateBits(uint8_t reg, uint8_t mask, uint8_t data) {
+    bool _es7210UpdateBits(uint8_t reg, uint8_t mask, uint8_t data) {
       uint8_t regv = _es7210I2cRead(reg);
-      _es7210I2cWrite(reg, (regv & ~mask) | (mask & data));
+      return _es7210I2cWrite(reg, (regv & ~mask) | (mask & data));
     }
 
-    void _es7210InitAdc() {
+    bool _es7210InitAdc() {
+      bool ok = true;
       // Clock coefficient for 22.05 kHz with MCLK = 11.2896 MHz (see ES7210 datasheet):
       // adc_div = 1, dll = 1, doubler = 0, osr = 0x20, lrck divider = 0x0200
-      _es7210I2cWrite(0x00, 0xFF);      // software reset
-      _es7210I2cWrite(0x00, 0x32);
-      _es7210I2cWrite(0x01, 0x3F);      // turn ADC clocks off during setup
-      _es7210I2cWrite(0x09, 0x30);      // chip power-up time
-      _es7210I2cWrite(0x0A, 0x30);      // power-up state time
-      _es7210I2cWrite(0x23, 0x2A);      // high-pass filters (ADC1/2 + ADC3/4)
-      _es7210I2cWrite(0x22, 0x0A);
-      _es7210I2cWrite(0x20, 0x0A);
-      _es7210I2cWrite(0x21, 0x2A);
-      _es7210UpdateBits(0x08, 0x01, 0x00);  // secondary (slave) I2S mode
-      _es7210I2cWrite(0x40, 0xC3);      // analog power
-      _es7210I2cWrite(0x41, 0x70);      // mic 1/2 bias
-      _es7210I2cWrite(0x42, 0x70);      // mic 3/4 bias
-      _es7210I2cWrite(0x11, 0x00);      // 24-bit samples
-      _es7210I2cWrite(0x12, 0x00);      // mic1/2 on SDOUT1, mic3/4 on SDOUT2
-      _es7210I2cWrite(0x02, 0x81);      // adc_div = 1 plus DLL
-      _es7210I2cWrite(0x07, 0x20);      // OSR
-      _es7210I2cWrite(0x04, 0x02);      // LRCK divider high
-      _es7210I2cWrite(0x05, 0x00);      // LRCK divider low
+      ok = _es7210I2cWrite(0x00, 0xFF) && ok;      // software reset
+      ok = _es7210I2cWrite(0x00, 0x32) && ok;
+      ok = _es7210I2cWrite(0x01, 0x3F) && ok;      // turn ADC clocks off during setup
+      ok = _es7210I2cWrite(0x09, 0x30) && ok;      // chip power-up time
+      ok = _es7210I2cWrite(0x0A, 0x30) && ok;      // power-up state time
+      ok = _es7210I2cWrite(0x23, 0x2A) && ok;      // high-pass filters (ADC1/2 + ADC3/4)
+      ok = _es7210I2cWrite(0x22, 0x0A) && ok;
+      ok = _es7210I2cWrite(0x20, 0x0A) && ok;
+      ok = _es7210I2cWrite(0x21, 0x2A) && ok;
+      ok = _es7210UpdateBits(0x08, 0x01, 0x00) && ok;  // secondary (slave) I2S mode
+      ok = _es7210I2cWrite(0x40, 0xC3) && ok;      // analog power
+      ok = _es7210I2cWrite(0x41, 0x70) && ok;      // mic 1/2 bias
+      ok = _es7210I2cWrite(0x42, 0x70) && ok;      // mic 3/4 bias
+      ok = _es7210I2cWrite(0x11, 0x00) && ok;      // 24-bit samples
+      ok = _es7210I2cWrite(0x12, 0x00) && ok;      // mic1/2 on SDOUT1, mic3/4 on SDOUT2
+      ok = _es7210I2cWrite(0x02, 0x81) && ok;      // adc_div = 1 plus DLL
+      ok = _es7210I2cWrite(0x07, 0x20) && ok;      // OSR
+      ok = _es7210I2cWrite(0x04, 0x02) && ok;      // LRCK divider high
+      ok = _es7210I2cWrite(0x05, 0x00) && ok;      // LRCK divider low
       // PGA gain 24 dB on all four channels (register value 8)
-      for (uint8_t i = 0; i < 4; i++) _es7210UpdateBits(0x43 + i, 0x10, 0x00);
-      _es7210I2cWrite(0x4B, 0xFF);
-      _es7210I2cWrite(0x4C, 0xFF);
+      for (uint8_t i = 0; i < 4; i++) { bool w = _es7210UpdateBits(0x43 + i, 0x10, 0x00); ok = ok && w; }
+      ok = _es7210I2cWrite(0x4B, 0xFF) && ok;
+      ok = _es7210I2cWrite(0x4C, 0xFF) && ok;
       for (uint8_t i = 0; i < 4; i++) {
-        _es7210UpdateBits(0x01, 0x0B, 0x00);
-        _es7210I2cWrite((i < 2) ? 0x4B : 0x4C, 0x00);
-        _es7210UpdateBits(0x43 + i, 0x10, 0x10);
-        _es7210UpdateBits(0x43 + i, 0x0F, 0x08);
+        ok = _es7210UpdateBits(0x01, 0x0B, 0x00) && ok;
+        ok = _es7210I2cWrite((i < 2) ? 0x4B : 0x4C, 0x00) && ok;
+        ok = _es7210UpdateBits(0x43 + i, 0x10, 0x10) && ok;
+        ok = _es7210UpdateBits(0x43 + i, 0x0F, 0x08) && ok;
       }
-      for (uint8_t i = 0; i < 4; i++) _es7210I2cWrite(0x47 + i, 0x08);  // power on mics 1..4
-      _es7210I2cWrite(0x06, 0x04);      // power down DLL
-      _es7210I2cWrite(0x4B, 0x0F);      // mic bias + ADC + PGA power
-      _es7210I2cWrite(0x4C, 0x0F);
-      _es7210I2cWrite(0x00, 0x71);      // enable device
-      _es7210I2cWrite(0x00, 0x41);
+      for (uint8_t i = 0; i < 4; i++) { bool w = _es7210I2cWrite(0x47 + i, 0x08); ok = ok && w; }  // power on mics 1..4
+      ok = _es7210I2cWrite(0x06, 0x04) && ok;      // power down DLL
+      ok = _es7210I2cWrite(0x4B, 0x0F) && ok;      // mic bias + ADC + PGA power
+      ok = _es7210I2cWrite(0x4C, 0x0F) && ok;
+      ok = _es7210I2cWrite(0x00, 0x71) && ok;      // enable device
+      ok = _es7210I2cWrite(0x00, 0x41) && ok;
+      return ok;
     }
 
   public:
@@ -972,8 +981,15 @@ class ES7210Source : public I2SSource {
         DEBUGSR_PRINTF("\nAR: ES7210 not responding at 0x%X\n", ES7210_ADDR);
         return;
       }
-      _es7210InitAdc();
-      _codecConfigured = true;
+      bool codecOk = _es7210InitAdc();
+      _codecConfigured = true; // writes were attempted: sleep-write on deinit regardless
+      if (!codecOk) {
+        // Probe ACKed but config writes failed: do not start I2S on an
+        // unconfigured codec and report initialized/silent forever.
+        // Caller rollback deinitialize() sleep-writes the codec.
+        DEBUGSR_PRINTF("\nAR: ES7210 config write failed\n");
+        return;
+      }
       I2SSource::initialize(i2swsPin, i2ssdPin, i2sckPin, mclkPin);
     }
 
@@ -985,11 +1001,16 @@ class ES7210Source : public I2SSource {
       // default 0xFF = bias/ADC/PGA off (init writes 0x0F to power on);
       // 0x01 clock-off 0x3F = all ADC clocks off (init's setup value).
       // Next initialize() does a full reset+init, so wake is covered.
-      // Best-effort: I2C errors here do not block driver release.
-      _es7210I2cWrite(0x4B, 0xFF);
-      _es7210I2cWrite(0x4C, 0xFF);
-      _es7210I2cWrite(0x01, 0x3F);
-      _codecConfigured = false;
+      // Sleep state is only confirmed when every write ACKs. On I2C
+      // failure keep _codecConfigured set (and log) instead of claiming
+      // the codec slept; release itself is not blocked, because the
+      // next initialize() full-resets the codec anyway and a dead codec
+      // must not wedge STOP_FAILED retries forever.
+      bool slept = _es7210I2cWrite(0x4B, 0xFF);
+      slept = _es7210I2cWrite(0x4C, 0xFF) && slept;
+      slept = _es7210I2cWrite(0x01, 0x3F) && slept;
+      if (slept) _codecConfigured = false;
+      else DEBUGSR_PRINTLN(F("AR: ES7210 sleep write not confirmed"));
       return ok;
     }
 };
@@ -1010,6 +1031,12 @@ class AdcContinuousSource : public AudioSource {
     /* identify Audiosource type - ADC analog (same type as legacy I2S-ADC, so callers treat it identically) */
     AudioSourceType getType(void) {return(Type_I2SAdc);}
 
+    /* healthy only while the manager session is actually sampling;
+       a failed recycle/analogRead restart must reach the lifecycle */
+    bool isHealthy(void) const override {
+      return _initialized && WLEDAdcManager::instance().isHealthy();
+    }
+
     void initialize(int8_t audioPin, int8_t = I2S_PIN_NO_CHANGE, int8_t = I2S_PIN_NO_CHANGE, int8_t = I2S_PIN_NO_CHANGE) {
       DEBUGSR_PRINTLN(F("AdcContinuousSource:: initialize()."));
       if(!PinManager::allocatePin(audioPin, false, PinOwner::UM_Audioreactive)) {
@@ -1028,7 +1055,7 @@ class AdcContinuousSource : public AudioSource {
         _audioPin = -1;
         return;
       }
-      uint32_t sessionId = 0;
+      uint64_t sessionId = 0;
       if (!WLEDAdcManager::instance().begin((uint8_t)_audioPin, (uint32_t)_sampleRate, (uint16_t)_blockSize, &sessionId)) {
         DEBUGSR_PRINTF("Failed to initialize ADC manager for analog audio input: %d\n", _audioPin);
         if (sessionId != 0) {
@@ -1140,7 +1167,7 @@ class AdcContinuousSource : public AudioSource {
     int16_t* _rawBuf = nullptr;
     uint16_t _rawBufSamples = 0;
     bool _adcOwned = false; // true only while we hold a manager token
-    uint32_t _managerSessionId = 0;
+    uint64_t _managerSessionId = 0;
     int _lastADCsample = 0; // for filtering
 };
 #endif // AR_ANALOG_MIC_ADC_CONTINUOUS
