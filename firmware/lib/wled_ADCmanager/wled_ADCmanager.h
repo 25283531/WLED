@@ -70,6 +70,7 @@ private:
 
   bool _initContinuousADC();
   bool _endContinuousADC(); // false = driver not confirmed released, ctx/handle kept
+  bool _releaseSessionLocked(); // mutex held: end driver + free ctx/session; false = kept for retry
   void _drainToCache();
   bool _oneshotRead(adc_channel_t ch, int* outRaw);
   bool _initCali();

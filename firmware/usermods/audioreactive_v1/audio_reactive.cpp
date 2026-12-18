@@ -1644,15 +1644,32 @@ class AudioReactive : public Usermod {
     // deinitialize() confirms the driver is released. On failure keep
     // the object and buffers and let stopMicrophoneStep() retry from
     // STOP_FAILED (reconcile finishes the release before any restart).
+    // Sole delete site for audioSource, enforcing the owner-destruction
+    // invariant in code rather than by convention: the object (and with
+    // it the ADC session token / I2S handle / GPIO ownership) is only
+    // destroyed after deinitialize() confirms the driver is released.
+    // On failure the owner stays alive in STOP_FAILED for retry; no
+    // other path may delete audioSource, or a residual ADC session
+    // would lose its token and begin() could never reclaim it.
+    bool destroyAudioSourceAfterRelease(uint32_t timeoutMs = 100) {
+      if (!audioSource) return true;
+      if (!audioSource->deinitialize(timeoutMs)) {
+        micState = MicState::STOP_FAILED;
+        lastMicStopRetryMs = millis();
+        return false;
+      }
+      delete audioSource;
+      audioSource = nullptr;
+      return true;
+    }
+
     void releaseAfterFailedStart() {
       disableSoundProcessing = true;
       micActive = false;
-      if (audioSource && !audioSource->deinitialize()) {
-        micState = MicState::STOP_FAILED;
+      if (!destroyAudioSourceAfterRelease()) {
         lumiLogf("[LumiAudio] lazy mic start rollback: driver release failed, keeping ownership for retry\n");
         return;
       }
-      if (audioSource) { delete audioSource; audioSource = nullptr; }
       freeFFTBuffers();
       micState = MicState::STOPPED;
     }
@@ -1783,7 +1800,7 @@ class AudioReactive : public Usermod {
     // Non-blocking stop step, called from loop() via reconcile.
     // Returns true only when fully released. The old version busy-waited
     // up to 750 ms in the main loop, stalling LED refresh on the C3.
-    bool stopMicrophoneStep(bool forceRetry = false) {
+    bool stopMicrophoneStep(bool forceRetry = false, uint32_t releaseTimeoutMs = 100) {
       if (micState == MicState::STOPPED) { disableSoundProcessing = true; return true; }
       if (micState == MicState::RUNNING) {
         micStopHeapBefore = ESP.getFreeHeap();
@@ -1808,14 +1825,12 @@ class AudioReactive : public Usermod {
       // refresh. 200 ms between attempts (OTA blocking path forces).
       if (micState == MicState::STOP_FAILED && !forceRetry &&
           (millis() - lastMicStopRetryMs) < 200) return false;
-      if (audioSource && !audioSource->deinitialize()) {
-        if (micState != MicState::STOP_FAILED)
+      const bool wasStopFailed = (micState == MicState::STOP_FAILED);
+      if (!destroyAudioSourceAfterRelease(releaseTimeoutMs)) {
+        if (!wasStopFailed)
           lumiLogf("[LumiAudio] lazy mic stop failed: driver release, will retry\n");
-        micState = MicState::STOP_FAILED; // keep ownership, retry after backoff
-        lastMicStopRetryMs = millis();
-        return false;
+        return false; // STOP_FAILED + backoff set by the helper
       }
-      if (audioSource) { delete audioSource; audioSource = nullptr; }
       freeFFTBuffers();
       fftTaskStopRequested = false;
       fftTaskExited = false;
@@ -1828,16 +1843,26 @@ class AudioReactive : public Usermod {
     // Blocking stop for OTA only (async_tcp, before flash write starts):
     // loop() returns early during OTA, so the step machine would never
     // advance there. Bounded wait, then give up rather than hang OTA.
-    bool stopMicrophoneBlocking() {
-      // Total-time cap, not iteration count: one step can block ~105 ms
-      // (end(100) lock timeout + delay), so 200 iterations could stall
-      // async_tcp for ~21 s and trip HTTP/WDT timeouts.
-      const uint32_t deadline = millis() + 1000;
-      while ((int32_t)(millis() - deadline) < 0) {
-        if (stopMicrophoneStep(true)) return true; // OTA: no backoff
-        delay(5);
+    bool stopMicrophoneBlocking(uint32_t budgetMs = 1000) {
+      // True total budget, not iteration count and not just a loop
+      // deadline: the remaining budget is passed into the release step
+      // so the ADC end() lock wait shrinks as the deadline approaches
+      // instead of adding a full 100 ms after it. The inter-step delay
+      // is capped the same way. (Driver disable/delete and codec I2C
+      // writes have no timeout parameter; they are short and bounded
+      // by the bus, but they are the one part this budget cannot cap.)
+      const uint32_t startMs = millis();
+      while (true) {
+        uint32_t elapsedMs = millis() - startMs;
+        if (elapsedMs >= budgetMs) break;
+        uint32_t remainingMs = budgetMs - elapsedMs;
+        if (stopMicrophoneStep(true, remainingMs < 100 ? remainingMs : 100)) return true;
+        elapsedMs = millis() - startMs;
+        if (elapsedMs >= budgetMs) break;
+        uint32_t napMs = budgetMs - elapsedMs;
+        delay(napMs < 5 ? napMs : 5);
       }
-      lumiLogf("[LumiAudio] lazy mic stop timed out before OTA\n");
+      lumiLogf("[LumiAudio] lazy mic stop timed out before OTA (budget %u ms)\n", budgetMs);
       return false;
     }
 

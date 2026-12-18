@@ -74,8 +74,22 @@ WLEDAdcManager::WLEDAdcManager()
 }
 
 WLEDAdcManager::~WLEDAdcManager() {
-  end(100, _sessionId);
-  if (_mutex) vSemaphoreDelete(_mutex);
+  // Never read _sessionId/_ctx outside the mutex (begin()/end() mutate
+  // them under it on other tasks), and never delete the mutex while a
+  // session may still depend on it: release under one lock hold, and
+  // if that fails leak the mutex rather than strand a live driver
+  // without its synchronisation. This is a static singleton; in
+  // practice the destructor does not run during firmware operation.
+  bool released = true;
+  if (_mutex) {
+    if (xSemaphoreTake(_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+      released = _releaseSessionLocked();
+      xSemaphoreGive(_mutex);
+    } else {
+      released = false; // holder may still be using the session
+    }
+    if (released) { vSemaphoreDelete(_mutex); _mutex = nullptr; }
+  }
 #if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
   if (_cali) adc_cali_delete_scheme_curve_fitting(_cali);
 #endif
@@ -171,10 +185,16 @@ bool WLEDAdcManager::end(uint32_t timeoutMs, uint64_t sessionId) {
     xSemaphoreGive(_mutex);
     return true;
   }
-  if (!_endContinuousADC()) {
-    xSemaphoreGive(_mutex);
-    return false; // driver not confirmed released: keep ctx/cache/state
-  }
+  bool released = _releaseSessionLocked();
+  xSemaphoreGive(_mutex);
+  return released; // false = driver not confirmed released: ctx/cache/state kept
+}
+
+// Mutex must be held. Frees the session only after the driver release
+// is confirmed; on failure everything stays for the owner's retry.
+bool WLEDAdcManager::_releaseSessionLocked() {
+  if (!_ctx) return true;
+  if (!_endContinuousADC()) return false;
   if (_ctx->cache) { free(_ctx->cache); _ctx->cache = nullptr; }
   free(_ctx);
   _ctx = nullptr;
@@ -183,7 +203,6 @@ bool WLEDAdcManager::end(uint32_t timeoutMs, uint64_t sessionId) {
   _sessionId = 0;
   _state = AdcState::EMPTY;
   _overflow = false; // do not carry a stale overflow into the next session
-  xSemaphoreGive(_mutex);
   return true;
 }
 

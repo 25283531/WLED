@@ -183,7 +183,7 @@ class AudioSource {
        Release all resources and deactivate any functionality that is used
        by this microphone
     */
-    virtual bool deinitialize() = 0; // false = release failed, caller keeps ownership and retries
+    virtual bool deinitialize(uint32_t timeoutMs = 100) = 0; // false = release failed, caller keeps ownership and retries; timeoutMs bounds lock waits (OTA budget)
 
     /* getSamples
        Read num_samples from the microphone, and store them in the provided
@@ -499,7 +499,8 @@ class I2SSource : public AudioSource {
 #endif
     }
 
-    virtual bool deinitialize() {
+    virtual bool deinitialize(uint32_t timeoutMs = 100) override {
+      (void)timeoutMs; // I2S disable/delete have no timeout parameter
       _initialized = false;
 #if ESP_IDF_VERSION_MAJOR >= 5
       if (_rx_handle != nullptr) {
@@ -739,8 +740,8 @@ public:
       I2SSource::initialize(i2swsPin, i2ssdPin, i2sckPin, mclkPin);
     }
 
-    bool deinitialize() {
-      return I2SSource::deinitialize();
+    bool deinitialize(uint32_t timeoutMs = 100) override {
+      return I2SSource::deinitialize(timeoutMs);
     }
 };
 
@@ -859,8 +860,8 @@ class ES8388Source : public I2SSource {
       I2SSource::initialize(i2swsPin, i2ssdPin, i2sckPin, mclkPin);
     }
 
-    bool deinitialize() {
-      return I2SSource::deinitialize();
+    bool deinitialize(uint32_t timeoutMs = 100) override {
+      return I2SSource::deinitialize(timeoutMs);
     }
 
 };
@@ -895,16 +896,25 @@ class ES7210Source : public I2SSource {
       return true;
     }
 
-    uint8_t _es7210I2cRead(uint8_t reg) {
+    // Read must report failure separately from a legit 0x00 register
+    // value: UpdateBits computing from a fabricated 0 and then ACKing
+    // the write would report a successful read-modify-write that never
+    // read the codec.
+    bool _es7210I2cRead(uint8_t reg, uint8_t* value) {
+      if (value == nullptr) return false;
       Wire.beginTransmission(ES7210_ADDR);
       Wire.write(reg);
-      if (Wire.endTransmission(false) != 0) return 0;
-      if (Wire.requestFrom((uint8_t)ES7210_ADDR, (uint8_t)1) != 1) return 0;
-      return Wire.read();
+      if (Wire.endTransmission(false) != 0) return false;
+      if (Wire.requestFrom((uint8_t)ES7210_ADDR, (uint8_t)1) != 1) return false;
+      int v = Wire.read();
+      if (v < 0) return false;
+      *value = (uint8_t)v;
+      return true;
     }
 
     bool _es7210UpdateBits(uint8_t reg, uint8_t mask, uint8_t data) {
-      uint8_t regv = _es7210I2cRead(reg);
+      uint8_t regv = 0;
+      if (!_es7210I2cRead(reg, &regv)) return false; // no write on failed read
       return _es7210I2cWrite(reg, (regv & ~mask) | (mask & data));
     }
 
@@ -993,8 +1003,8 @@ class ES7210Source : public I2SSource {
       I2SSource::initialize(i2swsPin, i2ssdPin, i2sckPin, mclkPin);
     }
 
-    bool deinitialize() {
-      bool ok = I2SSource::deinitialize();
+    bool deinitialize(uint32_t timeoutMs = 100) override {
+      bool ok = I2SSource::deinitialize(timeoutMs);
       if (!ok) return false; // driver still alive: keep codec configured, retry whole release
       if (!_codecConfigured) return ok; // never probed/configured: do not write I2C to an absent codec
       // Codec sleep (ES7210 datasheet): 0x4B/0x4C MIC1/2+3/4 power-down
@@ -1112,7 +1122,7 @@ class AdcContinuousSource : public AudioSource {
       }
     }
 
-    bool deinitialize() {
+    bool deinitialize(uint32_t timeoutMs = 100) override {
       // Only end() a session this source actually owns. An initialize()
       // that failed at pin allocation owns nothing: calling the global
       // end() there could stop another owner's ADC session.
@@ -1121,7 +1131,7 @@ class AdcContinuousSource : public AudioSource {
         // confirmed the driver may still run: report failure and keep
         // pin/buffer/token so the caller retries instead of leaking DMA
         // or freeing a GPIO the DMA still drives.
-        if (!WLEDAdcManager::instance().end(100, _managerSessionId)) return false;
+        if (!WLEDAdcManager::instance().end(timeoutMs, _managerSessionId)) return false;
         _adcOwned = false;
         _managerSessionId = 0;
       }
@@ -1336,7 +1346,8 @@ class I2SAdcSource : public I2SSource {
       }
     }
 
-    bool deinitialize() {
+    bool deinitialize(uint32_t timeoutMs = 100) override {
+      (void)timeoutMs; // legacy I2S-ADC release has no lock wait to bound
       PinManager::deallocatePin(_audioPin, PinOwner::UM_Audioreactive);
       _initialized = false;
       _myADCchannel = 0x0F;
