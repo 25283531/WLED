@@ -57,77 +57,112 @@ class PlaybackCaptureSource(
 
     override val sampleRate: Int = SAMPLE_RATE
 
-    @Volatile private var record: AudioRecord? = null
+    /**
+     * 生命周期状态机，全部在 [lifecycleLock] 内转换：
+     * NEW --start 成功--> RUNNING --requestStop/stop--> CLOSED；
+     * NEW --start 失败或 requestStop/stop--> CLOSED。CLOSED 为终态，
+     * 一次性实例不复活。start/requestStop/stop 因此严格串行，
+     * 并发 start 只有一个能进入初始化，start 与 requestStop 不交叉。
+     * readMono 不持锁阻塞读（否则 requestStop 无法停录音解除阻塞），
+     * 只在锁内取 record 快照；release 与 read 不并发仍靠调用方
+     * 先 requestStop、等采集线程退出再 stop（见接口说明）。
+     */
+    private enum class Lifecycle { NEW, RUNNING, CLOSED }
+
+    private val lifecycleLock = Any()
+    private var lifecycle = Lifecycle.NEW
+    private var record: AudioRecord? = null
     private var interleaved = ShortArray(windowSize * CHANNELS)
-    @Volatile private var callbackRegistered = false
-    @Volatile private var projectionReleased = false
+    private var callbackRegistered = false
+    private var projectionReleased = false
 
     /**
-     * 永久停止标志：requestStop/stop 置 true 后不再恢复，
-     * 已排队的迟到 onStop 回调据此被吞掉。一次性实例不重置。
+     * 永久停止标志：进入 CLOSED 前先置 true 且不再恢复，
+     * 已排队的迟到 onStop 回调据此被吞掉。回调在主线程执行，
+     * 只读这个 @Volatile 标志、不取 lifecycleLock，避免与
+     * 持锁调用 mediaProjection.stop() 的线程互相等待。
      */
     @Volatile private var closing = false
 
-    /** 是否已调用过 [start]：一次性实例，第二次 start 直接拒绝。 */
-    @Volatile private var started = false
+    /** 投影被系统/用户停止（非本类主动释放）：start 初始化途中收到时据此判失败。 */
+    @Volatile private var projectionStoppedExternally = false
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            if (!closing) onProjectionStopped(this@PlaybackCaptureSource)
+            if (!closing) {
+                projectionStoppedExternally = true
+                onProjectionStopped(this@PlaybackCaptureSource)
+            }
         }
     }
 
-    override fun start(): Boolean {
-        // 一次性实例：已 start 过、或已 requestStop/stop 的实例拒绝再 start，
-        // 已停止的 MediaProjection 重置标志也恢复不了。重新采集新建实例。
-        if (started || closing) return false
-        started = true
-        val configuration = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
-            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-            .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-            .build()
-        val format = AudioFormat.Builder()
-            .setEncoding(ENCODING)
-            .setSampleRate(sampleRate)
-            .setChannelMask(CHANNEL_MASK)
-            .build()
-        val minBuffer = AudioRecord.getMinBufferSize(sampleRate, CHANNEL_MASK, ENCODING)
-        if (minBuffer <= 0) {
-            releaseProjection()
-            return false
-        }
-        val bufferSize = max(minBuffer, windowSize * CHANNELS * BYTES_PER_SAMPLE)
-        return try {
-            mediaProjection.registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
+    override fun start(): Boolean = synchronized(lifecycleLock) {
+        // 一次性实例：RUNNING 时第二次 start 直接拒绝且不碰正在运行的
+        // 录音/投影；CLOSED（已停止或启动失败）同样拒绝，已停止的
+        // MediaProjection 重置标志也恢复不了。重新采集新建实例。
+        if (lifecycle != Lifecycle.NEW) return@synchronized false
+        // 初始化全程在锁内且纳入异常保护：配置构造、缓冲区检查、回调
+        // 注册、AudioRecord 创建/启动任一步抛异常都走统一收尾，
+        // 不把异常抛给服务、也不漏放局部 AudioRecord 与投影。
+        var created: AudioRecord? = null
+        try {
+            val configuration = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(ENCODING)
+                .setSampleRate(sampleRate)
+                .setChannelMask(CHANNEL_MASK)
+                .build()
+            val minBuffer = AudioRecord.getMinBufferSize(sampleRate, CHANNEL_MASK, ENCODING)
+            if (minBuffer <= 0) return@synchronized failStartLocked(created)
+            val bufferSize = max(minBuffer, windowSize * CHANNELS * BYTES_PER_SAMPLE)
+            // 先置标志再注册：注册抛异常时收尾也会尝试注销（runCatching 兜底），
+            // 不漏掉可能已部分注册的回调。
             callbackRegistered = true
-            val created = AudioRecord.Builder()
+            mediaProjection.registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
+            created = AudioRecord.Builder()
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(bufferSize)
                 .setAudioPlaybackCaptureConfig(configuration)
                 .build()
             if (created.state != AudioRecord.STATE_INITIALIZED) {
-                created.release()
-                releaseProjection()
-                return false
+                return@synchronized failStartLocked(created)
             }
             created.startRecording()
             if (created.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                created.release()
-                releaseProjection()
-                return false
+                return@synchronized failStartLocked(created)
             }
+            // 初始化途中投影已被系统/用户停止：回调通知服务时会话可能
+            // 还没建立、被身份校验忽略，这里据标志判启动失败并收尾，
+            // 不把已死的投影当成功会话交出去。
+            if (projectionStoppedExternally) return@synchronized failStartLocked(created)
             record = created
+            lifecycle = Lifecycle.RUNNING
             true
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-            // 投影 token 失效或系统版本不支持时，构造函数会抛异常
-            releaseProjection()
-            false
+            // 投影 token 失效或系统版本不支持时，构造/注册/启动会抛异常；
+            // 局部 created 尚未发布到 record，必须在这里一并释放。
+            failStartLocked(created)
         }
     }
 
+    /** 启动失败统一收尾（调用方须持 lifecycleLock）：释放局部录音与投影，进终态。 */
+    private fun failStartLocked(created: AudioRecord?): Boolean {
+        created?.let { recorder ->
+            runCatching { recorder.stop() }
+            runCatching { recorder.release() }
+        }
+        record = null
+        lifecycle = Lifecycle.CLOSED
+        releaseProjectionLocked()
+        return false
+    }
+
     override fun readMono(out: ShortArray): Int {
-        val recorder = record ?: return ERROR_NOT_STARTED
+        val recorder = synchronized(lifecycleLock) { record } ?: return ERROR_NOT_STARTED
         val needed = out.size * CHANNELS
         if (interleaved.size < needed) interleaved = ShortArray(needed)
         val read = recorder.read(interleaved, 0, needed)
@@ -142,31 +177,38 @@ class PlaybackCaptureSource(
     }
 
     override fun requestStop() {
-        // 先置永久停止标志：已排队未执行的 onStop 回调随后会被吞掉。
-        closing = true
-        // 停录音让阻塞中的 read 返回，不 release（等采集线程退出后 stop 做）。
-        record?.let { recorder -> runCatching { recorder.stop() } }
-        // 投影同步释放：新会话在旧会话 requestStop 返回后才启动，
-        // 两个 MediaProjection 生命周期不重叠。没真正开始过则不碰投影，
-        // 否则会把尚未使用的授权直接作废。
-        if (record != null || callbackRegistered) releaseProjection()
+        synchronized(lifecycleLock) {
+            // 先置永久停止标志：已排队未执行的 onStop 回调随后会被吞掉。
+            closing = true
+            lifecycle = Lifecycle.CLOSED
+            // 停录音让阻塞中的 read 返回，不 release（等采集线程退出后 stop 做）。
+            record?.let { recorder -> runCatching { recorder.stop() } }
+            // 投影同步释放：新会话在旧会话 requestStop 返回后才启动，
+            // 两个 MediaProjection 生命周期不重叠。一次性实例进终态后
+            // 授权不可能再被使用，未真正开始过也一并释放，不漏投影会话。
+            releaseProjectionLocked()
+        }
     }
 
     override fun stop() {
-        closing = true
-        // 先摘引用再释放：重复 stop 不会二次 release，
-        // 迟到的 readMono 也只会看到 null。
-        val recorder = record
-        record = null
-        recorder?.let {
-            runCatching { it.stop() }
-            it.release()
+        synchronized(lifecycleLock) {
+            closing = true
+            lifecycle = Lifecycle.CLOSED
+            // 先摘引用再释放：重复 stop 不会二次 release，
+            // 迟到的 readMono 也只会看到 null。
+            val recorder = record
+            record = null
+            recorder?.let {
+                runCatching { it.stop() }
+                runCatching { it.release() }
+            }
+            // 同 requestStop：终态即释放投影，未开始过也不漏。
+            releaseProjectionLocked()
         }
-        // 没有真正开始过就不要碰 MediaProjection，否则 start() 里的清理会把授权直接作废
-        if (recorder != null || callbackRegistered) releaseProjection()
     }
 
-    private fun releaseProjection() {
+    /** 调用方须持 lifecycleLock；projectionReleased 保证只释放一次。 */
+    private fun releaseProjectionLocked() {
         closing = true
         if (projectionReleased) return
         projectionReleased = true

@@ -136,8 +136,9 @@ class AudioStreamService : Service() {
             return
         }
         // 授权结果已取得、参数校验已过：先停旧会话（同步停旧投影+旧 transport），
-        // 再取新投影、启新 transport，整个会话资源严格串行、不重叠。
-        // 旧采集线程清理仍可能在后台（pendingCleanups 计数留痕，不拦截）。
+        // 再取新投影、启新 transport，投影与 transport 不重叠。
+        // 旧 AudioRecord 的最终 release 可能仍在后台清理（pendingCleanups
+        // 计数留痕，不拦截），避免 release 与正在执行的 read 并发。
         stopCurrentSession()
         val projection = try {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -185,10 +186,19 @@ class AudioStreamService : Service() {
         if (pending > 0) {
             logger.w { "starting new session with $pending capture cleanup(s) still pending" }
         }
-        if (!source.start()) {
+        // source.start() 内部已做异常收尾并以 false 报告失败，这里再兜一层：
+        // 万一实现抛异常，也统一停 source+transport 并报错，
+        // 不让异常穿透服务遗留已启动的 transport 与投影。
+        val started = try {
+            source.start()
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            logger.e(e) { "capture source start threw" }
+            false
+        }
+        if (!started) {
             logger.e { "capture source failed to start" }
-            source.stop()
-            transport.stop()
+            runCatching { source.stop() }
+            runCatching { transport.stop() }
             failAndStop(AudioStreamState.Failed.Failure.CAPTURE_START, transport.type, host)
             return
         }
