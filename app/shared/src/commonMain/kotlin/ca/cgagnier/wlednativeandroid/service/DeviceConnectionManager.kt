@@ -372,8 +372,12 @@ class DeviceConnectionManager(
         )
         // 序号递增与落内存同一临界区：tag 提交时在同一把锁内核对
         // 序号，新帧不可能插进「核对完、还没写」之间。本地乐观补丁
-        // 不递增序号，不会误跳本帧 tag。
+        // 不递增序号，不会误跳本帧 tag。落内存前在同一临界区复核
+        // Session 与 connection 身份：取得 Session 后到此处之间
+        // 设备可能已删除重加（或地址变更换了 connection），旧帧
+        // 按 MAC 落内存会污染新设备状态，身份不符整帧丢弃。
         val frameRevision = synchronized(lock) {
+            if (sessions[mac] !== session || session.connection !== connection) return
             session.incomingFrameRevision += 1
             val revision = session.incomingFrameRevision
             updateInMemoryState(mac, deviceBeforeRepo, stateInfo)
@@ -381,9 +385,15 @@ class DeviceConnectionManager(
         }
 
         val repoId = resolveRepositoryIdSafe(repoStr, currentDevice.repositoryId)
-        if (repoId != currentDevice.repositoryId) {
-            updateDevice(mac) { item ->
-                item.copy(device = item.device.copy(repositoryId = repoId))
+        // 解析挂起期间 Session 可能已被替换：身份核对与 repositoryId
+        // 合并同一临界区，旧帧不写新设备的 repositoryId；身份已变
+        // 整帧作废，后续元数据持久化与 tag 检查也不再执行。
+        synchronized(lock) {
+            if (sessions[mac] !== session || session.connection !== connection) return
+            if (repoId != currentDevice.repositoryId) {
+                updateDevice(mac) { item ->
+                    item.copy(device = item.device.copy(repositoryId = repoId))
+                }
             }
         }
         val updatedDevice = deviceBeforeRepo.copy(repositoryId = repoId)
@@ -711,8 +721,8 @@ class DeviceConnectionManager(
         macAddress: String,
         segmentId: Int = 0,
         transform: (Segment) -> Segment,
-    ): Boolean = withDeviceSendMutex(macAddress) {
-        sendSegmentPatchLocked(macAddress, segmentId, transform)
+    ): Boolean = withDeviceSendMutex(macAddress) { session ->
+        sendSegmentPatchLocked(macAddress, session, segmentId, transform)
     }
 
     /**
@@ -721,26 +731,31 @@ class DeviceConnectionManager(
      * 锁不随 Session 替换而更换：旧任务执行期间设备删除又重加，
      * 新任务排在同一把锁后，不会出现两把锁同时控制新连接。
      * 设备当前未登记（已删除）直接返回 false 不执行。
+     *
+     * 拿到锁时捕获 Session 身份并传给 [block] 绑定整个发送流程：
+     * 只查「MAC 是否仍登记」不够——执行期间删除重加后按 MAC 重读
+     * connection，会把删除前排队的旧指令发到新 Session 上。
      */
     private suspend fun withDeviceSendMutex(
         macAddress: String,
-        block: suspend () -> Boolean,
+        block: suspend (DeviceSession) -> Boolean,
     ): Boolean {
         val mutex = synchronized(lock) { sendMutexes.getOrPut(macAddress) { Mutex() } }
         return mutex.withLock {
-            if (synchronized(lock) { sessions[macAddress] == null }) {
-                false
-            } else {
-                block()
-            }
+            val session = synchronized(lock) { sessions[macAddress] } ?: return@withLock false
+            block(session)
         }
     }
 
     private suspend fun sendSegmentPatchLocked(
         macAddress: String,
+        session: DeviceSession,
         segmentId: Int,
         transform: (Segment) -> Segment,
     ): Boolean {
+        // 读段落前复核身份：Session 已被替换时读到的是新设备段落，
+        // 基于它算的 diff 不应由旧任务发出。
+        if (synchronized(lock) { sessions[macAddress] !== session }) return false
         val currentState = _allDevicesWithState.value
             .firstOrNull { it.device.macAddress == macAddress }
             ?.stateInfo
@@ -757,6 +772,7 @@ class DeviceConnectionManager(
         }
         return sendStateLocked(
             macAddress,
+            session,
             patch = State(segment = updated),
             wirePatch = State(segment = listOf(diffSegment(before, after))),
         )
@@ -790,33 +806,47 @@ class DeviceConnectionManager(
     )
 
     suspend fun sendState(macAddress: String, patch: State, wirePatch: State = patch): Boolean =
-        withDeviceSendMutex(macAddress) { sendStateLocked(macAddress, patch, wirePatch) }
+        withDeviceSendMutex(macAddress) { session -> sendStateLocked(macAddress, session, patch, wirePatch) }
 
     private suspend fun sendStateLocked(
         macAddress: String,
+        session: DeviceSession,
         patch: State,
         wirePatch: State,
     ): Boolean {
-        val connection = synchronized(lock) { sessions[macAddress]?.connection } ?: return false
-
-        val previousList = _allDevicesWithState.getAndUpdate { list ->
-            list.map { item ->
-                if (item.device.macAddress == macAddress && item.stateInfo != null) {
-                    item.copy(stateInfo = item.stateInfo.copy(state = applyPatch(item.stateInfo.state, patch)))
-                } else {
-                    item
+        // 身份核对、取 connection 与乐观更新同一临界区（Session
+        // 移除/替换也持 lock）：核对通过后 connection 即绑定本
+        // Session，执行期间删除重加也只会发到旧 connection（已
+        // 销毁则发送失败），不会误发新 Session；乐观更新也不会
+        // 落到新设备条目上。
+        val (connection, previousList) = synchronized(lock) {
+            if (sessions[macAddress] !== session) return false
+            val previous = _allDevicesWithState.getAndUpdate { list ->
+                list.map { item ->
+                    if (item.device.macAddress == macAddress && item.stateInfo != null) {
+                        item.copy(stateInfo = item.stateInfo.copy(state = applyPatch(item.stateInfo.state, patch)))
+                    } else {
+                        item
+                    }
                 }
             }
+            session.connection to previous
         }
         val previousItem = previousList.firstOrNull { it.device.macAddress == macAddress } ?: return false
         val previousState = previousItem.stateInfo?.state
 
         val success = connection.sendState(wirePatch)
         if (!success && previousState != null) {
-            updateDevice(macAddress) { item ->
-                item.stateInfo?.let { info ->
-                    item.copy(stateInfo = info.copy(state = rollbackPatch(info.state, patch, previousState)))
-                } ?: item
+            // 回滚前复核身份：Session 已替换时当前条目是新设备的，
+            // 旧补丁的回滚不应碰它。
+            synchronized(lock) {
+                if (sessions[macAddress] === session) {
+                    updateDevice(macAddress) { item ->
+                        item.stateInfo?.let { info ->
+                            item.copy(stateInfo = info.copy(state = rollbackPatch(info.state, patch, previousState)))
+                        } ?: item
+                    }
+                }
             }
         }
         return success

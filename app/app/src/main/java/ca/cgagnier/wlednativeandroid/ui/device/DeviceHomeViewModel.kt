@@ -40,6 +40,7 @@ import ca.cgagnier.wlednativeandroid.ui.effects.unpackRgb
 import ca.cgagnier.wlednativeandroid.ui.isle.SelectedDeviceStore
 import ca.cgagnier.wlednativeandroid.util.normalizedToBrightnessChannel
 import ca.cgagnier.wlednativeandroid.util.normalizedToChannel
+import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -56,6 +57,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+
+private const val TAG = "DeviceHomeViewModel"
+private val logger = Logger.withTag(TAG)
 
 private const val FAVORITES_SUBSCRIPTION_TIMEOUT_MS = 5_000L
 private const val NIGHTLIGHT_MODE_FADE = 1
@@ -615,13 +619,17 @@ class DeviceHomeViewModel(
                         // 单台完整流程兜底：只包上传时 sendSegmentPatch
                         // 抛异常仍会让 awaitAll 抛、整批结果丢失。
                         // supervisorScope 只隔离取消，不吞 Deferred 异常。
+                        // 失败记日志（MAC+阶段+异常），不静默吞掉。
+                        var stage = "find target"
                         try {
                             val target = devices.value
                                 .firstOrNull { it.device.macAddress == mac }
                                 ?: return@async
+                            stage = "upload"
                             val uploaded = deviceApiFactory.create(target.device)
                                 .uploadFile(bytes, fileName)
                             if (uploaded.code in 200..299) {
+                                stage = "switch effect"
                                 deviceConnectionManager.sendSegmentPatch(mac) { segment ->
                                     segment.copy(
                                         effect = imageId,
@@ -632,8 +640,9 @@ class DeviceHomeViewModel(
                             }
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
+                        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
                             // 单台失败不影响其余灯，与上传失败同等对待
+                            logger.e(e) { "Failed to apply custom graphic to $mac at stage: $stage" }
                         }
                     }
                 }.awaitAll()
