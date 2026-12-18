@@ -535,6 +535,9 @@ class ProvisionServerCallbacks : public NimBLEServerCallbacks {
 ProvisionCharacteristicCallbacks characteristicCallbacks;
 ProvisionServerCallbacks serverCallbacks;
 
+void startIndicator();
+void restoreIndicator();
+
 void startBleProvisioning(const char* reason, bool neverExpires) {
   if (bleStarted) {
     windowNeverExpires = windowNeverExpires || neverExpires;
