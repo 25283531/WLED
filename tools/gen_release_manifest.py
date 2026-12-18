@@ -60,13 +60,24 @@ def entry(version: str, version_code: int, local: str, channel_file: str,
     return item
 
 
+def split_local_channel(rest: str, default_dir: str) -> tuple[str, str]:
+    """拆 本地路径[:通道路径]，兼容 Windows 盘符冒号（C:\\...）。"""
+    start = 2 if len(rest) >= 3 and rest[1] == ":" and rest[2] in "\\/" else 0
+    colon = rest.find(":", start)
+    if colon == -1:
+        local, channel = rest, ""
+    else:
+        local, channel = rest[:colon], rest[colon + 1:]
+    if not channel:
+        channel = f"{default_dir}/{os.path.basename(local.replace(chr(92), '/'))}"
+    return local, channel
+
+
 def parse_firmware(spec: str) -> tuple[str, str, str]:
     model, sep, rest = spec.partition("=")
     if not sep or not model.strip() or not rest.strip():
         raise SystemExit(f"--firmware 格式应为 MODEL=本地路径[:通道路径]，收到: {spec}")
-    local, colon, channel = rest.partition(":")
-    if not channel:
-        channel = f"fw/{os.path.basename(local)}"
+    local, channel = split_local_channel(rest, "fw")
     return model.strip().upper(), local, channel
 
 
@@ -86,6 +97,8 @@ def main() -> int:
 
     if args.fw_version_code <= 0:
         raise SystemExit("--fw-version-code 必须为正整数")
+    if args.app and (args.app_version_code is None or args.app_version_code <= 0):
+        raise SystemExit("--app-version-code 必须为正整数")
     if bool(args.app) != bool(args.app_version and args.app_version_code):
         raise SystemExit("--app 必须与 --app-version/--app-version-code 同时给出")
 
@@ -115,9 +128,7 @@ def main() -> int:
         "firmwares": firmwares,
     }
     if args.app:
-        local, colon, channel = args.app.partition(":")
-        if not channel:
-            channel = f"app/{os.path.basename(local)}"
+        local, channel = split_local_channel(args.app, "app")
         manifest["app"] = entry(args.app_version, args.app_version_code, local,
                                 channel, args.notes, published_at)
 

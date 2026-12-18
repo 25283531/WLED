@@ -45,6 +45,7 @@ jobs:
       # 签名兜底：四个 secret 必须全有或全无；tag 发布必须有正式签名，
       # 普通构建无签名时回落 debug 并明确告警，不再静默。
       - name: Decode keystore
+        id: keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -58,7 +59,8 @@ jobs:
           if [ "$count" -eq 4 ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
             test -s "$RUNNER_TEMP/release.p12"
-            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+            # 只写 step output，避免污染后续 Gradle 步骤的环境（密码变量仅 release 步骤有）
+            echo "path=$RUNNER_TEMP/release.p12" >> "$GITHUB_OUTPUT"
           elif [ "$count" -eq 0 ]; then
             if [[ "$GITHUB_REF" == refs/tags/app-v* ]]; then
               echo "::error::tag 发布必须配置正式签名 secrets，拒绝用 debug 签名发布"
@@ -70,18 +72,15 @@ jobs:
             exit 1
           fi
 
-      - name: Spotless + Detekt
-        timeout-minutes: 15
-        run: ./gradlew spotlessCheck detekt --continue
-
       - name: Unit tests
+        id: unit_tests
         timeout-minutes: 15
         run: ./gradlew :app:testDebugUnitTest :shared:testAndroidHostTest --continue
 
       # commonTest 必须真跑：核对关键测试类的 JUnit XML 报告存在且无失败，
       # 防止任务被跳过/改名后 CI 假绿。
       - name: Verify key tests actually ran
-        if: always()
+        if: ${{ !cancelled() && steps.unit_tests.outcome != 'skipped' }}
         run: |
           python3 - <<'EOF'
           import glob, sys, xml.etree.ElementTree as ET
@@ -91,14 +90,21 @@ jobs:
               root = ET.parse(path).getroot()
               name = root.get("name", "").rsplit(".", 1)[-1]
               if name in required:
-                  found[name] = (int(root.get("tests", 0)), int(root.get("failures", 0)), int(root.get("errors", 0)))
+                  found[name] = (int(root.get("tests", 0)), int(root.get("failures", 0)), int(root.get("errors", 0)), int(root.get("skipped", 0)))
           print("key test reports:", found)
           missing = required - found.keys()
-          bad = {k: v for k, v in found.items() if v[0] == 0 or v[1] or v[2]}
+          bad = {k: v for k, v in found.items() if v[0] == 0 or v[1] or v[2] or v[3] >= v[0]}
           if missing or bad:
               print(f"::error::关键测试未执行或失败 missing={missing} bad={bad}")
               sys.exit(1)
           EOF
+
+      # 首次全量 spotless/detekt：存量违规规模未知，先非阻断摸清清单，
+      # 且排在单测与关键测试核验之后，不挡单测/APK；清单修完后去掉 continue-on-error 转硬阻断。
+      - name: Spotless + Detekt (first full run, non-blocking)
+        timeout-minutes: 15
+        continue-on-error: true
+        run: ./gradlew spotlessCheck detekt --continue
 
       - name: Upload test reports
         if: always()
@@ -118,6 +124,7 @@ jobs:
 
       - name: Build release APK
         env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}

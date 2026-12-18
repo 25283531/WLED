@@ -78,7 +78,11 @@ subprojects {
         toolVersion = detektVersion
         buildUponDefaultConfig = true
         config.setFrom(files("$rootDir/config/detekt/detekt.yml"))
-        baseline = file("$projectDir/detekt-baseline.xml")
+        // shared 无 baseline 文件时不配置，避免 detekt 因缺失文件报错/行为不明
+        val baselineFile = file("$projectDir/detekt-baseline.xml")
+        if (baselineFile.exists()) {
+            baseline = baselineFile
+        }
         parallel = true
         source.setFrom(
             files(
