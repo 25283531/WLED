@@ -1023,9 +1023,13 @@ class AudioReactive : public Usermod {
     enum class MicState : uint8_t { STOPPED, RUNNING, STOPPING, STOP_FAILED };
     MicState micState = MicState::STOPPED;
     SemaphoreHandle_t micMutex = nullptr; // created once in setup(); serialises loop vs async_tcp (OTA)
+    // Cross-task flags are events only: async_tcp sets them, loop()
+    // consumes them. Lifecycle counters below are touched by loop()
+    // alone (volatile would not make read-modify-write atomic anyway).
     volatile bool pendingMicReconfigure = false; // set on async_tcp (config), executed in loop
     volatile bool pendingMicRestartAfterOta = false; // OTA end (async_tcp) only flags; loop restarts
-    volatile uint8_t micStartFailures = 0; // stop retrying after 3, until source/config changes
+    volatile bool pendingMicFailureReset = false; // sync.mode value changed; loop resets the counter
+    uint8_t micStartFailures = 0; // loop-only; stop retrying after 3, until source/config changes
     uint32_t lastMicStartBlockingMs = 0;   // measured synchronous start cost (delays not yet split)
     uint32_t micStopHeapBefore = 0;
     // AI: end
@@ -1824,6 +1828,7 @@ class AudioReactive : public Usermod {
       // OTA callback (two contexts could create two different mutexes).
       if (micMutex == nullptr || xSemaphoreTake(micMutex, 0) != pdTRUE) return; // OTA path holds it
       pendingMicRestartAfterOta = false; // loop is now handling the post-OTA restart
+      if (pendingMicFailureReset) { pendingMicFailureReset = false; micStartFailures = 0; }
       if (micState == MicState::STOPPING || micState == MicState::STOP_FAILED) {
         stopMicrophoneStep(); // finish releasing before any restart, even if mic is wanted again
       } else if (pendingMicReconfigure) {
@@ -2635,11 +2640,12 @@ class AudioReactive : public Usermod {
       {
         bool syncModeReceived = getJsonValue(top["sync"]["mode"], audioSyncEnabled);
         configComplete &= syncModeReceived;
-        // A fresh sync.mode selection (even unchanged) is a new user
-        // intent: clear the start-failure give-up counter so the mic
-        // can be retried without toggling away and back.
+        // Only an actual value change is a new user selection. A full
+        // config re-save that merely contains the same sync.mode must
+        // not resurrect a mic that already gave up after 3 failures.
+        // Event only: loop() owns micStartFailures and does the reset.
 #ifdef ARDUINO_ARCH_ESP32
-        if (syncModeReceived) micStartFailures = 0;
+        if (syncModeReceived && oldSyncMode != audioSyncEnabled) pendingMicFailureReset = true;
 #endif
       }
 

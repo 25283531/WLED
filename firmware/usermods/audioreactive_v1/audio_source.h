@@ -1027,13 +1027,26 @@ class AdcContinuousSource : public AudioSource {
         _audioPin = -1;
         return;
       }
-      if (!WLEDAdcManager::instance().begin((uint8_t)_audioPin, (uint32_t)_sampleRate, (uint16_t)_blockSize)) {
+      uint32_t sessionId = 0;
+      if (!WLEDAdcManager::instance().begin((uint8_t)_audioPin, (uint32_t)_sampleRate, (uint16_t)_blockSize, &sessionId)) {
         DEBUGSR_PRINTF("Failed to initialize ADC manager for analog audio input: %d\n", _audioPin);
+        if (sessionId != 0) {
+          // begin() failed but a residual driver is retained under our
+          // token (STOP_FAILED): the DMA may still own the pin. Keep
+          // GPIO + buffer + ownership; the caller's rollback calls
+          // deinitialize(), which retries the release before freeing.
+          _managerSessionId = sessionId;
+          _managerSessionOwned = true;
+          return;
+        }
+        // Nothing residual and nothing owned: safe to free pin/buffer.
         free(_rawBuf); _rawBuf = nullptr; _rawBufSamples = 0;
         PinManager::deallocatePin(_audioPin, PinOwner::UM_Audioreactive);
         _audioPin = -1;
         return;
       }
+      _managerSessionId = sessionId;
+      _managerSessionOwned = (sessionId != 0);
       _initialized = true;
     }
 
@@ -1072,15 +1085,23 @@ class AdcContinuousSource : public AudioSource {
     }
 
     bool deinitialize() {
-      // Stop DMA first, then release the pin. If the ADC manager lock
-      // times out the driver is still running: report failure and keep
-      // the pin/ownership so the caller retries instead of leaking DMA.
-      if (!WLEDAdcManager::instance().end(100)) return false; // keep pin + buffer, caller retries
+      // Only end() a session this source actually owns. An initialize()
+      // that failed at pin allocation owns nothing: calling the global
+      // end() there could stop another owner's ADC session.
+      if (_managerSessionOwned) {
+        // Stop DMA first, then release the pin. If release is not
+        // confirmed the driver may still run: report failure and keep
+        // pin/buffer/token so the caller retries instead of leaking DMA
+        // or freeing a GPIO the DMA still drives.
+        if (!WLEDAdcManager::instance().end(100, _managerSessionId)) return false;
+        _managerSessionOwned = false;
+        _managerSessionId = 0;
+      }
       free(_rawBuf); _rawBuf = nullptr; _rawBufSamples = 0;
       if (_audioPin >= 0) PinManager::deallocatePin(_audioPin, PinOwner::UM_Audioreactive);
       _audioPin = -1;
       _initialized = false;
-      return true;
+      return true; // idempotent: a second call releases nothing again
     }
 
   private:
@@ -1117,6 +1138,8 @@ class AdcContinuousSource : public AudioSource {
     int8_t _audioPin = -1;
     int16_t* _rawBuf = nullptr;
     uint16_t _rawBufSamples = 0;
+    bool _managerSessionOwned = false; // true only while we hold a manager token
+    uint32_t _managerSessionId = 0;
     int _lastADCsample = 0; // for filtering
 };
 #endif // AR_ANALOG_MIC_ADC_CONTINUOUS

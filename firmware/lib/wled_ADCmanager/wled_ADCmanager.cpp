@@ -73,7 +73,7 @@ WLEDAdcManager::WLEDAdcManager()
 }
 
 WLEDAdcManager::~WLEDAdcManager() {
-  end();
+  end(100, _sessionId);
   if (_mutex) vSemaphoreDelete(_mutex);
 #if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
   if (_cali) adc_cali_delete_scheme_curve_fitting(_cali);
@@ -84,12 +84,15 @@ WLEDAdcManager::~WLEDAdcManager() {
 }
 
 // initilizes the manager and the hardware and starts sampling
-bool WLEDAdcManager::begin(uint8_t pin, uint32_t sampleRateHz, uint16_t samplesPerFrame) {
+bool WLEDAdcManager::begin(uint8_t pin, uint32_t sampleRateHz, uint16_t samplesPerFrame, uint32_t* sessionOut) {
+  if (sessionOut) *sessionOut = 0;
   if (!_mutex || xSemaphoreTake(_mutex, pdMS_TO_TICKS(ADCMANAGER_LOCK_TIMEOUT_MS)) != pdTRUE) return false;
 
   // tear down any previous session completely; if the old driver is
-  // not confirmed released, keep its ctx/handle and fail this begin()
-  // instead of freeing ownership under a still-running DMA.
+  // not confirmed released, keep its ctx/handle/state and fail this
+  // begin() instead of freeing ownership under a still-running DMA.
+  // The residual session stays with its original owner: sessionOut
+  // remains 0 so this caller cannot end() somebody else's session.
   if (_ctx) {
     if (!_endContinuousADC()) {
       xSemaphoreGive(_mutex);
@@ -98,6 +101,8 @@ bool WLEDAdcManager::begin(uint8_t pin, uint32_t sampleRateHz, uint16_t samplesP
     if (_ctx->cache) { free(_ctx->cache); _ctx->cache = nullptr; }
     free(_ctx);
     _ctx = nullptr;
+    _sessionId = 0;
+    _state = AdcState::EMPTY;
   }
 
   _overflow = false; // stale flag from a previous session must not stop-flush-restart this one
@@ -127,92 +132,148 @@ bool WLEDAdcManager::begin(uint8_t pin, uint32_t sampleRateHz, uint16_t samplesP
     return false;
   }
 
+  // From here this call owns the session, even if init fails and a
+  // residual driver is retained: the token lets the owner retry the
+  // release via end() and forbids anyone else from doing so.
+  _sessionId = _nextSessionId++;
+  if (_nextSessionId == 0) _nextSessionId = 1;
+  if (sessionOut) *sessionOut = _sessionId;
+
   bool ok = _initContinuousADC();
-  if (!ok && _ctx->handle == nullptr) {
+  if (!ok && _state == AdcState::EMPTY) {
+    // Driver fully released during rollback: no residual hardware.
     free(_ctx->cache);
     free(_ctx);
     _ctx = nullptr;
+    _sessionId = 0;
+    if (sessionOut) *sessionOut = 0;
   }
-  // !ok with a surviving handle: keep ctx so end()/next begin() can
-  // retry the release instead of losing the driver handle.
+  // !ok with a residual state (STOP_FAILED): keep ctx/handle/state and
+  // the caller's token so end() can retry instead of losing the driver.
   xSemaphoreGive(_mutex);
   return ok;
 }
 
-// stop sampling and deinitialize the AdcManager continuous mode (use this if you want to sample a different pin or do not need to sample anymore)
-bool WLEDAdcManager::end(uint32_t timeoutMs) {
+// stop sampling and deinitialize the continuous session owned by sessionId
+bool WLEDAdcManager::end(uint32_t timeoutMs, uint32_t sessionId) {
+  // Ownership first: no token / foreign token / no session means there
+  // is nothing for this caller to release. Returning true without
+  // touching the driver keeps end() idempotent and prevents an early
+  // initialize() failure path from stopping another owner's session.
+  if (sessionId == 0 || sessionId != _sessionId || !_ctx) return true;
   // Bounded wait, not portMAX_DELAY: readSamples()/analogRead() hold the
   // mutex for at most ~10 ms, so 100 ms is ample; an unbounded wait in
   // the main loop would hang the lamp if a holder ever deadlocked.
   // Returning false lets the caller keep ownership and retry instead of
   // marking the mic released while DMA is still running.
   if (!_mutex || xSemaphoreTake(_mutex, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) return false;
-  if (_ctx) {
-    if (!_endContinuousADC()) {
-      xSemaphoreGive(_mutex);
-      return false; // driver not confirmed released: keep ctx/cache
-    }
-    if (_ctx->cache) { free(_ctx->cache); _ctx->cache = nullptr; }
-    free(_ctx);
-    _ctx = nullptr;
+  if (!_ctx || sessionId != _sessionId) { // released/replaced while waiting
+    xSemaphoreGive(_mutex);
+    return true;
   }
+  if (!_endContinuousADC()) {
+    xSemaphoreGive(_mutex);
+    return false; // driver not confirmed released: keep ctx/cache/state
+  }
+  if (_ctx->cache) { free(_ctx->cache); _ctx->cache = nullptr; }
+  free(_ctx);
+  _ctx = nullptr;
+  _sessionId = 0;
+  _state = AdcState::EMPTY;
   _overflow = false; // do not carry a stale overflow into the next session
   xSemaphoreGive(_mutex);
   return true;
 }
 
-// initialize the hardware
+// initialize the hardware. State machine:
+//   EMPTY --new_handle--> HANDLE_CREATED --config--> CONFIGURED
+//         --start--> RUNNING; any failed release --> STOP_FAILED.
+// Only RUNNING returns true: a surviving handle alone never does.
 bool WLEDAdcManager::_initContinuousADC() {
-  if (!_ctx) return false;       // begin() not called
-  if (_ctx->handle) return true; // already initialized
-  size_t frameBytes = (size_t)_ctx->samplesPerFrame * sizeof(adc_digi_output_data_t);
-  adc_continuous_handle_cfg_t hcfg = {
-    .max_store_buf_size = frameBytes * 3, // hold three frames (~70ms): 1.5 frames overflowed on C3 hiccups; 3 saves 2KB vs 4 and still covers >2 frame periods
-    .conv_frame_size    = ADCMANAGER_DMA_BLOCKSIZE, // use fixed DMA buffer size of 256 bytes (ADC driver creates 5 DMA descriptors with one buffer each, at 20kHz this means an interrupt every 1.4ms
-    .flags = { .flush_pool = false }, // do not flush the store buffer on overrun but discard new samples (true means discard oldest, is much slower and can cause issues, do not set true)
-  };
-  if (adc_continuous_new_handle(&hcfg, &_ctx->handle) != ESP_OK) return false;
-
-  // register the overflow callback to catch buffer overflows before they case a stall
-  adc_continuous_evt_cbs_t cbs = { .on_conv_done = nullptr, .on_pool_ovf = _onPoolOvf };
-  adc_continuous_register_event_callbacks(_ctx->handle, &cbs, this);
-
-
-  adc_digi_pattern_config_t pat = {
-    .atten     = ADC_ATTEN_DB_12,
-    .channel   = (uint8_t)_ctx->channel,
-    .unit      = ADC_UNIT_1,
-    .bit_width = ADC_BITWIDTH_12,
-  };
-  adc_continuous_config_t cfg = {
-    .pattern_num    = 1,
-    .adc_pattern    = &pat,
-    .sample_freq_hz = _ctx->sampleRate,
-    .conv_mode      = ADC_CONV_SINGLE_UNIT_1,
-    .format         = WLED_ADC_DIGI_FORMAT,
-  };
-  // initialize and start sampling
-  if (adc_continuous_config(_ctx->handle, &cfg) != ESP_OK || adc_continuous_start(_ctx->handle) != ESP_OK) {
-    _endContinuousADC();
-    return false;
+  if (!_ctx) return false;                    // begin() not called
+  if (_state == AdcState::RUNNING) return true;
+  if (_state == AdcState::STOP_FAILED) {
+    // A previous release failed; finish it before touching the driver
+    // again, otherwise config/start would run on an unknown-state handle.
+    if (!_endContinuousADC()) return false;   // still STOP_FAILED
   }
-  return true;
+  if (_state == AdcState::EMPTY) {
+    size_t frameBytes = (size_t)_ctx->samplesPerFrame * sizeof(adc_digi_output_data_t);
+    adc_continuous_handle_cfg_t hcfg = {
+      .max_store_buf_size = frameBytes * 3, // hold three frames (~70ms): 1.5 frames overflowed on C3 hiccups; 3 saves 2KB vs 4 and still covers >2 frame periods
+      .conv_frame_size    = ADCMANAGER_DMA_BLOCKSIZE, // use fixed DMA buffer size of 256 bytes (ADC driver creates 5 DMA descriptors with one buffer each, at 20kHz this means an interrupt every 1.4ms
+      .flags = { .flush_pool = false }, // do not flush the store buffer on overrun but discard new samples (true means discard oldest, is much slower and can cause issues, do not set true)
+    };
+    if (adc_continuous_new_handle(&hcfg, &_ctx->handle) != ESP_OK) {
+      _ctx->handle = nullptr;
+      return false; // stays EMPTY, nothing residual
+    }
+    _state = AdcState::HANDLE_CREATED;
+    // register the overflow callback to catch buffer overflows before they case a stall
+    adc_continuous_evt_cbs_t cbs = { .on_conv_done = nullptr, .on_pool_ovf = _onPoolOvf };
+    if (adc_continuous_register_event_callbacks(_ctx->handle, &cbs, this) != ESP_OK) {
+      _endContinuousADC(); // EMPTY on success, STOP_FAILED if release fails
+      return false;
+    }
+  }
+  if (_state == AdcState::HANDLE_CREATED) {
+    adc_digi_pattern_config_t pat = {
+      .atten     = ADC_ATTEN_DB_12,
+      .channel   = (uint8_t)_ctx->channel,
+      .unit      = ADC_UNIT_1,
+      .bit_width = ADC_BITWIDTH_12,
+    };
+    adc_continuous_config_t cfg = {
+      .pattern_num    = 1,
+      .adc_pattern    = &pat,
+      .sample_freq_hz = _ctx->sampleRate,
+      .conv_mode      = ADC_CONV_SINGLE_UNIT_1,
+      .format         = WLED_ADC_DIGI_FORMAT,
+    };
+    if (adc_continuous_config(_ctx->handle, &cfg) != ESP_OK) {
+      _endContinuousADC();
+      return false;
+    }
+    _state = AdcState::CONFIGURED;
+  }
+  if (_state == AdcState::CONFIGURED) {
+    if (adc_continuous_start(_ctx->handle) != ESP_OK) {
+      _endContinuousADC();
+      return false;
+    }
+    _state = AdcState::RUNNING;
+    return true;
+  }
+  return false; // unreachable states never report success
 }
 
 // stop sampling and de-initilize the hardware so it can be used by analogRead() but keeps the continuous _ctx configuration
 bool WLEDAdcManager::_endContinuousADC() {
-  if (!_ctx || !_ctx->handle) return true;
-  esp_err_t err = adc_continuous_stop(_ctx->handle);
-  // INVALID_STATE = not started (partial init): safe to deinit.
-  if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return false;
-  err = adc_continuous_deinit(_ctx->handle);
-  if (err != ESP_OK) return false; // keep handle: caller must not free ctx
+  if (!_ctx || !_ctx->handle) {
+    if (_ctx) _state = AdcState::EMPTY;
+    return true;
+  }
+  if (_state == AdcState::RUNNING) {
+    esp_err_t err = adc_continuous_stop(_ctx->handle);
+    // INVALID_STATE = not started (partial init): safe to deinit.
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+      _state = AdcState::STOP_FAILED; // may still be sampling: keep handle
+      return false;
+    }
+    _state = AdcState::CONFIGURED;
+  }
+  esp_err_t err = adc_continuous_deinit(_ctx->handle);
+  if (err != ESP_OK) {
+    _state = AdcState::STOP_FAILED; // keep handle: caller must not free ctx
+    return false;
+  }
   _ctx->handle = nullptr;
+  _state = AdcState::EMPTY;
   return true;
 }
 
 void WLEDAdcManager::_drainToCache() {
-  if (!_ctx || !_ctx->handle || !_ctx->cache) return; // safety check
+  if (!_ctx || _state != AdcState::RUNNING || !_ctx->handle || !_ctx->cache) return; // only a running driver has data to drain
   adc_digi_output_data_t temp[32]; // size of data packets to request, 32 samples at 22kHz is 1.5ms, leftover samples are lost
   while (_ctx->cacheCount < _ctx->cacheSize) {
     uint32_t n = 0;
@@ -234,8 +295,15 @@ uint16_t WLEDAdcManager::readSamples(int16_t* buffer, uint16_t numSamples, uint3
   if (!buffer || !numSamples) return 0;
   // note: DMA uses SOC_ADC_DIGI_MAX_BITWIDTH which is 12bits on all checked units TODO: should make sure and handle this to future proof it
   if (!_mutex || xSemaphoreTake(_mutex, pdMS_TO_TICKS(ADCMANAGER_LOCK_TIMEOUT_MS)) != pdTRUE) return 0;
-  // check if continuous mode is running AFTER we take the semaphore, otherwise we could have a race with analogRead()
-  if (!_ctx || !_ctx->handle) {
+  // Only a RUNNING driver may be read. HANDLE_CREATED/CONFIGURED/
+  // STOP_FAILED handles exist but are not sampling; reading them (or
+  // reporting cached data as live) hides a dead mic behind fake success.
+  // A pending overflow recovery is retried here so a failed stop/flush/
+  // start does not wedge the session in a non-running state forever.
+  if (_ctx && _overflow && _state != AdcState::RUNNING) {
+    if (_endContinuousADC() && _initContinuousADC()) _overflow = false;
+  }
+  if (!_ctx || _state != AdcState::RUNNING || !_ctx->handle) {
     xSemaphoreGive(_mutex);
     return 0;
   }
@@ -286,21 +354,37 @@ uint16_t WLEDAdcManager::readSamples(int16_t* buffer, uint16_t numSamples, uint3
     }
     if (err != ESP_OK) {
       DEBUG_PRINTF_P(PSTR("ADC read error %d, got n=%d restarting"), err, n);
-      if (_endContinuousADC()) _initContinuousADC(); // never re-init over a surviving handle
+      // Checked recycle: end must confirm release before re-init, and a
+      // failed re-init leaves the true state (EMPTY/STOP_FAILED) behind
+      // instead of a handle that merely looks alive.
+      if (_endContinuousADC()) {
+        if (!_initContinuousADC()) DEBUG_PRINTF_P(PSTR("ADC restart after read error failed, state=%d"), (int)_state);
+      }
       break;
     }
     else if (n == 0) break; // should not happen, just in case (if no samples are read, it should not be ESP_OK)
   }
 
-  if (_overflow) {
+  if (_overflow && _state == AdcState::RUNNING && _ctx->handle) {
     // stop-flush-restart: this is a dirty workaround for a bug in the IDF driver that can cause de-sync and permanent firing of interrupts,
     // stalling everything. stop-start takes about 0.3ms and resets the DMA so everything keeps working.
+    // Every step is checked and _overflow is cleared only once sampling
+    // is confirmed RUNNING again; a failed step falls back to a full
+    // checked recycle, and if that fails the flag stays set so the next
+    // readSamples() retries instead of losing the recovery request.
     DEBUG_PRINTF_P(PSTR("ADC buffer overflow"));
-    _overflow = false;
+    bool recovered = false;
     if (adc_continuous_stop(_ctx->handle) == ESP_OK) {
-      adc_continuous_flush_pool(_ctx->handle); // flush remaining data and make sure pool does not overflow
-      adc_continuous_start(_ctx->handle);
+      _state = AdcState::CONFIGURED;
+      if (adc_continuous_flush_pool(_ctx->handle) == ESP_OK &&
+          adc_continuous_start(_ctx->handle) == ESP_OK) {
+        _state = AdcState::RUNNING;
+        recovered = true;
+      }
     }
+    if (!recovered && _endContinuousADC() && _initContinuousADC()) recovered = true;
+    if (recovered) _overflow = false;
+    else DEBUG_PRINTF_P(PSTR("ADC overflow recovery failed, state=%d"), (int)_state);
   }
 
   xSemaphoreGive(_mutex);
@@ -318,10 +402,9 @@ bool WLEDAdcManager::_oneshotRead(adc_channel_t ch, int* outRaw) {
   adc_oneshot_chan_cfg_t ccfg = {
     .atten = ADC_ATTEN_DB_12,
     .bitwidth = ADC_BITWIDTH_12 };
-  adc_oneshot_config_channel(h, ch, &ccfg);
-
-  bool ok = (adc_oneshot_read(h, ch, outRaw) == ESP_OK);
-  adc_oneshot_del_unit(h);
+  bool ok = (adc_oneshot_config_channel(h, ch, &ccfg) == ESP_OK);
+  if (ok) ok = (adc_oneshot_read(h, ch, outRaw) == ESP_OK);
+  if (adc_oneshot_del_unit(h) != ESP_OK) ok = false;
   if (ok) {
     // The raw result is in SOC_ADC_RTC_MAX_BITWIDTH bits, independent of .bitwidth set above, we use 12bit in WLED
     #if (SOC_ADC_RTC_MAX_BITWIDTH > 12)
@@ -339,16 +422,19 @@ int WLEDAdcManager::analogRead(uint8_t pin) {
   if (!_pinToChannel(pin, &ch)) return 0;
 
   if (!_mutex || xSemaphoreTake(_mutex, pdMS_TO_TICKS(ADCMANAGER_LOCK_TIMEOUT_MS)) != pdTRUE) return 0;
-  if (_ctx) { // continuous sampling is used
-    _drainToCache();
-    if (_endContinuousADC()) { // stop sampling and free the ADC hardware if in use
-      _oneshotRead(ch, &raw);
-      _initContinuousADC(); // re-init and start sampling again
+  if (_ctx) { // continuous session exists (any state)
+    if (_state == AdcState::RUNNING) _drainToCache();
+    if (_endContinuousADC()) { // driver confirmed released: ADC HW is free
+      if (!_oneshotRead(ch, &raw)) raw = 0;
+      // Checked restart: failure leaves EMPTY/STOP_FAILED, never a
+      // phantom RUNNING; the session owner can end()/begin() to retry.
+      if (!_initContinuousADC())
+        DEBUG_PRINTF_P(PSTR("ADC continuous restart after analogRead failed, state=%d"), (int)_state);
     }
-    // release failed: skip the one-shot read rather than touching ADC
-    // hardware the continuous driver may still own
+    // release failed (STOP_FAILED): skip the one-shot read rather than
+    // touching ADC hardware the continuous driver may still own
   } else {
-    _oneshotRead(ch, &raw);
+    if (!_oneshotRead(ch, &raw)) raw = 0;
   }
   xSemaphoreGive(_mutex);
   return raw;

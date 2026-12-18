@@ -29,9 +29,22 @@ class WLEDAdcManager {
 public:
   static WLEDAdcManager& instance();
 
-  bool begin(uint8_t pin, uint32_t sampleRateHz, uint16_t samplesPerFrame);
-  bool end(uint32_t timeoutMs = 100); // false = lock timeout, driver still running, caller must retry
-  bool isRunning() const { return _ctx != nullptr; }
+  // Driver lifecycle: a non-null handle is NOT proof of sampling.
+  // Only RUNNING may be reported as success / read from.
+  enum class AdcState : uint8_t { EMPTY, HANDLE_CREATED, CONFIGURED, RUNNING, STOP_FAILED };
+
+  // sessionOut receives the ownership token of the session this call
+  // created (also when init fails but a residual driver is retained for
+  // retry); 0 means this call owns nothing and must not call end().
+  bool begin(uint8_t pin, uint32_t sampleRateHz, uint16_t samplesPerFrame, uint32_t* sessionOut = nullptr);
+  // Idempotent and ownership-checked: a token that does not match the
+  // live session (or 0) releases nothing and returns true, so a caller
+  // can never stop another owner's session. false = lock timeout or
+  // driver not confirmed released; caller keeps ownership and retries.
+  bool end(uint32_t timeoutMs = 100, uint32_t sessionId = 0);
+  bool hasSession() const { return _ctx != nullptr; }
+  bool isRunning() const { return _state == AdcState::RUNNING; }
+  AdcState state() const { return _state; }
 
   uint16_t readSamples(int16_t* buffer, uint16_t numSamples, uint32_t timeoutMs = 100);
 
@@ -55,7 +68,10 @@ private:
   struct ContinuousCtx;          // forward declaration
   SemaphoreHandle_t _mutex;
   adc_cali_handle_t _cali;
-  ContinuousCtx*    _ctx;        // nullptr when continuous mode is idle
+  ContinuousCtx*    _ctx;        // nullptr when no session exists
+  AdcState          _state = AdcState::EMPTY;
+  uint32_t          _sessionId = 0;     // token of the live session, 0 = none
+  uint32_t          _nextSessionId = 1; // monotonic, never reused (wrap skips 0)
 };
 
 // override of native Arduino functions for compatibility with external usermods
