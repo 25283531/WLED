@@ -257,6 +257,11 @@ class I2SSource : public AudioSource {
 
     virtual void initialize(int8_t i2swsPin = I2S_PIN_NO_CHANGE, int8_t i2ssdPin = I2S_PIN_NO_CHANGE, int8_t i2sckPin = I2S_PIN_NO_CHANGE, int8_t mclkPin = I2S_PIN_NO_CHANGE) {
       DEBUGSR_PRINTLN(F("I2SSource:: initialize()."));
+      // AI: record pins before allocation so a partial failure can be
+      // rolled back by deinitialize() during lazy start/stop cycles.
+#if ESP_IDF_VERSION_MAJOR >= 5
+      _wsPin = i2swsPin; _sdPin = i2ssdPin; _ckPin = i2sckPin; _mclkPin = mclkPin;
+#endif
       if (i2swsPin != I2S_PIN_NO_CHANGE && i2ssdPin != I2S_PIN_NO_CHANGE) {
         if (!PinManager::allocatePin(i2swsPin, true, PinOwner::UM_Audioreactive) ||
             !PinManager::allocatePin(i2ssdPin, false, PinOwner::UM_Audioreactive)) { // #206
@@ -487,11 +492,13 @@ class I2SSource : public AudioSource {
         i2s_del_channel(_rx_handle);
         _rx_handle = nullptr;
       }
-      // release the pins
+      // release the pins (idempotent: lazy cycles may call this after
+      // a failed initialise as well as after a successful one)
       if (_wsPin != I2S_PIN_NO_CHANGE) PinManager::deallocatePin(_wsPin, PinOwner::UM_Audioreactive);
       if (_sdPin != I2S_PIN_NO_CHANGE) PinManager::deallocatePin(_sdPin, PinOwner::UM_Audioreactive);
       if (_ckPin != I2S_PIN_NO_CHANGE) PinManager::deallocatePin(_ckPin, PinOwner::UM_Audioreactive);
       if (_mclkPin != I2S_PIN_NO_CHANGE) PinManager::deallocatePin(_mclkPin, PinOwner::UM_Audioreactive);
+      _wsPin = _sdPin = _ckPin = _mclkPin = I2S_PIN_NO_CHANGE;
 #else
       esp_err_t err = i2s_driver_uninstall(I2S_NUM_0);
       if (err != ESP_OK) {
@@ -995,9 +1002,11 @@ class AdcContinuousSource : public AudioSource {
     }
 
     void deinitialize() {
-      PinManager::deallocatePin(_audioPin, PinOwner::UM_Audioreactive);
-      _initialized = false;
+      // AI: stop DMA first, then release the pin; safe after failed init.
       WLEDAdcManager::instance().end();
+      if (_audioPin >= 0) PinManager::deallocatePin(_audioPin, PinOwner::UM_Audioreactive);
+      _audioPin = -1;
+      _initialized = false;
     }
 
   private:
