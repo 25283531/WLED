@@ -75,12 +75,16 @@ data class FirmwareManifest(
      * 数组为空（旧 manifest）时回退单节点。无匹配返回 null，调用方报型号不支持。
      */
     fun firmwareFor(product: String?): FirmwareRelease? {
+        // Fail-closed：型号未知或 manifest 未声明型号一律不下发，
+        // 绝不把单节点（C01）固件猜给未知/其他机型。
+        if (product.isNullOrBlank()) return null
         val usable = firmwares.filter { it.versionCode > 0 && it.file.isNotBlank() }
         if (usable.isNotEmpty()) {
-            if (product.isNullOrBlank()) return null
             return usable.firstOrNull { it.model.equals(product, ignoreCase = true) }
         }
-        return firmware?.takeIf { it.versionCode > 0 && it.file.isNotBlank() }
+        return firmware?.takeIf {
+            it.versionCode > 0 && it.file.isNotBlank() && it.model.equals(product, ignoreCase = true)
+        }
     }
 }
 
@@ -183,6 +187,13 @@ class FirmwareReleaseRepository(
         label: String,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): File {
+        // Fail-closed：size/sha256 缺失或格式不对就不下载，校验不是可选项。
+        val expectedSha = expectedSha256?.lowercase()?.trim()
+        if (expectedSize <= 0 || expectedSha.isNullOrEmpty() ||
+            !expectedSha.matches(Regex("[0-9a-f]{64}"))
+        ) {
+            throw FirmwareChannelException("$label manifest entry missing size/sha256")
+        }
         val remotePath = "/firmware/${remoteFile.trimStart('/')}"
         val rawUrl = resolveRawUrl(remotePath)
         dest.parentFile?.mkdirs()
@@ -210,15 +221,12 @@ class FirmwareReleaseRepository(
                 }
             }
 
-            if (expectedSize > 0 && written != expectedSize) {
+            if (written != expectedSize) {
                 throw FirmwareChannelException("$label size mismatch: $written != $expectedSize")
             }
-            val expected = expectedSha256?.lowercase()?.trim()
-            if (!expected.isNullOrEmpty()) {
-                val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-                if (actual != expected) {
-                    throw FirmwareChecksumException("$label checksum mismatch")
-                }
+            val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+            if (actual != expectedSha) {
+                throw FirmwareChecksumException("$label checksum mismatch")
             }
             onProgress(written, written)
             return dest

@@ -300,9 +300,24 @@ class KtorDeviceApi(
                         // Device reports its written offset; trust it over ours
                         // so a lost ack resyncs instead of corrupting the image.
                         val written = parseOtaWritten(text)
-                        offset = if (written != null && written in (offset + 1)..fileData.size) written else end
-                        acked = true
-                        break
+                        when {
+                            // 设备报告的偏移超过本片末尾 = 协议异常，
+                            // 不能快进跳过从未发送的字节。
+                            written != null && written > end -> {
+                                runCatching { postOtaControl("ota/abort") }
+                                return ApiResponse(
+                                    code = response.status.value,
+                                    errorBody = "offset mismatch: device has $written bytes, sent up to $end",
+                                )
+                            }
+                            // 报告无进展：重试本片，不能当成功推进。
+                            written != null && written <= offset -> Unit
+                            else -> {
+                                offset = written ?: end
+                                acked = true
+                                break
+                            }
+                        }
                     }
                     val written = parseOtaWritten(text)
                     if (written != null && written in 0 until offset) {

@@ -42,10 +42,10 @@ class PlaybackCaptureSource(
 
     override val sampleRate: Int = SAMPLE_RATE
 
-    private var record: AudioRecord? = null
+    @Volatile private var record: AudioRecord? = null
     private var interleaved = ShortArray(windowSize * CHANNELS)
     private var callbackRegistered = false
-    private var closing = false
+    @Volatile private var closing = false
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {

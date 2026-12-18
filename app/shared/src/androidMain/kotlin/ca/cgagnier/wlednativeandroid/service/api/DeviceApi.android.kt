@@ -22,7 +22,19 @@ operator fun DeviceApiFactory.Companion.invoke(
     json: Json = defaultJson,
 ): DeviceApiFactory = DeviceApiFactory(createHttpClient(okHttpClient, json))
 
-actual fun freshDeviceHttpClient(): HttpClient? =
-    // No shared pool/cache: first contact must not reuse a dead
-    // pre-reboot connection to the same address.
-    DeviceApiFactory.createHttpClient(OkHttpClient.Builder().build())
+/**
+ * Dedicated client for first-contact probes. A single instance is
+ * reused (creating an OkHttpClient per probe leaked dispatcher
+ * threads/pools — restart probing runs every 800 ms); evicting the
+ * pool before each use still forces a brand-new connection, so a
+ * dead pre-reboot socket to the same address is never reused.
+ */
+private object FreshProbeClient {
+    val okHttp: OkHttpClient = OkHttpClient.Builder().build()
+    val ktor: HttpClient = DeviceApiFactory.createHttpClient(okHttp)
+}
+
+actual fun freshDeviceHttpClient(): HttpClient? {
+    FreshProbeClient.okHttp.connectionPool.evictAll()
+    return FreshProbeClient.ktor
+}

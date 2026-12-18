@@ -27,6 +27,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 private const val UPLOAD_TIMEOUT_SECONDS = 180L
+
+/** 固件 0.1.100 的 VERSION；此前版本 OTA 兼容性校验误拒所有固件。 */
+private const val LEGACY_VALIDATION_BUG_FIXED_BUILD_ID = 2607220
 private const val UPLOAD_ATTEMPTS = 3
 private const val UPLOAD_RETRY_DELAY_MS = 3000L
 
@@ -262,6 +265,10 @@ class FirmwareUpdateViewModel(
                 // Chunked OTA when firmware supports it (per-chunk ack/retry
                 // inside, one pass); legacy multipart is paced + retried whole.
                 val chunked = device.stateInfo?.info?.otaChunk == 1
+                // 兼容性校验默认开启（与 iOS 共用路径一致）；仅 0.1.100 之前
+                // 校验本身有 bug、会误拒所有 OTA 的旧固件才跳过，否则升不上去。
+                val currentBuildId = device.stateInfo?.info?.buildId ?: 0
+                val skipValidation = currentBuildId in 1 until LEGACY_VALIDATION_BUG_FIXED_BUILD_ID
                 val attempts = if (chunked) 1 else UPLOAD_ATTEMPTS
                 for (attempt in 1..attempts) {
                     _state.update {
@@ -305,14 +312,14 @@ class FirmwareUpdateViewModel(
                                     api.updateDeviceChunked(
                                         bytes,
                                         release.file.substringAfterLast('/'),
-                                        skipValidation = true,
+                                        skipValidation = skipValidation,
                                         onProgress = onUploadProgress,
                                     )
                                 } else {
                                     api.updateDevice(
                                         bytes,
                                         release.file.substringAfterLast('/'),
-                                        skipValidation = true,
+                                        skipValidation = skipValidation,
                                         onProgress = onUploadProgress,
                                     )
                                 }
