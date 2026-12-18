@@ -465,8 +465,13 @@ inline bool tryOtaStopOnce(uint32_t lockTimeoutMs, bool requireFreshConfirm = fa
     prevState = s.otaBleState;
     const bool watchdogRetain = !requireFreshConfirm && s.otaSuppressed
       && prevState == OTA_BLE_STOPPED;
-    if (s.otaStopLockMisses < 0xFFFF) s.otaStopLockMisses++;
-    if (watchdogRetain) s.otaStopRetryAt = millis() + 200;
+    if (watchdogRetain) {
+      // Counted here only: this path returns before the
+      // accounting section, which counts every other lock
+      // failure exactly once (no double count).
+      if (s.otaStopLockMisses < 0xFFFF) s.otaStopLockMisses++;
+      s.otaStopRetryAt = millis() + 200;
+    }
     portEXIT_CRITICAL(&s.mux);
     if (watchdogRetain) {
       // Watchdog re-check could not get the mutex (someone else is

@@ -65,10 +65,19 @@ void handleOTAData(AsyncWebServerRequest *request, size_t index, uint8_t *data, 
  * competing with AsyncTCP + flash writes starve the upload until the
  * client times out.
  */
+#ifdef WLED_DISABLE_OTA
+// No OTA endpoints are registered in this build, so no upload or
+// deferred cleanup can ever be pending. Inline stubs keep callers
+// (wled.cpp main loop) free of conditional-compilation branches
+// and of any dependency on ota_update.cpp definitions.
+inline bool otaUploadInProgress() { return false; }
+inline void otaHousekeeping() {}
+#else
 bool otaUploadInProgress();
 
 /** Abort a stale chunked OTA session (no chunk for 60 s). Call from loop(). */
 void otaHousekeeping();
+#endif
 
 /**
  * True while a multipart OTA context detached by a disconnect
@@ -76,7 +85,11 @@ void otaHousekeeping();
  * it. The main loop stays in its OTA-parked branch until drained,
  * even if the upload itself never set the in-progress flag.
  */
+#ifdef WLED_DISABLE_OTA
+inline bool otaDeferredCleanupPending() { return false; }
+#else
 bool otaDeferredCleanupPending();
+#endif
 
 #if defined(ARDUINO_ARCH_ESP32) && !defined(WLED_DISABLE_OTA)
 /**
