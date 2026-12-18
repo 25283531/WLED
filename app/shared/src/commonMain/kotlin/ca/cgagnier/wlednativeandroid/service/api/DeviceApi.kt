@@ -32,6 +32,7 @@ import kotlinx.serialization.json.Json
 import okio.Buffer
 import okio.FileSystem
 import okio.Path
+import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import ca.cgagnier.wlednativeandroid.shared.fileSystem as defaultFileSystem
 
@@ -296,38 +297,51 @@ class KtorDeviceApi(
                         )
                     }
                     val text = response.bodyAsText()
-                    if (response.status.isSuccess()) {
-                        // Device reports its written offset; trust it over ours
-                        // so a lost ack resyncs instead of corrupting the image.
-                        val written = parseOtaWritten(text)
-                        when {
-                            // 设备报告的偏移超过本片末尾 = 协议异常，
-                            // 不能快进跳过从未发送的字节。
-                            written != null && written > end -> {
-                                runCatching { postOtaControl("ota/abort") }
-                                return ApiResponse(
-                                    code = response.status.value,
-                                    errorBody = "offset mismatch: device has $written bytes, sent up to $end",
-                                )
-                            }
-                            // 报告无进展：重试本片，不能当成功推进。
-                            written != null && written <= offset -> Unit
-                            else -> {
-                                offset = written ?: end
-                                acked = true
-                                break
-                            }
-                        }
-                    }
+                    // Device reports its written offset in both the success
+                    // ack ("OK written=N") and the offset-mismatch error
+                    // ("device has N bytes"); unify resync over both.
+                    // Trust it over ours so a lost ack / partial write
+                    // resyncs instead of corrupting the image: the device
+                    // may be behind us (lost chunk) or ahead of us but
+                    // short of this chunk's end (connection dropped after
+                    // a partial write, retry then mismatches).
                     val written = parseOtaWritten(text)
-                    if (written != null && written in 0 until offset) {
-                        offset = written // device lost a chunk; resend from there
-                        acked = true
-                        break
+                    when {
+                        // 设备报告的偏移超过本片末尾 = 协议异常，
+                        // 不能快进跳过从未发送的字节。409 而非透传
+                        // 成功响应的 200，避免上层误报升级成功。
+                        written != null && written > end -> {
+                            runCatching { postOtaControl("ota/abort") }
+                            return ApiResponse(
+                                code = HTTP_CONFLICT,
+                                errorBody = "offset mismatch: device has $written bytes, sent up to $end",
+                            )
+                        }
+                        // 本片范围内且与当前偏移不同：按设备实际偏移
+                        // 重新同步（落后补发、部分写入后从断点续发）。
+                        written != null && written in 0..end && written != offset -> {
+                            offset = written
+                            acked = true
+                            break
+                        }
+                        // 其余情况重试本片：报告无进展（written == offset）、
+                        // 成功 ack 缺 written（固件正常 ack 恒带偏移，
+                        // 缺失不能默认本片已写完；重试靠设备端重复片
+                        // 识别/偏移失配安全收敛）、无偏移的错误响应。
+                        else -> Unit
                     }
                     if (attempt == OTA_CHUNK_ATTEMPTS) {
                         runCatching { postOtaControl("ota/abort") }
-                        return ApiResponse(code = response.status.value, errorBody = text)
+                        return if (response.status.isSuccess()) {
+                            // 成功响应却始终拿不到可信偏移：按冲突失败，
+                            // 不能把 200 透传给上层误报成功。
+                            ApiResponse(
+                                code = HTTP_CONFLICT,
+                                errorBody = "chunk ack missing written offset at $offset: $text",
+                            )
+                        } else {
+                            ApiResponse(code = response.status.value, errorBody = text)
+                        }
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
@@ -498,6 +512,7 @@ class KtorDeviceApi(
         const val FILE_FIELD_NAME = "file"
 
         /** Chunked OTA: 16 KB per acked chunk, per-chunk retry. */
+        const val HTTP_CONFLICT = 409
         const val OTA_CHUNK_BYTES = 16 * 1024
         const val OTA_CHUNK_ATTEMPTS = 5
         const val OTA_CHUNK_RETRY_DELAY_MS = 1_000L
@@ -537,6 +552,40 @@ expect fun freshDeviceHttpClient(): HttpClient?
 class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
 
     /**
+     * `HttpClient.config {}` mints a new child client (own coroutine
+     * scope) on every call; restart probing creates an API every
+     * 800 ms, so uncached children accumulate unclosed. Cache the
+     * timeout-configured children per timeout value and reuse them —
+     * they share the parent engine/pool, and the factory is a
+     * singleton, so the cache is bounded by the distinct timeouts
+     * callers use. Immutable-map swap via @Volatile: a lost race only
+     * leaks the one losing child, never corrupts the cache.
+     */
+    @Volatile
+    private var defaultTimeoutClients: Map<Long, HttpClient> = emptyMap()
+
+    @Volatile
+    private var freshTimeoutClients: Map<Long, HttpClient> = emptyMap()
+
+    private fun withTimeout(
+        client: HttpClient,
+        timeoutMillis: Long,
+        cache: Map<Long, HttpClient>,
+        store: (Map<Long, HttpClient>) -> Unit,
+    ): HttpClient {
+        cache[timeoutMillis]?.let { return it }
+        val created = client.config {
+            install(HttpTimeout) {
+                requestTimeoutMillis = timeoutMillis
+                connectTimeoutMillis = timeoutMillis
+                socketTimeoutMillis = timeoutMillis
+            }
+        }
+        store(cache + (timeoutMillis to created))
+        return created
+    }
+
+    /**
      * Create a new DeviceApi instance from a device address.
      *
      * @param address The address of a device to create the API for.
@@ -564,22 +613,18 @@ class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
      */
     fun create(address: String, timeout: Long, freshConnection: Boolean = false): DeviceApi {
         val timeoutMillis = timeout * MILLIS_PER_SECOND
-        fun withTimeout(client: HttpClient) = client.config {
-            install(HttpTimeout) {
-                requestTimeoutMillis = timeoutMillis
-                connectTimeoutMillis = timeoutMillis
-                socketTimeoutMillis = timeoutMillis
-            }
+        val fallback = withTimeout(defaultHttpClient, timeoutMillis, defaultTimeoutClients) {
+            defaultTimeoutClients = it
         }
         val fresh = if (freshConnection) freshDeviceHttpClient() else null
         return if (fresh != null) {
             KtorDeviceApi(
                 normalizeAddress(address),
-                withTimeout(fresh),
-                fallbackHttpClient = withTimeout(defaultHttpClient),
+                withTimeout(fresh, timeoutMillis, freshTimeoutClients) { freshTimeoutClients = it },
+                fallbackHttpClient = fallback,
             )
         } else {
-            KtorDeviceApi(normalizeAddress(address), withTimeout(defaultHttpClient))
+            KtorDeviceApi(normalizeAddress(address), fallback)
         }
     }
 

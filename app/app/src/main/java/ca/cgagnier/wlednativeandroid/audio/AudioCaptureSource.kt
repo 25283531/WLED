@@ -23,6 +23,13 @@ interface AudioCaptureSource {
     /** @return 实际读到的样本数；<= 0 表示采集已失败 */
     fun readMono(out: ShortArray): Int
 
+    /**
+     * 只停录音、解除 [readMono] 的阻塞，不释放底层资源。
+     * 调用方应先 requestStop、等采集线程退出，再 [stop] 释放，
+     * 避免 release 与正在执行的 read 并发。
+     */
+    fun requestStop()
+
     fun stop()
 }
 
@@ -114,15 +121,23 @@ class PlaybackCaptureSource(
         return frames
     }
 
+    override fun requestStop() {
+        // 只停录音让阻塞中的 read 返回，不 release、不碰投影；
+        // 释放等采集线程退出后由 stop() 做。
+        record?.let { recorder -> runCatching { recorder.stop() } }
+    }
+
     override fun stop() {
-        val hadRecord = record != null
-        record?.let { recorder ->
-            runCatching { recorder.stop() }
-            recorder.release()
-        }
+        // 先摘引用再释放：重复 stop 不会二次 release，
+        // 迟到的 readMono 也只会看到 null。
+        val recorder = record
         record = null
+        recorder?.let {
+            runCatching { it.stop() }
+            it.release()
+        }
         // 没有真正开始过就不要碰 MediaProjection，否则 start() 里的清理会把授权直接作废
-        if (hadRecord || callbackRegistered) releaseProjection()
+        if (recorder != null || callbackRegistered) releaseProjection()
     }
 
     private fun releaseProjection() {

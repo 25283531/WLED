@@ -16,12 +16,15 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -145,6 +148,10 @@ class FirmwareUpdateViewModel(
 
     private var checkJob: Job? = null
     private var updateJob: Job? = null
+
+    /** 探活单飞：同一设备+目标版本同时只发一个 /json/info，其余等待共享结果。 */
+    private val probeMutex = Mutex()
+    private var probeInFlight: Pair<String, CompletableDeferred<Boolean>>? = null
 
     fun check(device: DeviceWithState?) {
         if (device == null) {
@@ -449,8 +456,44 @@ class FirmwareUpdateViewModel(
             ?.firstOrNull { it.device.macAddress == device.device.macAddress }
             ?: device
 
-    /** 单次短超时查询设备是否已运行目标版本（vid 与版本串任一命中）。 */
+    /**
+     * 单次短超时查询设备是否已运行目标版本（vid 与版本串任一命中）。
+     *
+     * 交错探活每 800ms 启动一个、单次最长 3 秒，不做单飞会同时挂
+     * 数个请求并反复 evictAll 共享连接池；同一设备+目标版本合并为
+     * 一个在途请求，后来者共享其结果（键不同则各自探，不串结果）。
+     */
     private suspend fun isDeviceOnRelease(device: DeviceWithState, release: FirmwareRelease): Boolean {
+        val key = "${device.device.macAddress}:${release.versionCode}:${release.version}"
+        val (deferred, owner) = probeMutex.withLock {
+            val inFlight = probeInFlight
+            if (inFlight != null && inFlight.first == key) {
+                inFlight.second to false
+            } else if (inFlight == null) {
+                CompletableDeferred<Boolean>().also { probeInFlight = key to it } to true
+            } else {
+                // 别的设备/版本的探活在途：不共享、不排队，直接探自己的。
+                null to false
+            }
+        }
+        if (deferred == null) return probeDeviceOnRelease(device, release)
+        if (!owner) return deferred.await()
+        try {
+            val result = probeDeviceOnRelease(device, release)
+            deferred.complete(result)
+            return result
+        } finally {
+            // 取消/异常也必须放行等待者并清在途标记，否则后续探活全挂死。
+            deferred.complete(false)
+            withContext(NonCancellable) {
+                probeMutex.withLock {
+                    if (probeInFlight?.second === deferred) probeInFlight = null
+                }
+            }
+        }
+    }
+
+    private suspend fun probeDeviceOnRelease(device: DeviceWithState, release: FirmwareRelease): Boolean {
         // 硬超时封顶：共用 OkHttp 客户端的连接/读超时是 30 秒，
         // 不能只指望 Ktor 的 HttpTimeout 配置在预配置引擎上生效。
         val info = withTimeoutOrNull(INFO_POLL_HARD_TIMEOUT_MS) {

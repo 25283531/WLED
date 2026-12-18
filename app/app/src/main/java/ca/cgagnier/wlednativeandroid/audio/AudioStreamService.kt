@@ -259,8 +259,20 @@ class AudioStreamService : Service() {
 
     private fun stopSession(session: Session) {
         session.running = false
+        // 先停录音解除 read 阻塞，等采集线程退出后再 release：
+        // @Volatile 只保证引用可见，不保证 release 不与 read 并发。
+        runCatching { session.source.requestStop() }
+        val thread = session.thread
+        if (thread != null && thread !== Thread.currentThread()) {
+            thread.interrupt()
+            runCatching { thread.join(CAPTURE_JOIN_TIMEOUT_MS) }
+            if (thread.isAlive) {
+                // 线程迟迟不退仍要释放，否则投影/录音资源永久占用；
+                // 此时 read 已被 stop 打断过，残余风险靠日志定位。
+                logger.w { "capture thread did not exit within ${CAPTURE_JOIN_TIMEOUT_MS}ms" }
+            }
+        }
         runCatching { session.source.stop() }
-        session.thread?.interrupt()
         session.transport.stop()
     }
 
@@ -423,6 +435,9 @@ class AudioStreamService : Service() {
         private const val UNREACHABLE_MS = 5_000L
         private const val MAX_READ_FAILURES = 3
         private const val READ_RETRY_MS = 20L
+
+        /** 停录音后等采集线程退出的上限（一帧约 23ms，留足余量且不长时间卡主线程）。 */
+        private const val CAPTURE_JOIN_TIMEOUT_MS = 500L
 
         /** 用户点「开始发送」后启动；结果码与数据来自 `createScreenCaptureIntent()`。 */
         fun start(
