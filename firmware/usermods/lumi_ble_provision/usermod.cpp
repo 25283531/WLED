@@ -1,4 +1,5 @@
 #include "wled.h"
+#include "lumi_log.h"
 
 #if defined(LUMI_BLE_PROVISIONING) && defined(ARDUINO_ARCH_ESP32)
 
@@ -146,10 +147,10 @@ void ensureStaInterfaceForScan() {
   // ESP32, so enable AP+STA before starting a scan.
   const wifi_mode_t mode = WiFi.getMode();
   if (mode == WIFI_AP) {
-    Serial.printf("[LumiBLE] scan: switching WIFI_AP -> WIFI_AP_STA\n");
+    lumiLogf("[LumiBLE] scan: switching WIFI_AP -> WIFI_AP_STA\n");
     WiFi.mode(WIFI_AP_STA);
   } else if (mode == WIFI_MODE_NULL) {
-    Serial.printf("[LumiBLE] scan: switching WIFI_MODE_NULL -> WIFI_STA\n");
+    lumiLogf("[LumiBLE] scan: switching WIFI_MODE_NULL -> WIFI_STA\n");
     WiFi.mode(WIFI_STA);
   }
 }
@@ -226,7 +227,7 @@ void startWifiScan(const char* reason) {
   scanInProgress = started != WIFI_SCAN_FAILED;
   scanStartedAt = millis();
   lastScanAttemptAt = scanStartedAt;
-  Serial.printf("[LumiBLE] scan started (%s, mode=%d, result=%d)\n",
+  lumiLogf("[LumiBLE] scan started (%s, mode=%d, result=%d)\n",
                 reason, static_cast<int>(WiFi.getMode()), static_cast<int>(started));
 }
 
@@ -244,7 +245,7 @@ void pollWifiScan() {
     // at the driver level and clear Arduino scan state so the next
     // attempt starts clean. This poll itself never blocks.
     if (millis() - scanStartedAt > SCAN_TIMEOUT_MS + 2000) {
-      Serial.printf("[LumiBLE] scan stuck RUNNING for %u ms, forcing scan stop/delete\n",
+      lumiLogf("[LumiBLE] scan stuck RUNNING for %u ms, forcing scan stop/delete\n",
                     static_cast<unsigned>(millis() - scanStartedAt));
 #if defined(ARDUINO_ARCH_ESP32)
       esp_wifi_scan_stop();
@@ -258,7 +259,7 @@ void pollWifiScan() {
   scanInProgress = false;
   const uint32_t elapsed = millis() - scanStartedAt;
   if (count == WIFI_SCAN_FAILED) {
-    Serial.printf("[LumiBLE] scan failed after %u ms (cache=%u)\n",
+    lumiLogf("[LumiBLE] scan failed after %u ms (cache=%u)\n",
                   static_cast<unsigned>(elapsed),
                   static_cast<unsigned>(scanCache.size()));
     return;
@@ -287,7 +288,7 @@ void pollWifiScan() {
   scanCache = candidates;
   scanCacheAt = millis();
   scanCacheValid = true;
-  Serial.printf("[LumiBLE] scan complete in %u ms: %d network(s), cached %u\n",
+  lumiLogf("[LumiBLE] scan complete in %u ms: %d network(s), cached %u\n",
                 static_cast<unsigned>(elapsed), static_cast<int>(count),
                 static_cast<unsigned>(scanCache.size()));
 }
@@ -307,7 +308,7 @@ void sendCachedNetworks() {
   // One notification carries the whole list (payload capped at 228
   // bytes for a 247-byte ATT MTU); log what went out so a missing
   // list in the app can be split into "not sent" vs "not parsed".
-  Serial.printf("[LumiBLE] networks result sent: %u network(s), %u payload byte(s), 1 packet\n",
+  lumiLogf("[LumiBLE] networks result sent: %u network(s), %u payload byte(s), 1 packet\n",
                 static_cast<unsigned>(sent),
                 static_cast<unsigned>(payload.size()));
   sendRpcResult(CMD_GET_WIFI_NETWORKS, payload);
@@ -316,7 +317,7 @@ void sendCachedNetworks() {
 void handleWifiScan() {
   pollWifiScan();
   const uint32_t cacheAge = scanCacheValid ? millis() - scanCacheAt : 0;
-  Serial.printf("[LumiBLE] networks requested (scanComplete=%d, cache=%u, cacheAge=%u ms, scanning=%d)\n",
+  lumiLogf("[LumiBLE] networks requested (scanComplete=%d, cache=%u, cacheAge=%u ms, scanning=%d)\n",
                 static_cast<int>(WiFi.scanComplete()),
                 static_cast<unsigned>(scanCache.size()),
                 static_cast<unsigned>(cacheAge),
@@ -331,7 +332,7 @@ void handleWifiScan() {
   // No usable cache yet: make sure a scan is running and return an
   // empty result; the app retries until the cache is populated.
   if (!scanInProgress) startWifiScan("networks requested");
-  Serial.printf("[LumiBLE] networks result sent: 0 network(s), 0 payload byte(s), 1 packet (no cache yet)\n");
+  lumiLogf("[LumiBLE] networks result sent: 0 network(s), 0 payload byte(s), 1 packet (no cache yet)\n");
   sendRpcResult(CMD_GET_WIFI_NETWORKS);
 }
 // AI: end
@@ -365,7 +366,7 @@ bool applyWifiCredentials(const std::vector<uint8_t>& payload) {
   multiWiFi[0].staticGW = (uint32_t)0U;
   multiWiFi[0].staticSN = (uint32_t)0x00FFFFFF;
 
-  Serial.printf("[LumiBLE] provisioning credentials received for SSID \"%s\"\n", ssid.c_str());
+  lumiLogf("[LumiBLE] provisioning credentials received for SSID \"%s\"\n", ssid.c_str());
   setCoexPreference(true);
   lastProvisionWifiStatus = -1;
   configNeedsWrite = true;
@@ -380,13 +381,13 @@ bool applyWifiCredentials(const std::vector<uint8_t>& payload) {
 
 void handleCommand(const uint8_t* packet, size_t length) {
   if (length < 11 || memcmp(packet, "IMPROV", 6) != 0 || packet[6] != 0x01) {
-    Serial.printf("[LumiBLE] command rejected: bad header (len=%u)\n",
+    lumiLogf("[LumiBLE] command rejected: bad header (len=%u)\n",
                   static_cast<unsigned>(length));
     setError(ERROR_BAD_COMMAND);
     return;
   }
   if (packet[7] != PACKET_RPC_COMMAND) {
-    Serial.printf("[LumiBLE] command rejected: packet type 0x%02x is not RPC command\n",
+    lumiLogf("[LumiBLE] command rejected: packet type 0x%02x is not RPC command\n",
                   packet[7]);
     setError(ERROR_BAD_COMMAND);
     return;
@@ -394,7 +395,7 @@ void handleCommand(const uint8_t* packet, size_t length) {
 
   const uint8_t packetPayloadLength = packet[8];
   if (length < static_cast<size_t>(10 + packetPayloadLength)) {
-    Serial.printf("[LumiBLE] command rejected: truncated packet (len=%u, payload=%u)\n",
+    lumiLogf("[LumiBLE] command rejected: truncated packet (len=%u, payload=%u)\n",
                   static_cast<unsigned>(length), packetPayloadLength);
     setError(ERROR_BAD_COMMAND);
     return;
@@ -402,12 +403,12 @@ void handleCommand(const uint8_t* packet, size_t length) {
   uint8_t checksum = 0;
   for (size_t i = 6; i < static_cast<size_t>(9 + packetPayloadLength); ++i) checksum += packet[i];
   if (checksum != packet[9 + packetPayloadLength]) {
-    Serial.printf("[LumiBLE] command rejected: bad checksum\n");
+    lumiLogf("[LumiBLE] command rejected: bad checksum\n");
     setError(ERROR_BAD_CHECKSUM);
     return;
   }
   if (packetPayloadLength < 2 || length < static_cast<size_t>(10 + packetPayloadLength)) {
-    Serial.printf("[LumiBLE] command rejected: payload too short (%u)\n",
+    lumiLogf("[LumiBLE] command rejected: payload too short (%u)\n",
                   packetPayloadLength);
     setError(ERROR_BAD_COMMAND);
     return;
@@ -415,10 +416,10 @@ void handleCommand(const uint8_t* packet, size_t length) {
 
   const uint8_t command = packet[9];
   const uint8_t commandDataLength = packet[10];
-  Serial.printf("[LumiBLE] command 0x%02x received (data len=%u)\n",
+  lumiLogf("[LumiBLE] command 0x%02x received (data len=%u)\n",
                 command, commandDataLength);
   if (commandDataLength > packetPayloadLength - 2) {
-    Serial.printf("[LumiBLE] command rejected: data length overruns payload\n");
+    lumiLogf("[LumiBLE] command rejected: data length overruns payload\n");
     setError(ERROR_BAD_COMMAND);
     return;
   }
@@ -433,7 +434,7 @@ void handleCommand(const uint8_t* packet, size_t length) {
   if (currentState == STATE_PROVISIONED &&
       command != CMD_GET_IP && command != CMD_GET_CURRENT_STATE &&
       command != CMD_GET_DEVICE_INFO) {
-    Serial.printf("[LumiBLE] command 0x%02x ignored after provisioning succeeded\n", command);
+    lumiLogf("[LumiBLE] command 0x%02x ignored after provisioning succeeded\n", command);
     return;
   }
   // AI: end
@@ -472,7 +473,7 @@ void handleCommand(const uint8_t* packet, size_t length) {
       }
       break;
     default:
-      Serial.printf("[LumiBLE] command rejected: unknown command 0x%02x\n", command);
+      lumiLogf("[LumiBLE] command rejected: unknown command 0x%02x\n", command);
       setError(ERROR_UNKNOWN_COMMAND);
       break;
   }
@@ -484,7 +485,7 @@ class ProvisionCharacteristicCallbacks : public NimBLECharacteristicCallbacks {
     if (characteristic == nullptr) return;
     const NimBLEAttValue value = characteristic->getValue();
     const size_t length = std::min<size_t>(value.size(), pendingCommands[0].size());
-    Serial.printf("[LumiBLE] characteristic write received (len=%u)\n",
+    lumiLogf("[LumiBLE] characteristic write received (len=%u)\n",
                   static_cast<unsigned>(value.size()));
     if (length == 0) return;
     portENTER_CRITICAL(&commandMux);
@@ -505,7 +506,7 @@ class ProvisionCharacteristicCallbacks : public NimBLECharacteristicCallbacks {
 class ProvisionServerCallbacks : public NimBLEServerCallbacks {
  public:
   void onConnect(NimBLEServer* server, NimBLEConnInfo& connInfo) override {
-    Serial.printf("[LumiBLE] BLE client connected\n");
+    lumiLogf("[LumiBLE] BLE client connected\n");
     // Ask loop() to (re)scan so results are cached before the app
     // requests them; callbacks must not drive Wi-Fi directly.
     scanRefreshRequested = true;
@@ -514,7 +515,7 @@ class ProvisionServerCallbacks : public NimBLEServerCallbacks {
   }
 
   void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int reason) override {
-    Serial.printf("[LumiBLE] BLE client disconnected (reason=%d)\n", reason);
+    lumiLogf("[LumiBLE] BLE client disconnected (reason=%d)\n", reason);
     if (currentState == STATE_PROVISIONED && !shutdownStarted) {
       shutdownStarted = true;
       shutdownStartedAt = millis();
@@ -542,7 +543,7 @@ void startBleProvisioning(const char* reason, bool neverExpires) {
   if (bleStarted) {
     windowNeverExpires = windowNeverExpires || neverExpires;
     bleStartedAt = millis();
-    Serial.printf("[LumiBLE] provisioning window extended (reason=%s, neverExpires=%d)\n",
+    lumiLogf("[LumiBLE] provisioning window extended (reason=%s, neverExpires=%d)\n",
                   reason, windowNeverExpires ? 1 : 0);
     return;
   }
@@ -566,7 +567,7 @@ void startBleProvisioning(const char* reason, bool neverExpires) {
     bleStartedAt = millis();
     scanCacheValid = false;
     startIndicator();
-    Serial.printf("[LumiBLE] BLE provisioning re-entered (reason=%s, neverExpires=%d)\n",
+    lumiLogf("[LumiBLE] BLE provisioning re-entered (reason=%s, neverExpires=%d)\n",
                   reason, neverExpires ? 1 : 0);
     return;
   }
@@ -585,7 +586,7 @@ void startBleProvisioning(const char* reason, bool neverExpires) {
   // initConnection()/initAP() calls do not drop it again.
   txPower = WIFI_POWER_19_5dBm;
   WiFi.setTxPower(WIFI_POWER_19_5dBm);
-  Serial.printf("[LumiBLE] WiFi TX power set to 19.5 dBm for provisioning\n");
+  lumiLogf("[LumiBLE] WiFi TX power set to 19.5 dBm for provisioning\n");
   // The fallback AP page and STA scan/connect share one radio with
   // BLE advertising; prefer Wi-Fi for the whole provisioning window
   // so web transfers do not collapse while BLE is advertising.
@@ -636,14 +637,14 @@ void startBleProvisioning(const char* reason, bool neverExpires) {
   bleInitialized = true;
   startIndicator();
   bleStartedAt = millis();
-  Serial.printf("[LumiBLE] BLE provisioning advertising as %s (reason=%s, neverExpires=%d)\n",
+  lumiLogf("[LumiBLE] BLE provisioning advertising as %s (reason=%s, neverExpires=%d)\n",
                 deviceName.c_str(), reason, neverExpires ? 1 : 0);
 }
 
 void stopBleProvisioning() {
   restoreIndicator();
   if (!bleStarted) return;
-  Serial.printf("[LumiBLE] stopping BLE provisioning (advertising off)\n");
+  lumiLogf("[LumiBLE] stopping BLE provisioning (advertising off)\n");
   setCoexPreference(false);
   NimBLEDevice::stopAdvertising();
   // Do NOT call NimBLEDevice::deinit(true) here: on ESP32-C3 with
@@ -679,7 +680,7 @@ void clearBootCount(const char* why) {
   bootCountCleared = true;
   if (readBootCount() != 0) {
     writeBootCount(0);
-    Serial.printf("[LumiBLE] power-cycle counter cleared (%s)\n", why);
+    lumiLogf("[LumiBLE] power-cycle counter cleared (%s)\n", why);
   }
 }
 
@@ -760,7 +761,7 @@ class LumiBleProvisionUsermod : public Usermod {
     // already assembled, so SW1/SW2 are unreachable.
     const uint8_t bootCount = readBootCount() + 1;
     writeBootCount(bootCount);
-    Serial.printf("[LumiBLE] boot count=%u storedWifi=%d\n",
+    lumiLogf("[LumiBLE] boot count=%u storedWifi=%d\n",
                   bootCount, hasStoredWifi() ? 1 : 0);
     if (!hasStoredWifi()) {
       // Unprovisioned product must stay discoverable until the
@@ -788,7 +789,7 @@ class LumiBleProvisionUsermod : public Usermod {
     // Free the radio for the OTA upload: BLE advertising/coexistence
     // on the single-radio C3 competes with the Wi-Fi transfer.
     if (init) {
-      Serial.println("[LumiBLE] OTA begin: stopping BLE advertising");
+      lumiLogf("[LumiBLE] OTA begin: stopping BLE advertising" "\n");
       stopBleProvisioning();
       setCoexPreference(true); // Wi-Fi preferred during upload
     }
@@ -798,7 +799,7 @@ class LumiBleProvisionUsermod : public Usermod {
     if (pendingTriggerReason != nullptr) {
       const char* reason = pendingTriggerReason;
       pendingTriggerReason = nullptr;
-      Serial.printf("[LumiBLE] provisioning requested (reason=%s)\n", reason);
+      lumiLogf("[LumiBLE] provisioning requested (reason=%s)\n", reason);
       startBleProvisioning(reason, !hasStoredWifi());
     }
     if (!bootCountCleared && millis() > 15000) {
@@ -830,11 +831,11 @@ class LumiBleProvisionUsermod : public Usermod {
       advertisingRestartPending = false;
       NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
       if (!shutdownStarted && advertising != nullptr && !advertising->isAdvertising()) {
-        Serial.printf("[LumiBLE] restarting BLE advertising (heap=%u maxAlloc=%u)\n",
+        lumiLogf("[LumiBLE] restarting BLE advertising (heap=%u maxAlloc=%u)\n",
                       static_cast<unsigned>(ESP.getFreeHeap()),
                       static_cast<unsigned>(ESP.getMaxAllocHeap()));
         advertising->start();
-        Serial.printf("[LumiBLE] BLE advertising restarted (heap=%u maxAlloc=%u)\n",
+        lumiLogf("[LumiBLE] BLE advertising restarted (heap=%u maxAlloc=%u)\n",
                       static_cast<unsigned>(ESP.getFreeHeap()),
                       static_cast<unsigned>(ESP.getMaxAllocHeap()));
       }
@@ -868,7 +869,7 @@ class LumiBleProvisionUsermod : public Usermod {
     // Stops with provisioning (bleStarted false) to avoid log spam.
     if (now - lastHeartbeatAt > 30000) {
       lastHeartbeatAt = now;
-      Serial.printf("[LumiBLE] heartbeat uptime=%us heap=%u maxAlloc=%u wifiMode=%d scanComplete=%d cache=%u scanning=%d provisionPending=%d bleClients=%d\n",
+      lumiLogf("[LumiBLE] heartbeat uptime=%us heap=%u maxAlloc=%u wifiMode=%d scanComplete=%d cache=%u scanning=%d provisionPending=%d bleClients=%d\n",
                     static_cast<unsigned>(now / 1000),
                     static_cast<unsigned>(ESP.getFreeHeap()),
                     static_cast<unsigned>(ESP.getMaxAllocHeap()),
@@ -884,10 +885,10 @@ class LumiBleProvisionUsermod : public Usermod {
       const int wifiStatus = static_cast<int>(WiFi.status());
       if (wifiStatus != lastProvisionWifiStatus) {
         lastProvisionWifiStatus = wifiStatus;
-        Serial.printf("[LumiBLE] provisioning: WiFi.status()=%d\n", wifiStatus);
+        lumiLogf("[LumiBLE] provisioning: WiFi.status()=%d\n", wifiStatus);
       }
       if (WLED_CONNECTED) {
-        Serial.printf("[LumiBLE] provisioning succeeded, IP %s\n",
+        lumiLogf("[LumiBLE] provisioning succeeded, IP %s\n",
                       WiFi.localIP().toString().c_str());
         setCoexPreference(false);
         provisionPending = false;
@@ -899,7 +900,7 @@ class LumiBleProvisionUsermod : public Usermod {
         shutdownStarted = true;
         shutdownStartedAt = now;
       } else if (now - provisioningStartedAt > PROVISION_TIMEOUT_MS) {
-        Serial.printf("[LumiBLE] provisioning timed out, WiFi.status()=%d\n",
+        lumiLogf("[LumiBLE] provisioning timed out, WiFi.status()=%d\n",
                       static_cast<int>(WiFi.status()));
         setCoexPreference(false);
         provisionPending = false;
@@ -918,7 +919,7 @@ class LumiBleProvisionUsermod : public Usermod {
         bleServer != nullptr &&
         bleServer->getConnectedCount() == 0 &&
         now - bleStartedAt > ADVERTISE_TIMEOUT_MS) {
-      Serial.printf("[LumiBLE] provisioning window timed out (reason=%s), closing\n",
+      lumiLogf("[LumiBLE] provisioning window timed out (reason=%s), closing\n",
                     windowReason);
       stopBleProvisioning();
     }

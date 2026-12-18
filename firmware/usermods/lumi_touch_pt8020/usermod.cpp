@@ -1,4 +1,5 @@
 #include "wled.h"
+#include "lumi_log.h"
 
 #if defined(LUMI_TOUCH_PT8020) && defined(ARDUINO_ARCH_ESP32)
 
@@ -100,7 +101,7 @@ void adjustBrightness(int delta) {
 }
 
 void pressAction(int8_t key) {
-  Serial.printf("[LumiTouch] press %s\n", keyName(key));
+  lumiLogf("[LumiTouch] press %s\n", keyName(key));
   switch (key) {
     case KEY_CENTER:
       // Power toggle is deferred to release so a 5 s hold can
@@ -156,12 +157,12 @@ class LumiTouchPt8020Usermod : public Usermod {
         // Normal boot: 4.5 s after power-on. Hot-plug later: 4.5 s after init.
         pollStartAt_ = (now < bootAt_ + CALIBRATION_MS) ? bootAt_ + CALIBRATION_MS
                                                         : now + CALIBRATION_MS;
-        Serial.printf("[LumiTouch] PT8020B initialized (addr 0x70, SDA=GPIO0 SCL=GPIO1, adaptive threshold=%u)\n",
+        lumiLogf("[LumiTouch] PT8020B initialized (addr 0x70, SDA=GPIO0 SCL=GPIO1, adaptive threshold=%u)\n",
                       ADAPTIVE_THRESHOLD);
       } else {
         if (!initFailureLogged_) {
           initFailureLogged_ = true;
-          Serial.println(F("[LumiTouch] PT8020B not responding, will retry"));
+          lumiLogf("[LumiTouch] PT8020B not responding, will retry" "\n");
         }
         nextInitAt_ = now + INIT_RETRY_MS;
       }
@@ -174,7 +175,7 @@ class LumiTouchPt8020Usermod : public Usermod {
     uint8_t bits = 0;
     if (!readKeyBits(bits)) {
       if (++readFailures_ >= MAX_READ_FAILURES) {
-        Serial.println(F("[LumiTouch] PT8020B read failures, re-initializing"));
+        lumiLogf("[LumiTouch] PT8020B read failures, re-initializing" "\n");
         initialized_ = false;
         initFailureLogged_ = false;
         nextInitAt_ = now + INIT_RETRY_MS;
@@ -198,7 +199,7 @@ class LumiTouchPt8020Usermod : public Usermod {
     }
 
     if (stableKey_ != KEY_NONE) {
-      Serial.printf("[LumiTouch] release %s\n", keyName(stableKey_));
+      lumiLogf("[LumiTouch] release %s\n", keyName(stableKey_));
       if (stableKey_ == KEY_CENTER && !centerLongFired_) {
         toggleOnOff();
         stateUpdated(CALL_MODE_BUTTON);
@@ -216,7 +217,7 @@ class LumiTouchPt8020Usermod : public Usermod {
     if (stableKey_ == KEY_CENTER) {
       if (!centerLongFired_ && now - pressedAt_ >= CENTER_LONG_MS) {
         centerLongFired_ = true;
-        Serial.println(F("[LumiTouch] center held 5s, requesting BLE provisioning"));
+        lumiLogf("[LumiTouch] center held 5s, requesting BLE provisioning" "\n");
         ::lumiRequestProvisioning("touch-long-press");
       }
       return;
