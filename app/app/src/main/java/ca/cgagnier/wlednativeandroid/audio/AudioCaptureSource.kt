@@ -37,6 +37,11 @@ interface AudioCaptureSource {
 /**
  * 内录其他 App 的媒体声音（Android 10+）。
  *
+ * 一次性实例：[start] 只能调用一次，停止（[requestStop]/[stop]）后不得再次
+ * [start]——持有的 MediaProjection 一旦 stop 不可复用（Android 14+ 每次
+ * 投影会话都要重新授权），重置标志也不能让它恢复有效。重新采集必须取得
+ * 新的 MediaProjection 并新建本类实例。
+ *
  * `AudioPlaybackCaptureConfiguration` 只接受 `USAGE_MEDIA` / `USAGE_GAME` 等媒体用途，
  * 声明 `allowAudioPlaybackCapture=false` 的 App 不会报错，只会输出静音 ——
  * 静音与否交给用户在界面上判断，不再做自动降级。
@@ -59,9 +64,12 @@ class PlaybackCaptureSource(
 
     /**
      * 永久停止标志：requestStop/stop 置 true 后不再恢复，
-     * 已排队的迟到 onStop 回调据此被吞掉。只有 [start] 重新开始时清零。
+     * 已排队的迟到 onStop 回调据此被吞掉。一次性实例不重置。
      */
     @Volatile private var closing = false
+
+    /** 是否已调用过 [start]：一次性实例，第二次 start 直接拒绝。 */
+    @Volatile private var started = false
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -70,9 +78,10 @@ class PlaybackCaptureSource(
     }
 
     override fun start(): Boolean {
-        stop()
-        closing = false
-        projectionReleased = false
+        // 一次性实例：已 start 过、或已 requestStop/stop 的实例拒绝再 start，
+        // 已停止的 MediaProjection 重置标志也恢复不了。重新采集新建实例。
+        if (started || closing) return false
+        started = true
         val configuration = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)

@@ -100,8 +100,7 @@ class AudioStreamService : Service() {
     }
 
     override fun onDestroy() {
-        session?.let { stopSession(it) }
-        session = null
+        stopCurrentSession()
         if (_state.value !is AudioStreamState.Failed) {
             _state.value = AudioStreamState.Idle
         }
@@ -136,6 +135,10 @@ class AudioStreamService : Service() {
             failAndStop(AudioStreamState.Failed.Failure.PERMISSION, transportType, host)
             return
         }
+        // 授权结果已取得、参数校验已过：先停旧会话（同步停旧投影+旧 transport），
+        // 再取新投影、启新 transport，整个会话资源严格串行、不重叠。
+        // 旧采集线程清理仍可能在后台（pendingCleanups 计数留痕，不拦截）。
+        stopCurrentSession()
         val projection = try {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             manager.getMediaProjection(resultCode, resultData)
@@ -169,11 +172,15 @@ class AudioStreamService : Service() {
         AudioTransportType.UDP -> UdpAudioTransport(host)
     }
 
-    private fun startSession(host: String, transport: AudioTransport, source: AudioCaptureSource) {
-        // stopSession 同步释放旧投影后才启动新投影，生命周期不重叠；
-        // 旧采集线程清理可能仍在后台，计数留痕便于定位线程不退出。
+    /** 停当前会话并摘除引用；旧投影与旧 transport 在此同步停止。 */
+    private fun stopCurrentSession() {
         session?.let { stopSession(it) }
         session = null
+    }
+
+    private fun startSession(host: String, transport: AudioTransport, source: AudioCaptureSource) {
+        // 旧会话已在 handleStart 取新投影前停掉，这里只剩旧采集线程
+        // 后台清理可能未收尾，计数留痕便于定位线程不退出。
         val pending = pendingCleanups.get()
         if (pending > 0) {
             logger.w { "starting new session with $pending capture cleanup(s) still pending" }
@@ -326,8 +333,7 @@ class AudioStreamService : Service() {
     }
 
     private fun stopEverything(userInitiated: Boolean) {
-        session?.let { stopSession(it) }
-        session = null
+        stopCurrentSession()
         NotificationManagerCompat.from(this).cancel(NOTIFICATION_ONGOING)
         if (foregroundStarted) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -344,8 +350,7 @@ class AudioStreamService : Service() {
         host: String? = null,
     ) {
         logger.e { "audio stream failed: $failure (transport=$transport)" }
-        session?.let { stopSession(it) }
-        session = null
+        stopCurrentSession()
         NotificationManagerCompat.from(this).cancel(NOTIFICATION_ONGOING)
         if (foregroundStarted) {
             stopForeground(STOP_FOREGROUND_REMOVE)
