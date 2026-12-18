@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>光屿 G01 网页刷机（带日志）</title>
+<style>
+  body { font-family: system-ui, "Microsoft YaHei", sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; line-height: 1.7; color: #222; }
+  h1 { font-size: 1.5rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.35em; border-radius: 4px; }
+  .warn { background: #fff7e6; border: 1px solid #f0c36d; border-radius: 8px; padding: 0.6rem 1rem; }
+  button { font-size: 1.05rem; padding: 0.6rem 1.4rem; border: 0; border-radius: 8px; background: #1677ff; color: #fff; cursor: pointer; }
+  button:disabled { background: #9db8d9; cursor: not-allowed; }
+  button.secondary { background: #555; font-size: 0.95rem; padding: 0.45rem 1rem; }
+  #log { background: #111; color: #d6ffd6; font-family: Consolas, monospace; font-size: 0.85rem; line-height: 1.5;
+         height: 360px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
+         border-radius: 8px; padding: 0.8rem; margin: 1rem 0; }
+  #progressWrap { background: #e8e8e8; border-radius: 6px; height: 18px; overflow: hidden; margin: 0.5rem 0; }
+  #progressBar { background: #1677ff; height: 100%; width: 0%; transition: width 0.2s; }
+  .row { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; margin: 0.8rem 0; }
+</style>
+</head>
+<body>
+<h1>光屿 G01 网页刷机（带日志）</h1>
+<p>固件版本：<code>WLED_0.1.110_ColorLamp-C3-G01</code>（ESP32-C3，357 颗灯，17×21 矩阵，限流 6000mA 已写入固件，Flash 模式 DIO）。</p>
+<p>请用电脑上的 <strong>Chrome 或 Edge</strong> 打开本页（手机浏览器和微信内置浏览器不支持串口）。刷机全过程日志会实时显示在下面黑框里。</p>
+
+<h2>接线</h2>
+<ul>
+  <li>主板通 <strong>12V</strong> 电（刷机全程都要通，刷机板不给主板供电）。</li>
+  <li>ESP-01 刷机板 <code>GND</code> → 主板 J3 的 1 脚（GND）</li>
+  <li>ESP-01 刷机板 <code>TXD</code> → 主板 J3 的 2 脚（主板 TX）</li>
+  <li>ESP-01 刷机板 <code>RXD</code> → 主板 J3 的 3 脚（主板 RX）</li>
+  <li>刷机板的 <code>3V3</code>、<code>RST</code>、<code>EN</code>、<code>IO0</code>、<code>IO2</code> 全部不接。</li>
+</ul>
+<p class="warn">注意：ESP-01 刷机板上标的 TXD/RXD 是 ESP-01 模块那一侧的脚名，板子内部已经交叉过一次，所以接主板时是 TXD 对 TX、RXD 对 RX，不要再交叉。普通 USB-TTL 线则相反，要交叉接。</p>
+
+<h2>刷机</h2>
+<ol>
+  <li>先关掉 PuTTY、串口助手等占用 COM 口的软件；下面的串口日志如果开着，也先断开。</li>
+  <li>按住主板 <strong>SW2（BOOT）</strong> 不放，点一下 <strong>SW1（复位）</strong> 并松开 SW1，过一两秒再松开 SW2，板子进入下载模式（串口不再刷屏）。</li>
+  <li>点「开始刷机」，在弹窗里选刷机板的串口（CH340 对应的 COM 口）。</li>
+  <li>看日志和进度条走完。默认 115200 慢速刷，约 2 分钟；CH340 加飞线在高速率下容易中途断流，不要图快。</li>
+  <li>日志显示刷机成功后，点一下 SW1 重启。板子会发出 <code>LumiIsle-AP</code> 热点，密码 <code>guang123</code>，连上后打开 <code>4.3.2.1</code> 配 Wi-Fi，或用手机 App 蓝牙初始化。</li>
+</ol>
+
+<div class="row">
+  <label>刷机速率
+    <select id="baud">
+      <option value="115200" selected>115200（稳，推荐）</option>
+      <option value="460800">460800（快，飞线可能断流）</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="eraseAll"> 全擦除（救砖、配置写坏时勾；会清掉已配的 Wi-Fi）</label>
+</div>
+<div class="row">
+  <button id="flashBtn">开始刷机</button>
+  <span id="status">就绪</span>
+</div>
+<div id="progressWrap"><div id="progressBar"></div></div>
+
+<h2>串口日志</h2>
+<p>刷机日志和刷完后的启动日志都显示在这里。刷完重启后点「看启动日志」，再点一下 SW1，就能看到 DIO 加载和 <code>Ada</code>，不用再开 PuTTY。注意：看日志和刷机不能同时占用串口，刷机前先断开日志。</p>
+<div class="row">
+  <button id="logBtn" class="secondary">看启动日志（115200）</button>
+  <button id="copyBtn" class="secondary">复制日志</button>
+  <button id="clearBtn" class="secondary">清空</button>
+</div>
+<div id="log"></div>
+
+<p>如果连接不上：先确认 12V 已通、SW2/SW1 按键顺序对了、串口不刷屏了，再换个 USB 口重试。日志里出现 <code>Invalid head of packet</code>，说明板子没进下载模式，串口还在吐启动日志，重新做一遍按键顺序。</p>
+
+<script type="module">
+import { ESPLoader, Transport } from "https://unpkg.com/esptool-js@0.7.1/bundle.js";
+
+const FILES = [
+  { path: "firmware/color_lamp_g01-bootloader.bin", address: 0x0 },
+  { path: "firmware/color_lamp_g01-partitions.bin", address: 0x8000 },
+  { path: "firmware/color_lamp_g01-boot_app0.bin", address: 0xe000 },
+  { path: "firmware/ColorLamp-C3-G01-ota.bin", address: 0x10000 },
+];
+
+const logEl = document.getElementById("log");
+const statusEl = document.getElementById("status");
+const barEl = document.getElementById("progressBar");
+const flashBtn = document.getElementById("flashBtn");
+const logBtn = document.getElementById("logBtn");
+
+function stamp() {
+  return new Date().toLocaleTimeString("zh-CN", { hour12: false });
+}
+function appendLog(text) {
+  logEl.textContent += text;
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function logLine(text = "") {
+  appendLog(`[${stamp()}] ${text}\n`);
+}
+const terminal = {
+  clean() {},
+  writeLine(data) { logLine(data); },
+  write(data) { appendLog(data); },
+};
+
+let logPort = null, logReader = null, logReading = false;
+
+async function stopSerialLog() {
+  logReading = false;
+  try { await logReader?.cancel(); } catch {}
+  try { logReader?.releaseLock(); } catch {}
+  try { await logPort?.close(); } catch {}
+  logPort = null; logReader = null;
+  logBtn.textContent = "看启动日志（115200）";
+}
+
+logBtn.addEventListener("click", async () => {
+  if (logPort) { await stopSerialLog(); logLine("串口日志已断开。"); return; }
+  if (!("serial" in navigator)) { logLine("当前浏览器不支持网页串口，请用电脑版 Chrome 或 Edge。"); return; }
+  try {
+    logPort = await navigator.serial.requestPort();
+    await logPort.open({ baudRate: 115200 });
+    await logPort.setSignals({ dataTerminalReady: false, requestToSend: false });
+    logBtn.textContent = "断开日志";
+    logLine("已连接串口 115200，点一下 SW1 看启动日志。");
+    logReading = true;
+    const decoder = new TextDecoder();
+    logReader = logPort.readable.getReader();
+    while (logReading) {
+      const { value, done } = await logReader.read();
+      if (done) break;
+      if (value) appendLog(decoder.decode(value, { stream: true }));
+    }
+  } catch (e) {
+    if (logReading) logLine("串口日志出错：" + e.message);
+  } finally {
+    if (logPort) await stopSerialLog();
+  }
+});
+
+document.getElementById("copyBtn").addEventListener("click", async () => {
+  await navigator.clipboard.writeText(logEl.textContent);
+  logLine("日志已复制。");
+});
+document.getElementById("clearBtn").addEventListener("click", () => { logEl.textContent = ""; });
+
+flashBtn.addEventListener("click", async () => {
+  if (!("serial" in navigator)) { logLine("当前浏览器不支持网页串口，请用电脑版 Chrome 或 Edge。"); return; }
+  if (logPort) { logLine("先断开串口日志再刷机，串口同一时间只能被一个功能占用。"); return; }
+  flashBtn.disabled = true;
+  barEl.style.width = "0%";
+  let transport = null;
+  try {
+    statusEl.textContent = "下载固件文件…";
+    const fileArray = [];
+    let totalBytes = 0;
+    for (const f of FILES) {
+      const resp = await fetch(f.path);
+      if (!resp.ok) throw new Error(`固件文件下载失败：${f.path}（HTTP ${resp.status}）`);
+      const data = new Uint8Array(await resp.arrayBuffer());
+      fileArray.push({ data, address: f.address });
+      totalBytes += data.length;
+      logLine(`已下载 ${f.path}，${data.length} 字节，写入地址 0x${f.address.toString(16)}`);
+    }
+
+    statusEl.textContent = "选择串口…";
+    const port = await navigator.serial.requestPort();
+    transport = new Transport(port, false);
+    const baudrate = parseInt(document.getElementById("baud").value, 10);
+    const esploader = new ESPLoader({ transport, baudrate, romBaudrate: 115200, terminal });
+
+    statusEl.textContent = "连接芯片…";
+    logLine("正在连接（板子须已用 SW2+SW1 进入下载模式）…");
+    const chipName = await esploader.main("no_reset");
+    logLine(`已连接芯片：${chipName}`);
+    if (!chipName.includes("ESP32-C3")) {
+      throw new Error(`芯片不是 ESP32-C3（识别为 ${chipName}），已中止，没有写入任何数据。`);
+    }
+
+    const eraseAll = document.getElementById("eraseAll").checked;
+    logLine(eraseAll ? "全擦除后写入…" : "写入（不全擦除，保留已有配置）…");
+    statusEl.textContent = "刷机中，不要断电、不要拔线…";
+    const doneBefore = [0];
+    for (let i = 1; i < fileArray.length; i++) doneBefore.push(doneBefore[i - 1] + fileArray[i - 1].data.length);
+    await esploader.writeFlash({
+      fileArray,
+      flashMode: "dio",
+      flashFreq: "40m",
+      flashSize: "4MB",
+      eraseAll,
+      compress: true,
+      reportProgress: (fileIndex, written, total) => {
+        const pct = Math.round(((doneBefore[fileIndex] + written) / totalBytes) * 100);
+        barEl.style.width = pct + "%";
+        statusEl.textContent = `刷机中 ${pct}%（第 ${fileIndex + 1}/${fileArray.length} 个文件）`;
+      },
+    });
+    barEl.style.width = "100%";
+    statusEl.textContent = "刷机成功";
+    logLine("刷机成功。点一下 SW1 重启，然后点「看启动日志」确认到 Ada；热点 LumiIsle-AP 密码 guang123。");
+  } catch (e) {
+    statusEl.textContent = "刷机失败，看日志";
+    logLine("刷机失败：" + e.message);
+    logLine("板子进下载模式不依赖固件，半刷也能重刷：确认按键顺序和接线后重试，速率保持 115200。");
+  } finally {
+    try { await transport?.disconnect(); } catch {}
+    flashBtn.disabled = false;
+  }
+});
+
+logLine("就绪。先按 SW2+SW1 进下载模式，再点「开始刷机」。");
+</script>
+</body>
+</html>
