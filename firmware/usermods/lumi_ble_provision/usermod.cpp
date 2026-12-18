@@ -84,12 +84,17 @@ bool windowNeverExpires = false;
 const char* windowReason = "unprovisioned";
 bool bootCountCleared = false;
 const char* pendingTriggerReason = nullptr;
-// LED blink feedback when a forced provisioning window opens, so a
-// user holding the touch key (or power-cycling) sees it worked.
-uint32_t blinkUntil = 0;
-uint32_t lastBlinkAt = 0;
-bool blinkPhase = false;
-byte blinkSavedBri = 0;
+// Provisioning light indicator: users have no TTL access, so the
+// lamp itself must show state -- breathing blue while the BLE
+// window is open, green 2.5 s on success, red 2.5 s on failure,
+// then the previous effect/brightness is restored.
+bool indActive = false;
+byte indSavedBri = 0;
+uint8_t indSavedMode = 0;
+uint32_t indSavedColor = 0;
+uint32_t indResultUntil = 0;
+uint32_t indResultColor = 0;
+uint32_t indLastAt = 0;
 bool provisionPending = false;
 bool shutdownStarted = false;
 uint8_t currentState = STATE_AUTHORIZED;
@@ -557,6 +562,7 @@ void startBleProvisioning(const char* reason, bool neverExpires) {
     bleStarted = true;
     bleStartedAt = millis();
     scanCacheValid = false;
+    startIndicator();
     Serial.printf("[LumiBLE] BLE provisioning re-entered (reason=%s, neverExpires=%d)\n",
                   reason, neverExpires ? 1 : 0);
     return;
@@ -625,12 +631,14 @@ void startBleProvisioning(const char* reason, bool neverExpires) {
 
   bleStarted = true;
   bleInitialized = true;
+  startIndicator();
   bleStartedAt = millis();
   Serial.printf("[LumiBLE] BLE provisioning advertising as %s (reason=%s, neverExpires=%d)\n",
                 deviceName.c_str(), reason, neverExpires ? 1 : 0);
 }
 
 void stopBleProvisioning() {
+  restoreIndicator();
   if (!bleStarted) return;
   Serial.printf("[LumiBLE] stopping BLE provisioning (advertising off)\n");
   setCoexPreference(false);
@@ -672,11 +680,62 @@ void clearBootCount(const char* why) {
   }
 }
 
-void startBlinkFeedback() {
-  blinkSavedBri = bri;
-  blinkUntil = millis() + 1500;
-  lastBlinkAt = 0;
-  blinkPhase = false;
+void startIndicator() {
+  if (indActive) return;
+  Segment& seg = strip.getMainSegment();
+  indSavedBri = bri;
+  indSavedMode = seg.mode;
+  indSavedColor = seg.colors[0];
+  indActive = true;
+  indResultUntil = 0;
+  indLastAt = 0;
+  seg.mode = 0;                 // static
+  seg.colors[0] = 0x0040FF;     // blue
+  if (bri == 0) bri = 64;
+  stateUpdated(CALL_MODE_BUTTON);
+}
+
+void showIndicatorResult(uint32_t color) {
+  if (!indActive) startIndicator();
+  Segment& seg = strip.getMainSegment();
+  seg.mode = 0;
+  seg.colors[0] = color;
+  bri = 180;
+  indResultColor = color;
+  indResultUntil = millis() + 2500;
+  stateUpdated(CALL_MODE_BUTTON);
+}
+
+void restoreIndicator() {
+  if (!indActive) return;
+  Segment& seg = strip.getMainSegment();
+  seg.mode = indSavedMode;
+  seg.colors[0] = indSavedColor;
+  bri = indSavedBri;
+  indActive = false;
+  indResultUntil = 0;
+  stateUpdated(CALL_MODE_BUTTON);
+}
+
+void updateIndicator(uint32_t now) {
+  if (!indActive) return;
+  if (indResultUntil != 0) {
+    if (now < indResultUntil) return;
+    indResultUntil = 0;
+    if (indResultColor == 0x00FF40) {  // success: restore effect
+      restoreIndicator();
+      return;
+    }
+    // failure: back to breathing blue, window still open
+    strip.getMainSegment().colors[0] = 0x0040FF;
+  }
+  if (now - indLastAt < 50) return;
+  indLastAt = now;
+  // Breathing: triangle wave 30..180 over 2 s
+  const uint32_t phase = now % 2000;
+  const uint32_t tri = phase < 1000 ? phase : 2000 - phase;
+  bri = static_cast<byte>(30 + (tri * 150) / 1000);
+  stateUpdated(CALL_MODE_BUTTON);
 }
 
 }  // namespace
@@ -708,7 +767,6 @@ class LumiBleProvisionUsermod : public Usermod {
       writeBootCount(0);
       bootCountCleared = true;
       startBleProvisioning("power-cycle-x3", false);
-      startBlinkFeedback();
     }
   }
 
@@ -739,24 +797,11 @@ class LumiBleProvisionUsermod : public Usermod {
       pendingTriggerReason = nullptr;
       Serial.printf("[LumiBLE] provisioning requested (reason=%s)\n", reason);
       startBleProvisioning(reason, !hasStoredWifi());
-      startBlinkFeedback();
     }
     if (!bootCountCleared && millis() > 15000) {
       clearBootCount("stable run 15s");
     }
-    if (blinkUntil != 0) {
-      const uint32_t nowMs = millis();
-      if (nowMs >= blinkUntil) {
-        blinkUntil = 0;
-        bri = blinkSavedBri;
-        stateUpdated(CALL_MODE_BUTTON);
-      } else if (nowMs - lastBlinkAt >= 250) {
-        lastBlinkAt = nowMs;
-        blinkPhase = !blinkPhase;
-        bri = blinkPhase ? 255 : 16;
-        stateUpdated(CALL_MODE_BUTTON);
-      }
-    }
+    updateIndicator(millis());
     if (!bleStarted) return;
 
     // Drain the whole queue each iteration so back-to-back app
@@ -846,6 +891,7 @@ class LumiBleProvisionUsermod : public Usermod {
         clearBootCount("provisioning succeeded");
         setError(ERROR_NONE);
         setState(STATE_PROVISIONED);
+        showIndicatorResult(0x00FF40);  // green
         NimBLEDevice::stopAdvertising();
         shutdownStarted = true;
         shutdownStartedAt = now;
@@ -856,6 +902,7 @@ class LumiBleProvisionUsermod : public Usermod {
         provisionPending = false;
         setError(ERROR_UNABLE_TO_CONNECT);
         setState(STATE_AUTHORIZED);
+        showIndicatorResult(0xFF2020);  // red
       }
     }
 

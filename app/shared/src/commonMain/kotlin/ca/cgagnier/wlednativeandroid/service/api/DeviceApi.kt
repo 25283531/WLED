@@ -497,6 +497,12 @@ val defaultJson = Json {
  *
  * @param defaultHttpClient The HttpClient instance to use for underlying HTTP transport.
  */
+/** Fresh client for first contact (platform actual): the shared pool
+ * can hold dead connections to the same IP from before a device
+ * reboot, and a manual-IP probe then hangs on a dead socket until
+ * timeout even though the device web page answers in a browser. */
+expect fun freshDeviceHttpClient(): HttpClient?
+
 class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
 
     /**
@@ -527,7 +533,8 @@ class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
      */
     fun create(address: String, timeout: Long): DeviceApi {
         val timeoutMillis = timeout * MILLIS_PER_SECOND
-        val customHttpClient = defaultHttpClient.config {
+        val baseClient = freshDeviceHttpClient() ?: defaultHttpClient
+        val customHttpClient = baseClient.config {
             install(HttpTimeout) {
                 requestTimeoutMillis = timeoutMillis
                 connectTimeoutMillis = timeoutMillis

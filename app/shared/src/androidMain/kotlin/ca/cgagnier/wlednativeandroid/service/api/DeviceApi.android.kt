@@ -21,3 +21,8 @@ operator fun DeviceApiFactory.Companion.invoke(
     okHttpClient: OkHttpClient,
     json: Json = defaultJson,
 ): DeviceApiFactory = DeviceApiFactory(createHttpClient(okHttpClient, json))
+
+actual fun freshDeviceHttpClient(): HttpClient =
+    // No shared pool/cache: first contact must not reuse a dead
+    // pre-reboot connection to the same address.
+    DeviceApiFactory.createHttpClient(OkHttpClient.Builder().build())

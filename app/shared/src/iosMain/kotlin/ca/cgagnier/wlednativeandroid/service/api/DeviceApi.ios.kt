@@ -48,3 +48,5 @@ internal fun DeviceApiFactory.Companion.createHttpClient(
  */
 fun DeviceApiFactory.Companion.create(configureSession: (NSURLSessionConfiguration) -> Unit): DeviceApiFactory =
     DeviceApiFactory(createHttpClient(configureSession = configureSession))
+
+actual fun freshDeviceHttpClient(): HttpClient? = null
