@@ -461,7 +461,10 @@ class CreateViewModel(
                                 if (error is CancellationException) throw error
                             }
                             val uploaded = outcome.getOrNull()?.code in 200..299
-                            val applied = uploaded &&
+                            // 切换效果也在单台兜底内：sendSegmentPatch 抛
+                            // 异常不能让 awaitAll 抛、其余灯结果丢失，
+                            // 记为本台「切换效果失败」。
+                            val applied = if (!uploaded) false else try {
                                 deviceConnectionManager.sendSegmentPatch(
                                     target.device.macAddress,
                                 ) {
@@ -473,6 +476,11 @@ class CreateViewModel(
                                         ),
                                     )
                                 }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
+                                false
+                            }
                             val done = completed.incrementAndGet()
                             _status.value = CreateStatus(
                                 "正在投送（$done/${targets.size}）",

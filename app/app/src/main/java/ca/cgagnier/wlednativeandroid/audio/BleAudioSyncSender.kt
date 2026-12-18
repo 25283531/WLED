@@ -55,6 +55,16 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
 
     @Volatile
     private var scanning = false
+
+    /**
+     * 扫描代次：每次 startScan 分配新代次、stopScan 递增作废。
+     * Android 回调不带令牌，靠每轮新建的 ScanCallback 捕获代次
+     * 区分——旧扫描迟到的 onScanFailed/onScanResult 代次不符
+     * 直接丢弃，不能清掉新扫描的 scanning 或污染候选。只在
+     * gattLock 内读写。
+     */
+    private var scanGeneration = 0L
+    private var activeScanCallback: ScanCallback? = null
     private var bestNamedResult: ScanResult? = null
     private var bestOtherResult: ScanResult? = null
 
@@ -137,24 +147,37 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
         // stop() 可插进中间——scanning 被清、系统 stopScan 停的是
         // 尚未启动的扫描，随后 startScan 真正启动却无人再停。
         // 持锁启动后 stop() 只能在启动完成后执行，stopScan 必能停掉。
+        // 每轮新建捕获代次的回调，旧轮迟到回调靠代次丢弃。
+        // 返回 null 表示已被 stop/同步失败处理过，不再排重连。
         val started = synchronized(gattLock) {
             if (!running || scanning) return
             scanning = true
             bestNamedResult = null
             bestOtherResult = null
+            val callback = ScanSessionCallback(++scanGeneration)
+            activeScanCallback = callback
             val ok = runCatching {
-                scanner.startScan(listOf(SCAN_FILTER), SCAN_SETTINGS, scanCallback)
+                scanner.startScan(listOf(SCAN_FILTER), SCAN_SETTINGS, callback)
             }.isSuccess
-            if (!ok) {
-                scanning = false
-            } else if (!running || !scanning) {
-                // 启动后复核：期间已被 stop 则立即停掉刚启动的扫描。
-                scanning = false
-                runCatching { scanner.stopScan(scanCallback) }
-                return
+            when {
+                !ok -> {
+                    scanning = false
+                    activeScanCallback = null
+                    false
+                }
+                !running || !scanning -> {
+                    // 启动后复核：期间已被 stop（或同步 onScanFailed）
+                    // 则立即停掉刚启动的扫描并作废本轮代次。
+                    scanning = false
+                    scanGeneration += 1
+                    activeScanCallback = null
+                    runCatching { scanner.stopScan(callback) }
+                    null
+                }
+                else -> true
             }
-            ok
         }
+        if (started == null) return
         if (!started) {
             scheduleReconnect()
             return
@@ -179,11 +202,19 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
     @SuppressLint("MissingPermission")
     private fun stopScan() {
         // 系统 stopScan 与状态清零同一临界区，与 startScan 的持锁
-        // 启动互斥，杜绝启停脱节留下无人停的扫描。
+        // 启动互斥，杜绝启停脱节留下无人停的扫描。递增代次作废
+        // 本轮回调：停扫后迟到的结果/失败回调一律丢弃。
         synchronized(gattLock) {
             if (!scanning) return
             scanning = false
-            runCatching { bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
+            scanGeneration += 1
+            val callback = activeScanCallback
+            activeScanCallback = null
+            if (callback != null) {
+                runCatching {
+                    bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(callback)
+                }
+            }
         }
         handler.removeCallbacks(scanWindowRunnable)
     }
@@ -237,27 +268,39 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
 
     // region 回调
 
-    private val scanCallback = object : ScanCallback() {
+    /** 每轮扫描一个实例，捕获本轮代次；迟到回调靠代次识别丢弃。 */
+    private inner class ScanSessionCallback(private val generation: Long) : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            collectCandidate(result)
+            collectCandidate(generation, result)
         }
 
         override fun onBatchScanResults(results: MutableList<ScanResult>) {
-            results.forEach(::collectCandidate)
+            results.forEach { collectCandidate(generation, it) }
         }
 
         override fun onScanFailed(errorCode: Int) {
+            // 旧轮迟到的失败回调不能清新扫描的 scanning、不能排重连
+            val current = synchronized(gattLock) {
+                if (generation != scanGeneration || !scanning) {
+                    false
+                } else {
+                    scanning = false
+                    activeScanCallback = null
+                    true
+                }
+            }
+            if (!current) return
             logger.w { "BLE scan failed: $errorCode" }
-            synchronized(gattLock) { scanning = false }
             handler.removeCallbacks(scanWindowRunnable)
             scheduleReconnect()
         }
     }
 
-    private fun collectCandidate(result: ScanResult) {
+    private fun collectCandidate(generation: Long, result: ScanResult) {
         val name = result.scanRecord?.deviceName
             ?: runCatching { result.device.name }.getOrNull()
         synchronized(gattLock) {
+            if (generation != scanGeneration || !scanning) return
             if (name != null && DEVICE_NAME_PREFIXES.any { name.startsWith(it) }) {
                 if (bestNamedResult == null || result.rssi > bestNamedResult!!.rssi) {
                     bestNamedResult = result

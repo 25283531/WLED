@@ -612,24 +612,28 @@ class DeviceHomeViewModel(
             supervisorScope {
                 targets(device).map { mac ->
                     async {
-                        val target = devices.value
-                            .firstOrNull { it.device.macAddress == mac }
-                            ?: return@async
-                        val uploaded = try {
-                            deviceApiFactory.create(target.device).uploadFile(bytes, fileName)
+                        // 单台完整流程兜底：只包上传时 sendSegmentPatch
+                        // 抛异常仍会让 awaitAll 抛、整批结果丢失。
+                        // supervisorScope 只隔离取消，不吞 Deferred 异常。
+                        try {
+                            val target = devices.value
+                                .firstOrNull { it.device.macAddress == mac }
+                                ?: return@async
+                            val uploaded = deviceApiFactory.create(target.device)
+                                .uploadFile(bytes, fileName)
+                            if (uploaded.code in 200..299) {
+                                deviceConnectionManager.sendSegmentPatch(mac) { segment ->
+                                    segment.copy(
+                                        effect = imageId,
+                                        name = fileName,
+                                        effectSpeed = speed,
+                                    )
+                                }
+                            }
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                            null
-                        }
-                        if (uploaded != null && uploaded.code in 200..299) {
-                            deviceConnectionManager.sendSegmentPatch(mac) { segment ->
-                                segment.copy(
-                                    effect = imageId,
-                                    name = fileName,
-                                    effectSpeed = speed,
-                                )
-                            }
+                        } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
+                            // 单台失败不影响其余灯，与上传失败同等对待
                         }
                     }
                 }.awaitAll()
