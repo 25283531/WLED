@@ -547,7 +547,7 @@ class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
      * @param address The address of a device to create the API for.
      * @param timeout The custom timeout in seconds.
      */
-    fun create(address: String, timeout: Long): DeviceApi {
+    fun create(address: String, timeout: Long, freshConnection: Boolean = false): DeviceApi {
         val timeoutMillis = timeout * MILLIS_PER_SECOND
         fun withTimeout(client: HttpClient) = client.config {
             install(HttpTimeout) {
@@ -556,7 +556,7 @@ class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
                 socketTimeoutMillis = timeoutMillis
             }
         }
-        val fresh = freshDeviceHttpClient()
+        val fresh = if (freshConnection) freshDeviceHttpClient() else null
         return if (fresh != null) {
             KtorDeviceApi(
                 normalizeAddress(address),

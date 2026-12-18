@@ -212,7 +212,7 @@ class DeviceFirstContactService(
     @Suppress("ThrowsCount")
     private suspend fun fetchDeviceInfo(address: String, timeoutSeconds: Long): Info {
         val response = try {
-            deviceApiFactory.create(address, timeoutSeconds).getInfo()
+            deviceApiFactory.create(address, timeoutSeconds, freshConnection = true).getInfo()
         } catch (e: CancellationException) {
             throw e
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
