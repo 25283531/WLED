@@ -11,11 +11,12 @@ import kotlinx.serialization.json.Json
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
+import org.koin.dsl.onClose
 
 internal val sharedNetworkModule: Module
     get() = module {
         single<Json> { defaultJson }
-        singleOf(::DeviceApiFactory)
+        singleOf(::DeviceApiFactory) onClose { it?.close() }
         single { WebsocketClientFactory(get(), get(), get(IO_DISPATCHER)) }
         single<DeviceConnectionFactory> { get<WebsocketClientFactory>() }
         single<GithubApiEndpoints> { KtorGithubApiEndpoints(get(), ioDispatcher = get(IO_DISPATCHER)) }

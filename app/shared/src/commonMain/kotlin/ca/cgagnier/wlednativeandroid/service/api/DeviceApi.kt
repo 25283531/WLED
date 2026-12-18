@@ -6,6 +6,8 @@ import ca.cgagnier.wlednativeandroid.model.wledapi.JsonPost
 import ca.cgagnier.wlednativeandroid.model.wledapi.NetworkScan
 import ca.cgagnier.wlednativeandroid.model.wledapi.State
 import ca.cgagnier.wlednativeandroid.model.wledapi.WledConfig
+import ca.cgagnier.wlednativeandroid.shared.SynchronizedObject
+import ca.cgagnier.wlednativeandroid.shared.synchronized
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
@@ -32,7 +34,6 @@ import kotlinx.serialization.json.Json
 import okio.Buffer
 import okio.FileSystem
 import okio.Path
-import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import ca.cgagnier.wlednativeandroid.shared.fileSystem as defaultFileSystem
 
@@ -558,31 +559,47 @@ class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
      * timeout-configured children per timeout value and reuse them —
      * they share the parent engine/pool, and the factory is a
      * singleton, so the cache is bounded by the distinct timeouts
-     * callers use. Immutable-map swap via @Volatile: a lost race only
-     * leaks the one losing child, never corrupts the cache.
+     * callers use. Get-or-create runs under [cacheLock]: a plain
+     * @Volatile map swap loses concurrent updates and orphans the
+     * losing child unclosed. [close] (Koin onClose) closes every
+     * cached child; closing a child must not close the shared
+     * parent engine (Ktor refcounts it).
      */
-    @Volatile
-    private var defaultTimeoutClients: Map<Long, HttpClient> = emptyMap()
-
-    @Volatile
-    private var freshTimeoutClients: Map<Long, HttpClient> = emptyMap()
+    private val cacheLock = SynchronizedObject()
+    private val defaultTimeoutClients = mutableMapOf<Long, HttpClient>()
+    private val freshTimeoutClients = mutableMapOf<Long, HttpClient>()
+    private var closed = false
 
     private fun withTimeout(
         client: HttpClient,
         timeoutMillis: Long,
-        cache: Map<Long, HttpClient>,
-        store: (Map<Long, HttpClient>) -> Unit,
-    ): HttpClient {
-        cache[timeoutMillis]?.let { return it }
-        val created = client.config {
-            install(HttpTimeout) {
-                requestTimeoutMillis = timeoutMillis
-                connectTimeoutMillis = timeoutMillis
-                socketTimeoutMillis = timeoutMillis
+        cache: MutableMap<Long, HttpClient>,
+    ): HttpClient = synchronized(cacheLock) {
+        // After close() the factory is shutting down; hand back the
+        // parent instead of minting a child nobody will ever close.
+        if (closed) return@synchronized client
+        cache.getOrPut(timeoutMillis) {
+            client.config {
+                install(HttpTimeout) {
+                    requestTimeoutMillis = timeoutMillis
+                    connectTimeoutMillis = timeoutMillis
+                    socketTimeoutMillis = timeoutMillis
+                }
             }
         }
-        store(cache + (timeoutMillis to created))
-        return created
+    }
+
+    /** Close every cached timeout child. Idempotent; parent stays open. */
+    fun close() {
+        val children = synchronized(cacheLock) {
+            if (closed) return
+            closed = true
+            (defaultTimeoutClients.values + freshTimeoutClients.values).also {
+                defaultTimeoutClients.clear()
+                freshTimeoutClients.clear()
+            }
+        }
+        children.forEach { runCatching { it.close() } }
     }
 
     /**
@@ -613,14 +630,12 @@ class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
      */
     fun create(address: String, timeout: Long, freshConnection: Boolean = false): DeviceApi {
         val timeoutMillis = timeout * MILLIS_PER_SECOND
-        val fallback = withTimeout(defaultHttpClient, timeoutMillis, defaultTimeoutClients) {
-            defaultTimeoutClients = it
-        }
+        val fallback = withTimeout(defaultHttpClient, timeoutMillis, defaultTimeoutClients)
         val fresh = if (freshConnection) freshDeviceHttpClient() else null
         return if (fresh != null) {
             KtorDeviceApi(
                 normalizeAddress(address),
-                withTimeout(fresh, timeoutMillis, freshTimeoutClients) { freshTimeoutClients = it },
+                withTimeout(fresh, timeoutMillis, freshTimeoutClients),
                 fallbackHttpClient = fallback,
             )
         } else {

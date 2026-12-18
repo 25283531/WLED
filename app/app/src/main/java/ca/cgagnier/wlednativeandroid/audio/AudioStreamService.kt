@@ -203,6 +203,9 @@ class AudioStreamService : Service() {
         var lastSendMs = 0L
         while (session.running) {
             val read = session.source.readMono(buffer)
+            // 停止请求在 read 阻塞期间到达：迟到帧不分析不发送，
+            // read<=0 也不计失败（那是 requestStop 打断的正常返回）。
+            if (!session.running) return
             if (read <= 0) {
                 if (++readFailures >= MAX_READ_FAILURES) {
                     mainHandler.post {
@@ -259,21 +262,33 @@ class AudioStreamService : Service() {
 
     private fun stopSession(session: Session) {
         session.running = false
-        // 先停录音解除 read 阻塞，等采集线程退出后再 release：
-        // @Volatile 只保证引用可见，不保证 release 不与 read 并发。
+        // 先停录音解除 read 阻塞：@Volatile 只保证引用可见，
+        // 不保证 release 不与正在执行的 read 并发。
         runCatching { session.source.requestStop() }
-        val thread = session.thread
-        if (thread != null && thread !== Thread.currentThread()) {
-            thread.interrupt()
-            runCatching { thread.join(CAPTURE_JOIN_TIMEOUT_MS) }
-            if (thread.isAlive) {
-                // 线程迟迟不退仍要释放，否则投影/录音资源永久占用；
-                // 此时 read 已被 stop 打断过，残余风险靠日志定位。
-                logger.w { "capture thread did not exit within ${CAPTURE_JOIN_TIMEOUT_MS}ms" }
-            }
-        }
-        runCatching { session.source.stop() }
         session.transport.stop()
+        val thread = session.thread
+        if (thread == null || thread === Thread.currentThread()) {
+            // 没有采集线程，或就在采集线程里收尾（read 没在执行）：直接释放。
+            runCatching { session.source.stop() }
+            return
+        }
+        thread.interrupt()
+        // join+release 放到清理线程：主线程不阻塞等线程退出；
+        // 线程真退出后才 release，join 超时也不抢先释放与 read 竞争。
+        // 线程若永不退出，清理线程与录音资源一并挂着（靠日志定位），
+        // 好过 release 与 read 并发把 native 层打崩。
+        Thread({
+            val startedMs = SystemClock.elapsedRealtime()
+            runCatching { thread.join() }
+            val waitedMs = SystemClock.elapsedRealtime() - startedMs
+            if (waitedMs > CAPTURE_JOIN_TIMEOUT_MS) {
+                logger.w { "capture thread took ${waitedMs}ms to exit" }
+            }
+            runCatching { session.source.stop() }
+        }, "AudioSyncCleanup").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun stopEverything(userInitiated: Boolean) {
@@ -436,7 +451,7 @@ class AudioStreamService : Service() {
         private const val MAX_READ_FAILURES = 3
         private const val READ_RETRY_MS = 20L
 
-        /** 停录音后等采集线程退出的上限（一帧约 23ms，留足余量且不长时间卡主线程）。 */
+        /** 采集线程退出慢于此值打日志（一帧约 23ms，正常应远快于此）。 */
         private const val CAPTURE_JOIN_TIMEOUT_MS = 500L
 
         /** 用户点「开始发送」后启动；结果码与数据来自 `createScreenCaptureIntent()`。 */

@@ -149,9 +149,9 @@ class FirmwareUpdateViewModel(
     private var checkJob: Job? = null
     private var updateJob: Job? = null
 
-    /** 探活单飞：同一设备+目标版本同时只发一个 /json/info，其余等待共享结果。 */
+    /** 探活单飞：同一设备+地址+目标版本同时只发一个 /json/info，其余等待共享结果。 */
     private val probeMutex = Mutex()
-    private var probeInFlight: Pair<String, CompletableDeferred<Boolean>>? = null
+    private val probesInFlight = mutableMapOf<String, CompletableDeferred<Boolean?>>()
 
     fun check(device: DeviceWithState?) {
         if (device == null) {
@@ -464,31 +464,40 @@ class FirmwareUpdateViewModel(
      * 一个在途请求，后来者共享其结果（键不同则各自探，不串结果）。
      */
     private suspend fun isDeviceOnRelease(device: DeviceWithState, release: FirmwareRelease): Boolean {
-        val key = "${device.device.macAddress}:${release.versionCode}:${release.version}"
-        val (deferred, owner) = probeMutex.withLock {
-            val inFlight = probeInFlight
-            if (inFlight != null && inFlight.first == key) {
-                inFlight.second to false
-            } else if (inFlight == null) {
-                CompletableDeferred<Boolean>().also { probeInFlight = key to it } to true
-            } else {
-                // 别的设备/版本的探活在途：不共享、不排队，直接探自己的。
-                null to false
-            }
-        }
-        if (deferred == null) return probeDeviceOnRelease(device, release)
-        if (!owner) return deferred.await()
-        try {
-            val result = probeDeviceOnRelease(device, release)
-            deferred.complete(result)
-            return result
-        } finally {
-            // 取消/异常也必须放行等待者并清在途标记，否则后续探活全挂死。
-            deferred.complete(false)
-            withContext(NonCancellable) {
-                probeMutex.withLock {
-                    if (probeInFlight?.second === deferred) probeInFlight = null
+        // 地址进键：重启后 IP 变化时旧地址的在途结果不能代表新地址。
+        val key = "${device.device.macAddress}:${device.device.address}" +
+            ":${release.versionCode}:${release.version}"
+        while (true) {
+            val (deferred, owner) = probeMutex.withLock {
+                val inFlight = probesInFlight[key]
+                if (inFlight != null) {
+                    inFlight to false
+                } else {
+                    // 按键登记：别的设备/版本各自有槽位，不共享也不排队。
+                    CompletableDeferred<Boolean?>().also { probesInFlight[key] = it } to true
                 }
+            }
+            if (!owner) {
+                // null = owner 被取消/异常没探成，不是「设备没上线」：
+                // 等待者自己补探一轮，不能拿 false 当结论。
+                deferred.await()?.let { return it }
+                continue
+            }
+            var result: Boolean? = null
+            try {
+                val probed = probeDeviceOnRelease(device, release)
+                result = probed
+                return probed
+            } finally {
+                // 先摘登记再放行等待者：补探的等待者不会再 join 到
+                // 这个已结束的 deferred 上空转。取消/异常 result 为
+                // null，等待者据此补探；owner 自己的取消照常上抛。
+                withContext(NonCancellable) {
+                    probeMutex.withLock {
+                        if (probesInFlight[key] === deferred) probesInFlight.remove(key)
+                    }
+                }
+                deferred.complete(result)
             }
         }
     }
