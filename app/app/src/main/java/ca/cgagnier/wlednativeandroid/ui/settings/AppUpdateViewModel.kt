@@ -24,6 +24,7 @@ import java.io.File
 
 private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 private const val APK_DIR_NAME = "app_update"
+private const val PERCENT_MAX = 100
 
 enum class AppUpdatePhase {
     Idle,
@@ -119,7 +120,7 @@ class AppUpdateViewModel(private val repository: FirmwareReleaseRepository, priv
             try {
                 val file = repository.downloadApk(release, dir) { downloaded, total ->
                     val percent = if (total > 0) {
-                        ((downloaded * 100) / total).toInt().coerceIn(0, 100)
+                        (downloaded * PERCENT_MAX / total).toInt().coerceIn(0, PERCENT_MAX)
                     } else {
                         0
                     }
@@ -131,13 +132,9 @@ class AppUpdateViewModel(private val repository: FirmwareReleaseRepository, priv
                 throw e
             } catch (e: FirmwareChecksumException) {
                 failWith(AppUpdateFailure.Checksum, e)
-            } catch (e: Exception) {
-                val failure = if (e is FirmwareChannelException) {
-                    AppUpdateFailure.Download
-                } else {
-                    AppUpdateFailure.Install
-                }
-                failWith(failure, e)
+            } catch (e: FirmwareChannelException) {
+                // 仓库层把网络/HTTP/落盘失败统一包装成通道异常
+                failWith(AppUpdateFailure.Download, e)
             }
         }
     }
@@ -176,7 +173,10 @@ class AppUpdateViewModel(private val repository: FirmwareReleaseRepository, priv
             }
         } catch (e: ActivityNotFoundException) {
             failWith(AppUpdateFailure.Install, e)
-        } catch (e: Exception) {
+        } catch (e: IllegalArgumentException) {
+            // FileProvider 未配置该路径时抛出
+            failWith(AppUpdateFailure.Install, e)
+        } catch (e: SecurityException) {
             failWith(AppUpdateFailure.Install, e)
         }
     }

@@ -62,6 +62,7 @@ import org.koin.androidx.compose.koinViewModel
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("LongMethod") // WiFi 设置页整页布局与状态一体，拆分只会把状态传递绕远
 fun WifiSettingsPage(
     address: String,
     onBack: () -> Unit,
@@ -228,6 +229,13 @@ fun WifiSettingsPage(
 /** 固件 `WiFi.encryptionType == 0` 表示开放网络。 */
 private const val OPEN_NETWORK_ENC = 0
 
+/** RSSI 强/中信号阈值（dBm），与状态栏弧线数量对应。 */
+private const val RSSI_STRONG_DBM = -60
+private const val RSSI_MEDIUM_DBM = -75
+
+/** 返回箭头由右箭头旋转半圈得到。 */
+private const val BACK_ARROW_ROTATION = 180f
+
 /**
  * 按 RSSI 选 WiFi 图标，和手机状态栏一样用弧线数量表示信号强弱。
  *
@@ -238,8 +246,8 @@ private const val OPEN_NETWORK_ENC = 0
  */
 private fun wifiSignalGlyph(rssi: Int?): Glyph = when {
     rssi == null -> Glyph.Wifi
-    rssi >= -60 -> Glyph.Wifi
-    rssi >= -75 -> Glyph.WifiMedium
+    rssi >= RSSI_STRONG_DBM -> Glyph.Wifi
+    rssi >= RSSI_MEDIUM_DBM -> Glyph.WifiMedium
     else -> Glyph.WifiLow
 }
 
@@ -254,14 +262,14 @@ private fun PageHeader(title: String, onBack: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(36.dp)
-                .background(Color(0x14FFFFFF), CircleShape)
+                .background(IsleColors.SurfaceTint, CircleShape)
                 .border(1.dp, IsleColors.Stroke, CircleShape)
                 .clickable(onClick = onBack),
             contentAlignment = Alignment.Center,
         ) {
             GlyphIcon(
                 glyph = Glyph.ChevronRight,
-                modifier = Modifier.rotate(180f),
+                modifier = Modifier.rotate(BACK_ARROW_ROTATION),
                 size = 16.dp,
                 tint = IsleColors.TextPrimary,
             )
@@ -383,6 +391,7 @@ private fun NetworkRow(network: ScannedNetwork, isCurrent: Boolean, enabled: Boo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("LongMethod") // 连接表单弹层单一布局，拆分只会打散阅读顺序
 private fun ConnectSheet(
     network: ScannedNetwork,
     submitting: Boolean,
@@ -394,7 +403,7 @@ private fun ConnectSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF14161C),
+        containerColor = IsleColors.SheetSurface,
     ) {
         Column(
             modifier = Modifier

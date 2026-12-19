@@ -99,6 +99,7 @@ private data class LampRect(val left: Float, val top: Float, val right: Float, v
  * 亮度、开关状态实时生效。
  */
 @Composable
+@Suppress("LongParameterList") // Compose 组件参数即调用方配置面，收拢成参数对象只会增加调用负担
 fun DeviceAppearance(
     product: String?,
     effectPreview: String?,
@@ -158,6 +159,7 @@ private fun JSONObject.toLampRect(): LampRect = LampRect(
 )
 
 @Composable
+@Suppress("LongParameterList") // Compose 组件参数即调用方配置面，收拢成参数对象只会增加调用负担
 private fun ModelLamp(
     model: DeviceModelAppearance,
     effectPreview: String?,
@@ -200,6 +202,7 @@ private fun ModelLamp(
  * 画在灯体图之前，灯体图的金属顶盖/底座与罩壁会盖住内容的溢出部分。
  */
 @Composable
+@Suppress("LongParameterList") // Compose 组件参数即调用方配置面，收拢成参数对象只会增加调用负担
 private fun GlassWindow(
     model: DeviceModelAppearance,
     lampWidth: Dp,
@@ -304,9 +307,9 @@ private fun blurArgb(bitmap: Bitmap, src: IntArray, scratch: IntArray) {
             var blue = 0
             for (k in -BLUR_RADIUS..BLUR_RADIUS) {
                 val color = src[row + (x + k).coerceIn(0, width - 1)]
-                red += (color shr 16) and 0xFF
-                green += (color shr 8) and 0xFF
-                blue += color and 0xFF
+                red += (color shr RED_SHIFT) and CHANNEL_MASK
+                green += (color shr GREEN_SHIFT) and CHANNEL_MASK
+                blue += color and CHANNEL_MASK
             }
             scratch[row + x] = packArgb(red / span, green / span, blue / span)
         }
@@ -319,9 +322,9 @@ private fun blurArgb(bitmap: Bitmap, src: IntArray, scratch: IntArray) {
             var blue = 0
             for (k in -BLUR_RADIUS..BLUR_RADIUS) {
                 val color = scratch[(y + k).coerceIn(0, height - 1) * width + x]
-                red += (color shr 16) and 0xFF
-                green += (color shr 8) and 0xFF
-                blue += color and 0xFF
+                red += (color shr RED_SHIFT) and CHANNEL_MASK
+                green += (color shr GREEN_SHIFT) and CHANNEL_MASK
+                blue += color and CHANNEL_MASK
             }
             src[y * width + x] = packArgb(red / span, green / span, blue / span)
         }
@@ -329,7 +332,8 @@ private fun blurArgb(bitmap: Bitmap, src: IntArray, scratch: IntArray) {
     bitmap.setPixels(src, 0, width, 0, 0, width, height)
 }
 
-private fun packArgb(red: Int, green: Int, blue: Int): Int = (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
+private fun packArgb(red: Int, green: Int, blue: Int): Int =
+    (ALPHA_OPAQUE shl ALPHA_SHIFT) or (red shl RED_SHIFT) or (green shl GREEN_SHIFT) or blue
 
 /** 无预览图的灯效：用调色板颜色做缓慢流动的光团，保证发光区始终是活的。 */
 @Composable
@@ -347,12 +351,14 @@ private fun PaletteGlow(palette: List<Color>) {
     Canvas(Modifier.fillMaxSize()) {
         for (index in 0 until 3) {
             val hue = palette[index % palette.size]
-            val t = phase * (2f * PI.toFloat()) + index * 2.1f
+            val t = phase * (2f * PI.toFloat()) + index * GLOW_BLOB_PHASE_STEP
             val center = Offset(
-                x = size.width * (0.5f + 0.26f * sin(t * 0.7f + index)),
-                y = size.height * (0.5f + 0.30f * cos(t * 0.9f + index * 1.7f)),
+                x = size.width * (CENTER_RATIO + GLOW_BLOB_X_AMPLITUDE * sin(t * GLOW_BLOB_X_SPEED + index)),
+                y =
+                size.height *
+                    (CENTER_RATIO + GLOW_BLOB_Y_AMPLITUDE * cos(t * GLOW_BLOB_Y_SPEED + index * GLOW_BLOB_Y_PHASE)),
             )
-            val radius = size.width * (0.9f + 0.12f * sin(t))
+            val radius = size.width * (GLOW_BLOB_RADIUS_RATIO + GLOW_BLOB_RADIUS_PULSE * sin(t))
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(hue.copy(alpha = 0.95f), hue.copy(alpha = 0.28f), Color.Transparent),
@@ -374,22 +380,22 @@ private fun FrostedShell(dim: Float) {
         // 罩壁上下更厚：靠近顶盖与底座的位置泛白更明显
         drawRect(
             brush = Brush.verticalGradient(listOf(FROST_TINT.copy(alpha = 0.14f), Color.Transparent)),
-            size = Size(size.width, size.height * 0.14f),
+            size = Size(size.width, size.height * SHELL_EDGE_BAND_RATIO),
         )
         drawRect(
             brush = Brush.verticalGradient(listOf(Color.Transparent, FROST_TINT.copy(alpha = 0.14f))),
-            topLeft = Offset(0f, size.height * 0.86f),
-            size = Size(size.width, size.height * 0.14f),
+            topLeft = Offset(0f, size.height * SHELL_BOTTOM_BAND_TOP),
+            size = Size(size.width, size.height * SHELL_EDGE_BAND_RATIO),
         )
         // 圆柱侧壁压暗，平面图才有体积感
         drawRect(
             brush = Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)),
-            size = Size(size.width * 0.14f, size.height),
+            size = Size(size.width * SHELL_EDGE_BAND_RATIO, size.height),
         )
         drawRect(
             brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))),
-            topLeft = Offset(size.width * 0.86f, 0f),
-            size = Size(size.width * 0.14f, size.height),
+            topLeft = Offset(size.width * SHELL_RIGHT_BAND_LEFT, 0f),
+            size = Size(size.width * SHELL_EDGE_BAND_RATIO, size.height),
         )
         drawRect(
             brush = Brush.horizontalGradient(
@@ -400,17 +406,17 @@ private fun FrostedShell(dim: Float) {
                     Color.Transparent,
                 ),
             ),
-            topLeft = Offset(size.width * 0.22f, 0f),
-            size = Size(size.width * 0.28f, size.height),
+            topLeft = Offset(size.width * SHELL_HIGHLIGHT_LEFT, 0f),
+            size = Size(size.width * SHELL_HIGHLIGHT_WIDTH, size.height),
         )
         drawRect(
             brush = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent)),
-            size = Size(size.width, size.height * 0.08f),
+            size = Size(size.width, size.height * SHELL_CAP_SHADOW_RATIO),
         )
         drawRect(
             brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.30f))),
-            topLeft = Offset(0f, size.height * 0.92f),
-            size = Size(size.width, size.height * 0.08f),
+            topLeft = Offset(0f, size.height * SHELL_BOTTOM_SHADOW_TOP),
+            size = Size(size.width, size.height * SHELL_CAP_SHADOW_RATIO),
         )
         if (dim > 0f) {
             drawRect(Color.Black.copy(alpha = dim))
@@ -423,8 +429,8 @@ private fun FrostedShell(dim: Float) {
 private fun AmbientHalo(lampWidth: Dp, lampHeight: Dp, color: Color, intensity: Float) {
     if (intensity <= 0f) return
     Canvas(Modifier.fillMaxSize()) {
-        val radius = lampWidth.toPx() * 1.1f
-        val center = Offset(size.width / 2f, lampHeight.toPx() * 0.38f)
+        val radius = lampWidth.toPx() * HALO_RADIUS_RATIO
+        val center = Offset(size.width / 2f, lampHeight.toPx() * HALO_CENTER_Y)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -440,3 +446,34 @@ private fun AmbientHalo(lampWidth: Dp, lampHeight: Dp, color: Color, intensity: 
         )
     }
 }
+
+/** ARGB 通道掩码、不透明 alpha 与各分量移位，盒式模糊逐通道累加时用。 */
+private const val CHANNEL_MASK = 0xFF
+private const val ALPHA_OPAQUE = 0xFF
+private const val ALPHA_SHIFT = 24
+private const val RED_SHIFT = 16
+private const val GREEN_SHIFT = 8
+
+/** 无预览图时三团流动光斑的相位错开、漂移幅度与半径脉动（相对发光区宽高）。 */
+private const val CENTER_RATIO = 0.5f
+private const val GLOW_BLOB_PHASE_STEP = 2.1f
+private const val GLOW_BLOB_X_AMPLITUDE = 0.26f
+private const val GLOW_BLOB_X_SPEED = 0.7f
+private const val GLOW_BLOB_Y_AMPLITUDE = 0.30f
+private const val GLOW_BLOB_Y_SPEED = 0.9f
+private const val GLOW_BLOB_Y_PHASE = 1.7f
+private const val GLOW_BLOB_RADIUS_RATIO = 0.9f
+private const val GLOW_BLOB_RADIUS_PULSE = 0.12f
+
+/** 磨砂罩几何比例：上下/左右泛白带、竖向高光带、顶盖与底座的压暗带。 */
+private const val SHELL_EDGE_BAND_RATIO = 0.14f
+private const val SHELL_BOTTOM_BAND_TOP = 0.86f
+private const val SHELL_RIGHT_BAND_LEFT = 0.86f
+private const val SHELL_HIGHLIGHT_LEFT = 0.22f
+private const val SHELL_HIGHLIGHT_WIDTH = 0.28f
+private const val SHELL_CAP_SHADOW_RATIO = 0.08f
+private const val SHELL_BOTTOM_SHADOW_TOP = 0.92f
+
+/** 灯体背后溢光的半径（相对灯宽）与圆心高度（相对灯高）。 */
+private const val HALO_RADIUS_RATIO = 1.1f
+private const val HALO_CENTER_Y = 0.38f

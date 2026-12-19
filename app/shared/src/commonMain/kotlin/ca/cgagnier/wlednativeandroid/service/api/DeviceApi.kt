@@ -8,6 +8,7 @@ import ca.cgagnier.wlednativeandroid.model.wledapi.State
 import ca.cgagnier.wlednativeandroid.model.wledapi.WledConfig
 import ca.cgagnier.wlednativeandroid.shared.SynchronizedObject
 import ca.cgagnier.wlednativeandroid.shared.synchronized
+import co.touchlab.kermit.Logger
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
@@ -25,6 +26,7 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -36,6 +38,8 @@ import okio.FileSystem
 import okio.Path
 import kotlin.random.Random
 import ca.cgagnier.wlednativeandroid.shared.fileSystem as defaultFileSystem
+
+private val logger = Logger.withTag("DeviceApi")
 
 /**
  * HTTP API of a single WLED device.
@@ -164,12 +168,15 @@ class KtorDeviceApi(
                 header(HttpHeaders.CacheControl, "no-cache")
                 header(HttpHeaders.Connection, "close")
             }
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             // Fresh-client probe failed: fall back to the shared
             // client once before giving up (also keeps unit tests
-            // on their mock engine).
+            // on their mock engine). 网络边界保留宽捕获（Ktor 各引擎
+            // 抛的异常类型不一），但留日志；取消已在上面分流。
+            logger.w(e) { "fresh-client info probe failed, trying fallback" }
             val fallback = fallbackHttpClient ?: throw e
-            if (e is kotlinx.coroutines.CancellationException) throw e
             fallback.get(normalizeUrl("json/info")) {
                 header(HttpHeaders.CacheControl, "no-cache")
                 header(HttpHeaders.Connection, "close")
@@ -261,13 +268,15 @@ class KtorDeviceApi(
         skipValidation: Boolean,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)?,
     ): ApiResponse<String> = postMultipart(
-        "update",
-        extraFields = if (skipValidation) mapOf("skipValidation" to "1") else emptyMap(),
-        fieldName = FILE_FIELD_NAME,
-        fileName = fileName,
-        fileData = fileData,
-        pace = true,
-        onProgress = onProgress,
+        MultipartRequest(
+            path = "update",
+            extraFields = if (skipValidation) mapOf("skipValidation" to "1") else emptyMap(),
+            fieldName = FILE_FIELD_NAME,
+            fileName = fileName,
+            fileData = fileData,
+            pace = true,
+            onProgress = onProgress,
+        ),
     )
 
     @Throws(Exception::class)
@@ -284,82 +293,116 @@ class KtorDeviceApi(
         var offset = 0
         while (offset < fileData.size) {
             val end = minOf(offset + OTA_CHUNK_BYTES, fileData.size)
-            var lastError: Exception? = null
-            var acked = false
-            for (attempt in 1..OTA_CHUNK_ATTEMPTS) {
-                try {
-                    val response = httpClient.post(normalizeUrl("ota/chunk?offset=$offset")) {
-                        setBody(
-                            ByteArrayContent(
-                                bytes = fileData.copyOfRange(offset, end),
-                                contentType = ContentType.Application.OctetStream,
-                            ),
-                        )
-                    }
-                    val text = response.bodyAsText()
-                    // Device reports its written offset in both the success
-                    // ack ("OK written=N") and the offset-mismatch error
-                    // ("device has N bytes"); unify resync over both.
-                    // Trust it over ours so a lost ack / partial write
-                    // resyncs instead of corrupting the image: the device
-                    // may be behind us (lost chunk) or ahead of us but
-                    // short of this chunk's end (connection dropped after
-                    // a partial write, retry then mismatches).
-                    val written = parseOtaWritten(text)
-                    when {
-                        // 设备报告的偏移超过本片末尾 = 协议异常，
-                        // 不能快进跳过从未发送的字节。409 而非透传
-                        // 成功响应的 200，避免上层误报升级成功。
-                        written != null && written > end -> {
-                            runCatching { postOtaControl("ota/abort") }
-                            return ApiResponse(
-                                code = HTTP_CONFLICT,
-                                errorBody = "offset mismatch: device has $written bytes, sent up to $end",
-                            )
-                        }
-
-                        // 本片范围内且与当前偏移不同：按设备实际偏移
-                        // 重新同步（落后补发、部分写入后从断点续发）。
-                        written != null && written in 0..end && written != offset -> {
-                            offset = written
-                            acked = true
-                            break
-                        }
-
-                        // 其余情况重试本片：报告无进展（written == offset）、
-                        // 成功 ack 缺 written（固件正常 ack 恒带偏移，
-                        // 缺失不能默认本片已写完；重试靠设备端重复片
-                        // 识别/偏移失配安全收敛）、无偏移的错误响应。
-                        else -> Unit
-                    }
-                    if (attempt == OTA_CHUNK_ATTEMPTS) {
-                        runCatching { postOtaControl("ota/abort") }
-                        return if (response.status.isSuccess()) {
-                            // 成功响应却始终拿不到可信偏移：按冲突失败，
-                            // 不能把 200 透传给上层误报成功。
-                            ApiResponse(
-                                code = HTTP_CONFLICT,
-                                errorBody = "chunk ack missing written offset at $offset: $text",
-                            )
-                        } else {
-                            ApiResponse(code = response.status.value, errorBody = text)
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    lastError = e
-                }
-                if (attempt < OTA_CHUNK_ATTEMPTS) delay(OTA_CHUNK_RETRY_DELAY_MS)
-            }
-            if (!acked) {
-                runCatching { postOtaControl("ota/abort") }
-                throw (lastError ?: IllegalStateException("chunk upload failed at $offset"))
+            when (val outcome = uploadChunk(fileData, offset, end)) {
+                is ChunkOutcome.Acked -> offset = outcome.offset
+                is ChunkOutcome.Failed -> return outcome.response
             }
             onProgress?.invoke(offset.toLong(), fileData.size.toLong())
         }
         val finish = postOtaControl("ota/end")
         if (finish.isSuccessful) onProgress?.invoke(fileData.size.toLong(), fileData.size.toLong())
         return finish
+    }
+
+    /** 一片的上传结果：设备确认的新偏移，或要直接返回给上层的失败响应。 */
+    private sealed interface ChunkOutcome {
+        data class Acked(val offset: Int) : ChunkOutcome
+        data class Failed(val response: ApiResponse<String>) : ChunkOutcome
+    }
+
+    /** 一次 chunk 请求的原始应答（状态 + 正文 + 设备报告的已写偏移）。 */
+    private data class ChunkAck(val statusCode: Int, val isSuccessful: Boolean, val text: String, val written: Int?)
+
+    /**
+     * 上传 [offset, end) 一片，带逐片重试与偏移重同步。
+     * 设备在成功 ack（"OK written=N"）与偏移失配错误（"device has N bytes"）
+     * 里都报告已写偏移，统一按它重同步：信任设备而非本地计数，ack 丢失 /
+     * 部分写入后才能续发而不是写坏镜像（设备可能落后于我们，也可能已
+     * 部分写入本片、领先于 offset 但未到 end）。
+     */
+    private suspend fun uploadChunk(fileData: ByteArray, offset: Int, end: Int): ChunkOutcome {
+        var lastError: Exception? = null
+        for (attempt in 1..OTA_CHUNK_ATTEMPTS) {
+            try {
+                val ack = postOtaChunk(fileData, offset, end)
+                evaluateChunkAck(ack, offset, end, attempt)?.let { return it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // 网络边界保留宽捕获：单片失败只重试本片，取消已分流；留日志。
+                logger.w(e) { "OTA chunk at $offset attempt $attempt failed" }
+                lastError = e
+            }
+            if (attempt < OTA_CHUNK_ATTEMPTS) delay(OTA_CHUNK_RETRY_DELAY_MS)
+        }
+        runCatching { postOtaControl("ota/abort") }
+        throw lastError ?: error("chunk upload failed at $offset")
+    }
+
+    private suspend fun postOtaChunk(fileData: ByteArray, offset: Int, end: Int): ChunkAck {
+        val response = httpClient.post(normalizeUrl("ota/chunk?offset=$offset")) {
+            setBody(
+                ByteArrayContent(
+                    bytes = fileData.copyOfRange(offset, end),
+                    contentType = ContentType.Application.OctetStream,
+                ),
+            )
+        }
+        val text = response.bodyAsText()
+        return ChunkAck(
+            statusCode = response.status.value,
+            isSuccessful = response.status.isSuccess(),
+            text = text,
+            written = parseOtaWritten(text),
+        )
+    }
+
+    /**
+     * 判定一片应答：返回非空结果表示本片结束（确认或失败），
+     * 返回 null 表示无可信进展、应重试本片（最后一轮则在此转成失败）。
+     */
+    private suspend fun evaluateChunkAck(ack: ChunkAck, offset: Int, end: Int, attempt: Int): ChunkOutcome? {
+        val written = ack.written
+        when {
+            // 设备报告的偏移超过本片末尾 = 协议异常，
+            // 不能快进跳过从未发送的字节。409 而非透传
+            // 成功响应的 200，避免上层误报升级成功。
+            written != null && written > end -> {
+                runCatching { postOtaControl("ota/abort") }
+                return ChunkOutcome.Failed(
+                    ApiResponse(
+                        code = HTTP_CONFLICT,
+                        errorBody = "offset mismatch: device has $written bytes, sent up to $end",
+                    ),
+                )
+            }
+
+            // 本片范围内且与当前偏移不同：按设备实际偏移
+            // 重新同步（落后补发、部分写入后从断点续发）。
+            written != null && written in 0..end && written != offset -> {
+                return ChunkOutcome.Acked(written)
+            }
+
+            // 其余情况重试本片：报告无进展（written == offset）、
+            // 成功 ack 缺 written（固件正常 ack 恒带偏移，
+            // 缺失不能默认本片已写完；重试靠设备端重复片
+            // 识别/偏移失配安全收敛）、无偏移的错误响应。
+            else -> Unit
+        }
+        if (attempt < OTA_CHUNK_ATTEMPTS) return null
+        runCatching { postOtaControl("ota/abort") }
+        return ChunkOutcome.Failed(
+            if (ack.isSuccessful) {
+                // 成功响应却始终拿不到可信偏移：按冲突失败，
+                // 不能把 200 透传给上层误报成功。
+                ApiResponse(
+                    code = HTTP_CONFLICT,
+                    errorBody = "chunk ack missing written offset at $offset: ${ack.text}",
+                )
+            } else {
+                ApiResponse(code = ack.statusCode, errorBody = ack.text)
+            },
+        )
     }
 
     private suspend fun postOtaControl(path: String): ApiResponse<String> {
@@ -378,8 +421,14 @@ class KtorDeviceApi(
             ?: Regex("""device has (\d+) bytes""").find(text)?.groupValues?.get(1)?.toIntOrNull()
 
     @Throws(Exception::class)
-    override suspend fun uploadFile(fileData: ByteArray, fileName: String): ApiResponse<String> =
-        postMultipart("upload", fieldName = FILE_FIELD_NAME, fileName = fileName, fileData = fileData)
+    override suspend fun uploadFile(fileData: ByteArray, fileName: String): ApiResponse<String> = postMultipart(
+        MultipartRequest(
+            path = "upload",
+            fieldName = FILE_FIELD_NAME,
+            fileName = fileName,
+            fileData = fileData,
+        ),
+    )
 
     @Throws(Exception::class)
     override suspend fun downloadFile(fileName: String): ApiResponse<ByteArray> {
@@ -402,25 +451,34 @@ class KtorDeviceApi(
         }
     }
 
+    /** 一次 multipart 上传的全部入参（OTA 与文件上传共用）。 */
+    private data class MultipartRequest(
+        val path: String,
+        val fieldName: String,
+        val fileName: String,
+        val fileData: ByteArray,
+        val pace: Boolean = false,
+        val onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+        val extraFields: Map<String, String> = emptyMap(),
+    )
+
     @Throws(Exception::class)
-    private suspend fun postMultipart(
-        path: String,
-        fieldName: String,
-        fileName: String,
-        fileData: ByteArray,
-        pace: Boolean = false,
-        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
-        extraFields: Map<String, String> = emptyMap(),
-    ): ApiResponse<String> {
+    private suspend fun postMultipart(request: MultipartRequest): ApiResponse<String> {
         val boundary = generateMultipartBoundary()
-        val bodyBytes = buildMultipartBody(boundary, fieldName, fileName, fileData, extraFields)
+        val bodyBytes = buildMultipartBody(
+            boundary,
+            request.fieldName,
+            request.fileName,
+            request.fileData,
+            request.extraFields,
+        )
         val multipartType = ContentType.MultiPart.FormData.withParameter("boundary", boundary)
         // Firmware uploads are paced: writing 8 KB slices with a short pause
         // keeps a single-core ESP32-C3 from being flooded faster than it can
         // erase/program flash (the old whole-body write stalled and reset).
         // contentLength is explicit, so no chunked Transfer-Encoding (which
         // ESPAsyncWebServer does not support) is used on any engine.
-        val body: OutgoingContent = if (pace) {
+        val body: OutgoingContent = if (request.pace) {
             object : OutgoingContent.WriteChannelContent() {
                 override val contentType = multipartType
                 override val contentLength = bodyBytes.size.toLong()
@@ -432,7 +490,7 @@ class KtorDeviceApi(
                         channel.writeFully(bodyBytes, sent, sent + n)
                         channel.flush()
                         sent += n
-                        onProgress?.invoke(sent.toLong(), bodyBytes.size.toLong())
+                        request.onProgress?.invoke(sent.toLong(), bodyBytes.size.toLong())
                         if (sent < bodyBytes.size) delay(OTA_PACE_DELAY_MS)
                     }
                 }
@@ -440,10 +498,11 @@ class KtorDeviceApi(
         } else {
             ByteArrayContent(bytes = bodyBytes, contentType = multipartType)
         }
-        val response = httpClient.post(normalizeUrl(path)) {
-            if (!pace && onProgress != null) {
+        val response = httpClient.post(normalizeUrl(request.path)) {
+            val progress = request.onProgress
+            if (!request.pace && progress != null) {
                 onUpload { sentBytes, totalBytes ->
-                    onProgress(sentBytes, totalBytes ?: bodyBytes.size.toLong())
+                    progress(sentBytes, totalBytes ?: bodyBytes.size.toLong())
                 }
             }
             setBody(body)
@@ -466,13 +525,16 @@ class KtorDeviceApi(
         repeat(WRITE_ATTEMPTS) { attempt ->
             try {
                 return block()
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // 网络边界保留宽捕获：幂等写入失败只重试，取消已分流；留日志。
+                logger.w(e) { "device write attempt ${attempt + 1} failed" }
                 lastError = e
                 if (attempt < WRITE_ATTEMPTS - 1) delay(WRITE_RETRY_DELAY_MS)
             }
         }
-        throw lastError ?: IllegalStateException("device write failed")
+        throw lastError ?: error("device write failed")
     }
 
     private fun generateMultipartBoundary(): String = buildString {
@@ -537,6 +599,12 @@ val defaultJson = Json {
     encodeDefaults = true
 }
 
+/** Fresh client for first contact (platform actual): the shared pool
+ * can hold dead connections to the same IP from before a device
+ * reboot, and a manual-IP probe then hangs on a dead socket until
+ * timeout even though the device web page answers in a browser. */
+expect fun freshDeviceHttpClient(): HttpClient?
+
 /**
  * Factory for creating instances of DeviceApi.
  *
@@ -545,12 +613,6 @@ val defaultJson = Json {
  *
  * @param defaultHttpClient The HttpClient instance to use for underlying HTTP transport.
  */
-
-/** Fresh client for first contact (platform actual): the shared pool
- * can hold dead connections to the same IP from before a device
- * reboot, and a manual-IP probe then hangs on a dead socket until
- * timeout even though the device web page answers in a browser. */
-expect fun freshDeviceHttpClient(): HttpClient?
 
 class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
 

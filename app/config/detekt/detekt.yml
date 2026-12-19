@@ -618,21 +618,25 @@ style:
     maxJumpCount: 1
   MagicNumber:
     active: true
-    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**', '**/androidHostTest/**', '**/screenshotTest/**', '**/*.kts']
+    # 数据定义文件：生成目录（Effect/PaletteCatalog）、固件参数/配方/模板表、图标坐标、编号迁移映射。
+    # 这些文件里的数字本身就是数据，抽常量只会让数据表不可读；逻辑代码仍受本规则约束。
+    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**', '**/androidHostTest/**', '**/screenshotTest/**', '**/*.kts', '**/ui/effects/EffectCatalog.kt', '**/ui/effects/PaletteCatalog.kt', '**/ui/effects/EffectParams.kt', '**/ui/effects/EffectIdRenumber.kt', '**/ui/effects/CuratedEffects.kt', '**/ui/effects/FrequencyPixels.kt', '**/ui/effects/TriBreath.kt', '**/ui/effects/PaletteTemplates.kt', '**/ui/effects/EffectRecipe.kt', '**/ui/isle/Glyph.kt']
     ignoreNumbers:
       - '-1'
       - '0'
       - '1'
       - '2'
     ignoreHashCodeFunction: true
-    ignorePropertyDeclaration: false
+    # 已命名属性的初始化值由属性名说明（如主题色、选项表），不再要求二次抽常量
+    ignorePropertyDeclaration: true
     ignoreLocalVariableDeclaration: false
     ignoreConstantDeclaration: true
     ignoreCompanionObjectPropertyDeclaration: true
     ignoreAnnotation: false
     ignoreNamedArgument: true
-    ignoreEnums: false
-    ignoreRanges: false
+    ignoreEnums: true
+    # 范围端点自带语义（如 HTTP 200..299、端口 1..65535）
+    ignoreRanges: true
     ignoreExtensionFunctions: true
   MandatoryBracesLoops:
     active: false
@@ -641,6 +645,8 @@ style:
     maxChainedCalls: 5
   MaxLineLength:
     active: true
+    # 生成的数据目录一行一条数据，与 spotless 排除范围一致
+    excludes: ['**/ui/effects/EffectCatalog.kt', '**/ui/effects/PaletteCatalog.kt']
     maxLineLength: 120
     excludePackageStatements: true
     excludeImportStatements: true

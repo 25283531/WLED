@@ -31,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,9 +117,9 @@ fun IsleCapsule(
             .clip(shape)
             .background(
                 if (selected) {
-                    Brush.linearGradient(listOf(Color(0x2E5FE3E4), Color(0x2E8C7BFF)))
+                    Brush.linearGradient(listOf(IsleColors.CapsuleGradientCyan, IsleColors.CapsuleGradientViolet))
                 } else {
-                    Brush.linearGradient(listOf(Color(0x0FFFFFFF), Color(0x0AFFFFFF)))
+                    Brush.linearGradient(listOf(IsleColors.CapsuleGlassStart, IsleColors.CapsuleGlassEnd))
                 },
             )
             .drawBehind {
@@ -143,6 +142,7 @@ fun IsleCapsule(
 
 /** 圆形柔光按钮（电源、工具）。 */
 @Composable
+@Suppress("LongParameterList") // Compose 组件参数即调用方配置面，收拢成参数对象只会增加调用负担
 fun GlowCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -168,7 +168,7 @@ fun GlowCircleButton(
                 )
             }
             .clip(CircleShape)
-            .background(if (active) Color(0xFFF3F6FF) else Color(0x14FFFFFF))
+            .background(if (active) IsleColors.GlowButtonActive else IsleColors.SurfaceTint)
             .border(1.dp, if (active) Color.Transparent else IsleColors.StrokeStrong, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -184,8 +184,8 @@ fun StarButton(selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modi
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(Color(0xB3080910))
-            .border(1.dp, Color(0x1FFFFFFF), CircleShape)
+            .background(IsleColors.StarButtonBackground)
+            .border(1.dp, IsleColors.Stroke, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -194,8 +194,8 @@ fun StarButton(selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modi
             contentDescription = stringResource(
                 if (selected) R.string.isle_favorite_remove else R.string.isle_favorite_add,
             ),
-            tint = if (selected) IsleColors.Cyan else Color(0xFFB9C0CC),
-            modifier = Modifier.size(size * 0.55f),
+            tint = if (selected) IsleColors.Cyan else IsleColors.StarIdle,
+            modifier = Modifier.size(size * STAR_ICON_RATIO),
         )
     }
 }
@@ -207,6 +207,7 @@ fun StarButton(selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modi
  * 避免一路拖一路下发把设备打满。
  */
 @Composable
+@Suppress("LongMethod", "LongParameterList") // 滑条手势与绘制一体，参数即调用方配置面
 fun IsleSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
@@ -257,7 +258,7 @@ fun IsleSlider(
                 )
             } else {
                 drawRoundRect(
-                    color = Color(0x1FFFFFFF),
+                    color = IsleColors.Stroke,
                     topLeft = Offset(0f, cy - radius),
                     size = Size(size.width, trackHeight),
                     cornerRadius = CornerRadius(radius, radius),
@@ -275,16 +276,16 @@ fun IsleSlider(
             val thumbCenter = Offset(filled.coerceIn(thumbRadius, size.width - thumbRadius), cy)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0x665FE3E4), Color.Transparent),
+                    colors = listOf(IsleColors.SliderThumbGlow, Color.Transparent),
                     center = thumbCenter,
                     radius = thumbRadius * 3.1f,
                 ),
                 radius = thumbRadius * 3.1f,
                 center = thumbCenter,
             )
-            drawCircle(color = Color(0xFFF7FAFF), radius = thumbRadius, center = thumbCenter)
+            drawCircle(color = IsleColors.SliderThumb, radius = thumbRadius, center = thumbCenter)
             drawCircle(
-                color = Color(0x33FFFFFF),
+                color = IsleColors.StrokeStrong,
                 radius = thumbRadius + 2.dp.toPx(),
                 center = thumbCenter,
                 style = Stroke(width = 1.dp.toPx()),
@@ -321,6 +322,7 @@ fun EffectArtwork(effect: EffectInfo, modifier: Modifier = Modifier) {
  * 静态图做不到这件事，而且换产品形态（不同长径比）也不用重新出图。
  */
 @Composable
+@Suppress("LongMethod") // 灯管 Canvas 现画：几何与光影顺序一体，拆分会打散绘制次序
 fun DeviceTube(modifier: Modifier = Modifier, colors: List<Color>, isOn: Boolean, brightness: Float) {
     val palette = if (colors.isEmpty()) listOf(IsleColors.Cyan, IsleColors.Violet, IsleColors.Pink) else colors
     val transition = rememberInfiniteTransition(label = "tube")
@@ -333,20 +335,20 @@ fun DeviceTube(modifier: Modifier = Modifier, colors: List<Color>, isOn: Boolean
         ),
         label = "phase",
     )
-    val intensity = if (isOn) 0.25f + 0.75f * brightness.coerceIn(0f, 1f) else 0f
+    val intensity = if (isOn) TUBE_MIN_INTENSITY + TUBE_INTENSITY_RANGE * brightness.coerceIn(0f, 1f) else 0f
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val tubeWidth = w * 0.34f
+        val tubeWidth = w * TUBE_WIDTH_RATIO
         val left = (w - tubeWidth) / 2f
-        val top = h * 0.06f
-        val tubeHeight = h * 0.60f
+        val top = h * TUBE_TOP_RATIO
+        val tubeHeight = h * TUBE_HEIGHT_RATIO
         val baseTop = top + tubeHeight - 2f
-        val baseWidth = tubeWidth * 1.16f
+        val baseWidth = tubeWidth * TUBE_BASE_WIDTH_RATIO
         val baseLeft = (w - baseWidth) / 2f
-        val baseHeight = h * 0.16f
-        val corner = tubeWidth * 0.16f
+        val baseHeight = h * TUBE_BASE_HEIGHT_RATIO
+        val corner = tubeWidth * TUBE_CORNER_RATIO
 
         // 环境光：灯管在桌面上的溢光
         if (intensity > 0f) {
@@ -357,23 +359,26 @@ fun DeviceTube(modifier: Modifier = Modifier, colors: List<Color>, isOn: Boolean
                         palette.getOrNull(1)?.copy(alpha = 0.16f * intensity) ?: Color.Transparent,
                         Color.Transparent,
                     ),
-                    center = Offset(w / 2f, top + tubeHeight * 0.45f),
+                    center = Offset(w / 2f, top + tubeHeight * TUBE_GLOW_CENTER_Y),
                     radius = w * 0.62f,
                 ),
                 radius = w * 0.62f,
-                center = Offset(w / 2f, top + tubeHeight * 0.45f),
+                center = Offset(w / 2f, top + tubeHeight * TUBE_GLOW_CENTER_Y),
             )
         }
 
         // 地面接触阴影
         drawOval(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0x99000000), Color.Transparent),
-                center = Offset(w / 2f, baseTop + baseHeight * 0.92f),
+                colors = listOf(IsleColors.TubeShadow, Color.Transparent),
+                center = Offset(w / 2f, baseTop + baseHeight * TUBE_SHADOW_CENTER_Y),
                 radius = baseWidth * 0.85f,
             ),
-            topLeft = Offset(w / 2f - baseWidth * 0.72f, baseTop + baseHeight * 0.62f),
-            size = Size(baseWidth * 1.44f, baseHeight * 0.62f),
+            topLeft = Offset(
+                w / 2f - baseWidth * TUBE_SHADOW_HALF_WIDTH_RATIO,
+                baseTop + baseHeight * TUBE_SHADOW_TOP_RATIO,
+            ),
+            size = Size(baseWidth * TUBE_SHADOW_WIDTH_RATIO, baseHeight * TUBE_SHADOW_HEIGHT_RATIO),
         )
 
         // 玻璃管：深色亚克力，内部透出光
@@ -389,16 +394,23 @@ fun DeviceTube(modifier: Modifier = Modifier, colors: List<Color>, isOn: Boolean
                 ),
             )
         }
-        drawPath(tubePath, Color(0xFF0A0B10))
+        drawPath(tubePath, IsleColors.TubeGlass)
         clipPath(tubePath) {
             if (intensity > 0f) {
                 // 三团流动的光斑，用相位错开，看起来像混光腔里的流体
                 for (index in 0 until 3) {
                     val hue = palette[index % palette.size]
-                    val t = phase + index * 2.1f
-                    val cx = left + tubeWidth * (0.5f + 0.26f * sin(t * 0.7f + index))
-                    val cy = top + tubeHeight * (0.5f + 0.30f * cos(t * 0.9f + index * 1.7f))
-                    val radius = tubeWidth * (0.62f + 0.12f * sin(t))
+                    val t = phase + index * TUBE_BLOB_PHASE_STEP
+                    val cx =
+                        left + tubeWidth * (CENTER_RATIO + TUBE_BLOB_X_AMPLITUDE * sin(t * TUBE_BLOB_X_SPEED + index))
+                    val cy =
+                        top +
+                            tubeHeight *
+                            (
+                                CENTER_RATIO +
+                                    TUBE_BLOB_Y_AMPLITUDE * cos(t * TUBE_BLOB_Y_SPEED + index * TUBE_BLOB_Y_PHASE)
+                                )
+                    val radius = tubeWidth * (TUBE_BLOB_RADIUS_RATIO + TUBE_BLOB_RADIUS_PULSE * sin(t))
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(hue.copy(alpha = 0.95f), hue.copy(alpha = 0.28f), Color.Transparent),
@@ -414,9 +426,9 @@ fun DeviceTube(modifier: Modifier = Modifier, colors: List<Color>, isOn: Boolean
                     brush = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color(0x1AFFFFFF),
-                            Color(0x33FFFFFF),
-                            Color(0x0DFFFFFF),
+                            IsleColors.TubeHighlightSoft,
+                            IsleColors.StrokeStrong,
+                            IsleColors.TubeHighlightFaint,
                             Color.Transparent,
                         ),
                         startX = left,
@@ -427,7 +439,7 @@ fun DeviceTube(modifier: Modifier = Modifier, colors: List<Color>, isOn: Boolean
                 )
             }
         }
-        drawPath(tubePath, Color(0x33FFFFFF), style = Stroke(width = 1.4f.dp.toPx()))
+        drawPath(tubePath, IsleColors.StrokeStrong, style = Stroke(width = 1.4f.dp.toPx()))
         // 管顶的掠射高光：渐变到全透明，避免出现一条生硬的横接缝
         val sheenPath = Path().apply {
             addRoundRect(
@@ -435,7 +447,7 @@ fun DeviceTube(modifier: Modifier = Modifier, colors: List<Color>, isOn: Boolean
                     left = left,
                     top = top,
                     right = left + tubeWidth,
-                    bottom = top + tubeHeight * 0.62f,
+                    bottom = top + tubeHeight * TUBE_SHEEN_HEIGHT_RATIO,
                     radiusX = corner,
                     radiusY = corner,
                 ),
@@ -444,12 +456,12 @@ fun DeviceTube(modifier: Modifier = Modifier, colors: List<Color>, isOn: Boolean
         clipPath(sheenPath) {
             drawRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0x2BFFFFFF), Color(0x08FFFFFF), Color(0x00FFFFFF)),
+                    colors = listOf(IsleColors.TubeSheenStrong, IsleColors.TubeSheenMid, IsleColors.SheenTransparent),
                     startY = top,
-                    endY = top + tubeHeight * 0.62f,
+                    endY = top + tubeHeight * TUBE_SHEEN_HEIGHT_RATIO,
                 ),
                 topLeft = Offset(left, top),
-                size = Size(tubeWidth, tubeHeight * 0.62f),
+                size = Size(tubeWidth, tubeHeight * TUBE_SHEEN_HEIGHT_RATIO),
             )
         }
 
@@ -469,28 +481,31 @@ fun DeviceTube(modifier: Modifier = Modifier, colors: List<Color>, isOn: Boolean
         drawPath(
             baseShape,
             Brush.verticalGradient(
-                colors = listOf(Color(0xFF8A9099), Color(0xFF4A4F58), Color(0xFF23262C)),
+                colors = listOf(IsleColors.BaseMetalLight, IsleColors.BaseMetalMid, IsleColors.BaseMetalDark),
                 startY = baseTop,
                 endY = baseTop + baseHeight,
             ),
         )
-        drawPath(baseShape, Color(0x22FFFFFF), style = Stroke(width = 1.dp.toPx()))
+        drawPath(baseShape, IsleColors.BaseStroke, style = Stroke(width = 1.dp.toPx()))
         // 底座顶面高光
         drawRoundRect(
             brush = Brush.horizontalGradient(
-                listOf(Color(0x00FFFFFF), Color(0x66FFFFFF), Color(0x00FFFFFF)),
+                listOf(IsleColors.SheenTransparent, IsleColors.BaseSheenCenter, IsleColors.SheenTransparent),
                 startX = baseLeft,
                 endX = baseLeft + baseWidth,
             ),
-            topLeft = Offset(baseLeft + baseWidth * 0.12f, baseTop + baseHeight * 0.06f),
-            size = Size(baseWidth * 0.76f, 1.6f.dp.toPx()),
+            topLeft = Offset(
+                baseLeft + baseWidth * TUBE_BASE_SHEEN_LEFT_RATIO,
+                baseTop + baseHeight * TUBE_BASE_SHEEN_TOP_RATIO,
+            ),
+            size = Size(baseWidth * TUBE_BASE_SHEEN_WIDTH_RATIO, 1.6f.dp.toPx()),
             cornerRadius = CornerRadius(1f, 1f),
         )
         // 指示灯
         drawCircle(
-            color = if (isOn) Color(0xFF9FF5D2) else Color(0x33FFFFFF),
+            color = if (isOn) IsleColors.IndicatorOn else IsleColors.StrokeStrong,
             radius = 1.6f.dp.toPx(),
-            center = Offset(w / 2f, baseTop + baseHeight * 0.74f),
+            center = Offset(w / 2f, baseTop + baseHeight * TUBE_INDICATOR_Y_RATIO),
         )
     }
 }
@@ -510,7 +525,7 @@ fun EffectTitle(effect: EffectInfo, modifier: Modifier = Modifier) {
         if (effect.hasChineseName) {
             Text(
                 text = effect.name,
-                color = Color(0xCCFFFFFF).copy(alpha = 0.62f),
+                color = IsleColors.CaptionOnGlass.copy(alpha = CAPTION_ALPHA),
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -518,3 +533,43 @@ fun EffectTitle(effect: EffectInfo, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** 星标图标占按钮直径的比例。 */
+private const val STAR_ICON_RATIO = 0.55f
+
+/** 灯管示意：亮度映射到光强的下限与可调范围（关灯为 0）。 */
+private const val TUBE_MIN_INTENSITY = 0.25f
+private const val TUBE_INTENSITY_RANGE = 0.75f
+
+/** 灯管示意的几何比例（相对画布宽高或管宽）。 */
+private const val CENTER_RATIO = 0.5f
+private const val TUBE_WIDTH_RATIO = 0.34f
+private const val TUBE_TOP_RATIO = 0.06f
+private const val TUBE_HEIGHT_RATIO = 0.60f
+private const val TUBE_BASE_WIDTH_RATIO = 1.16f
+private const val TUBE_BASE_HEIGHT_RATIO = 0.16f
+private const val TUBE_CORNER_RATIO = 0.16f
+private const val TUBE_GLOW_CENTER_Y = 0.45f
+private const val TUBE_SHADOW_CENTER_Y = 0.92f
+private const val TUBE_SHADOW_HALF_WIDTH_RATIO = 0.72f
+private const val TUBE_SHADOW_TOP_RATIO = 0.62f
+private const val TUBE_SHADOW_WIDTH_RATIO = 1.44f
+private const val TUBE_SHADOW_HEIGHT_RATIO = 0.62f
+private const val TUBE_SHEEN_HEIGHT_RATIO = 0.62f
+private const val TUBE_BASE_SHEEN_LEFT_RATIO = 0.12f
+private const val TUBE_BASE_SHEEN_TOP_RATIO = 0.06f
+private const val TUBE_BASE_SHEEN_WIDTH_RATIO = 0.76f
+private const val TUBE_INDICATOR_Y_RATIO = 0.74f
+
+/** 灯管内三团流动光斑的相位错开、漂移幅度与半径脉动。 */
+private const val TUBE_BLOB_PHASE_STEP = 2.1f
+private const val TUBE_BLOB_X_AMPLITUDE = 0.26f
+private const val TUBE_BLOB_X_SPEED = 0.7f
+private const val TUBE_BLOB_Y_AMPLITUDE = 0.30f
+private const val TUBE_BLOB_Y_SPEED = 0.9f
+private const val TUBE_BLOB_Y_PHASE = 1.7f
+private const val TUBE_BLOB_RADIUS_RATIO = 0.62f
+private const val TUBE_BLOB_RADIUS_PULSE = 0.12f
+
+/** 英文名说明文字的透明度。 */
+private const val CAPTION_ALPHA = 0.62f

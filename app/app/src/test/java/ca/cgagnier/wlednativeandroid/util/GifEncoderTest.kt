@@ -40,7 +40,7 @@ class GifEncoderTest {
         val width = 40
         val height = 24
         val palette = IntArray(256) { index ->
-            (index shl 16) or ((index * 3 and 0xFF) shl 8) or (255 - index)
+            (index shl 16) or ((index * 3 and 0xFF) shl 8) or 255 - index
         }
         val indices = ByteArray(width * height) { (it * 7 % 256).toByte() }
 
@@ -54,7 +54,7 @@ class GifEncoderTest {
     fun `handles dictionary overflow and clear code`() {
         val width = 64
         val height = 64
-        val palette = IntArray(256) { index -> (index shl 16) or ((255 - index) shl 8) or (index * 5 and 0xFF) }
+        val palette = IntArray(256) { index -> (index shl 16) or (255 - index shl 8) or (index * 5 and 0xFF) }
         val random = java.util.Random(7L)
         val indices = ByteArray(width * height) { random.nextInt(256).toByte() }
 

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,7 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,7 +48,11 @@ import ca.cgagnier.wlednativeandroid.service.provisioning.ProvisioningWifiNetwor
 import ca.cgagnier.wlednativeandroid.ui.components.deviceName
 import org.koin.androidx.compose.koinViewModel
 
+/** Wi-Fi 列表最多展示的附近网络数，超出部分靠手动输入。 */
+private const val MAX_VISIBLE_WIFI_NETWORKS = 6
+
 @Composable
+@Suppress("LongMethod", "CyclomaticComplexMethod") // 声明式布局加步骤分发：各步骤的 when 分支与启动器同属一个添加流程
 fun DeviceAdd(
     modifier: Modifier = Modifier,
     onDismissRequest: () -> Unit,
@@ -297,6 +299,7 @@ private fun LampRow(lamp: BleProvisioningDevice, onClick: () -> Unit) {
 }
 
 @Composable
+@Suppress("LongMethod") // 声明式布局：选网、输密码与操作按钮自上而下排列
 private fun WifiSetupStep(
     state: DeviceAddState,
     viewModel: DeviceAddViewModel,
@@ -333,7 +336,7 @@ private fun WifiSetupStep(
         }
     }
 
-    state.networks.take(6).forEach { network ->
+    state.networks.take(MAX_VISIBLE_WIFI_NETWORKS).forEach { network ->
         WifiNetworkRow(
             network = network,
             selected = state.ssid == network.ssid,

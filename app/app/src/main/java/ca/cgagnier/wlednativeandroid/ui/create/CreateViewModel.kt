@@ -8,12 +8,15 @@ import ca.cgagnier.wlednativeandroid.model.FavoriteEffect
 import ca.cgagnier.wlednativeandroid.model.wledapi.Segment
 import ca.cgagnier.wlednativeandroid.repository.FavoriteEffectDao
 import ca.cgagnier.wlednativeandroid.service.DeviceConnectionManager
+import ca.cgagnier.wlednativeandroid.service.api.ApiResponse
+import ca.cgagnier.wlednativeandroid.service.api.DeviceApi
 import ca.cgagnier.wlednativeandroid.service.api.DeviceApiFactory
 import ca.cgagnier.wlednativeandroid.service.websocket.DeviceWithState
 import ca.cgagnier.wlednativeandroid.ui.effects.EffectCatalog
 import ca.cgagnier.wlednativeandroid.ui.effects.PaletteTemplate
 import ca.cgagnier.wlednativeandroid.ui.effects.PaletteTemplateStore
 import ca.cgagnier.wlednativeandroid.ui.effects.packRgb
+import ca.cgagnier.wlednativeandroid.ui.effects.unpackRgb
 import ca.cgagnier.wlednativeandroid.ui.isle.SelectedDeviceStore
 import ca.cgagnier.wlednativeandroid.util.GifEncoder
 import ca.cgagnier.wlednativeandroid.util.normalizedToChannel
@@ -53,7 +56,44 @@ private fun requireEffectId(name: String): Int = EffectCatalog.byName(name)?.id
 
 private val IMAGE_EFFECT = requireEffectId("Image")
 
-private const val COLOR_SLOT_COUNT = 3
+/** `0xRRGGBB` 的掩码，剥掉 alpha 只留颜色分量。 */
+private const val RGB_MASK = 0xFFFFFF
+
+/** 模板「添加颜色」候选都已被占用时的兜底色（白色）。 */
+private const val DEFAULT_TEMPLATE_COLOR = 0xFFFFFF
+
+/** 不透明 alpha，拼 ARGB 像素时用。 */
+private val OPAQUE_ALPHA = 0xFF000000.toInt()
+
+/** 拖尾残影百分比上限，与创作页滑杆一致。 */
+private const val TRAIL_MAX_PERCENT = 90
+
+/** 暗部裁剪阈值上限（单通道最大值）。 */
+private const val DARK_CUTOFF_MAX = 255
+
+/** 设备矩阵行列的下限，太小栅格化没有意义。 */
+private const val MIN_GRID_SIDE = 4
+
+/** 速度滑杆 0..1 换成百分比的倍数。 */
+private const val PERCENT_SCALE = 100f
+
+/** HSV 三个分量（色相/饱和度/明度）的数组长度。 */
+private const val HSV_COMPONENT_COUNT = 3
+
+/** 色轮下发时明度的小幅提升，抵消饱和度压缩后的发暗。 */
+private const val VALUE_BOOST = 0.1f
+
+/** GIF 调色板量化 RGB332：红/绿各保留高 3 位、蓝保留高 2 位。 */
+private const val RGB332_RED_GREEN_MASK = 0xE0
+private const val RGB332_BLUE_MASK = 0xC0
+
+/** 红/绿通道在 `0xRRGGBB` 里的位移。 */
+private const val RED_SHIFT = 16
+private const val GREEN_SHIFT = 8
+
+/** HTTP 成功状态码范围，上传响应在此范围内才算成功。 */
+private val HTTP_SUCCESS_RANGE = 200..299
+
 private const val DEFAULT_GRID_COLS = 16
 private const val DEFAULT_GRID_ROWS = 10
 private const val MAX_GRID_SIDE = 40
@@ -190,14 +230,14 @@ class CreateViewModel(
         val current = _templateColors.value
         if (index !in current.indices) return
         _templateColors.value = current.toMutableList().apply {
-            this[index] = packed and 0xFFFFFF
+            this[index] = packed and RGB_MASK
         }
     }
 
     fun addTemplateColor() {
         val current = _templateColors.value
         if (current.size >= PaletteTemplateStore.MAX_COLORS) return
-        val candidate = TEMPLATE_ADD_COLORS.firstOrNull { it !in current } ?: 0xFFFFFF
+        val candidate = TEMPLATE_ADD_COLORS.firstOrNull { it !in current } ?: DEFAULT_TEMPLATE_COLOR
         _templateColors.value = current + candidate
     }
 
@@ -242,15 +282,15 @@ class CreateViewModel(
     }
 
     fun setTrailPercent(value: Int) {
-        _trailPercent.value = value.coerceIn(0, 90)
+        _trailPercent.value = value.coerceIn(0, TRAIL_MAX_PERCENT)
     }
 
     fun setDarkCutoff(value: Int) {
-        _darkCutoff.value = value.coerceIn(0, 255)
+        _darkCutoff.value = value.coerceIn(0, DARK_CUTOFF_MAX)
     }
 
     fun setBackground(packed: Int) {
-        _background.value = packed and 0xFFFFFF
+        _background.value = packed and RGB_MASK
     }
 
     fun addLayer(type: GraphicLayerType) {
@@ -306,8 +346,8 @@ class CreateViewModel(
      */
     fun configureGrid(device: DeviceWithState?) {
         val leds = device?.stateInfo?.info?.leds ?: return
-        val cols = leds.width.coerceIn(4, MAX_GRID_SIDE)
-        val rows = leds.height.coerceIn(4, MAX_GRID_SIDE)
+        val cols = leds.width.coerceIn(MIN_GRID_SIDE, MAX_GRID_SIDE)
+        val rows = leds.height.coerceIn(MIN_GRID_SIDE, MAX_GRID_SIDE)
         if (cols == _gridCols.value && rows == _gridRows.value) return
         _gridCols.value = cols
         _gridRows.value = rows
@@ -332,7 +372,7 @@ class CreateViewModel(
             delay(PREVIEW_DEBOUNCE_MS)
             val (count, preview) = withContext(Dispatchers.Default) {
                 GraphicComposer.frameCount(appContext, cols, rows, layers) to
-                    GraphicComposer.renderPreview(appContext, cols, rows, layers, options)
+                    GraphicComposer.renderPreview(GraphicRenderRequest(appContext, cols, rows, layers, options))
             }
             _frameCount.value = count.coerceAtLeast(1)
             _grid.value = preview
@@ -394,143 +434,171 @@ class CreateViewModel(
         val speed = _speed.value
         viewModelScope.launch {
             try {
-                // 多灯同步时 UDP 只同步效果参数、不传图片文件，另一盏没有 GIF 就显示不出来。
-                // 因此投送到所有在线设备（当前设备优先），逐台上传并切换效果。
-                val targets = (listOf(device) + devices.value.filter { it.isOnline })
-                    .distinctBy { it.device.macAddress }
-                // 每台设备矩阵尺寸不同（G01 17×21、C01 9×23），必须按各自
-                // 行列分别渲染；同一份 GIF 发给不同尺寸的灯会错位跳动。
-                // 相同尺寸共用一份渲染结果，先按尺寸并行渲染再并行上传：
-                // 旧写法逐台串行，一台超时（3 次 × 180 秒）堵住后面所有灯。
-                val sizes = targets.map { target ->
-                    val leds = target.stateInfo?.info?.leds
-                    (leds?.width ?: _gridCols.value).coerceIn(4, MAX_GRID_SIDE) to
-                        (leds?.height ?: _gridRows.value).coerceIn(4, MAX_GRID_SIDE)
-                }
-                val payloads: Map<Pair<Int, Int>, Result<Pair<ByteArray, String>>> =
-                    supervisorScope {
-                        sizes.distinct().map { (cols, rows) ->
-                            async(Dispatchers.Default) {
-                                (cols to rows) to runCatching {
-                                    val frames = GraphicComposer.renderFrames(
-                                        context = appContext,
-                                        cols = cols,
-                                        rows = rows,
-                                        layers = layers,
-                                        options = options,
-                                    )
-                                    require(frames.any { frame -> frame.colors.any { it != 0 } }) {
-                                        "内容还没有点亮任何灯珠"
-                                    }
-                                    val bytes = buildGif(frames, cols, rows)
-                                    bytes to customGraphicFileName(bytes)
-                                }
-                            }
-                        }.awaitAll().toMap()
-                    }
-                val completed = java.util.concurrent.atomic.AtomicInteger(0)
-                val failures: List<String> = supervisorScope {
-                    targets.mapIndexed { index, target ->
-                        async {
-                            val name = target.device.customName.ifBlank {
-                                target.device.originalName.ifBlank { target.device.address }
-                            }
-                            val payload = payloads.getValue(sizes[index]).getOrElse { error ->
-                                return@async "$name：${uploadErrorMessage(error)}"
-                            }
-                            val (bytes, fileName) = payload
-                            val outcome = runCatching {
-                                val api = deviceApiFactory.create(
-                                    target.device,
-                                    UPLOAD_TIMEOUT_SECONDS,
-                                )
-                                var lastError: Throwable? = null
-                                var response: ca.cgagnier.wlednativeandroid.service.api
-                                    .ApiResponse<String>? = null
-                                for (attempt in 1..UPLOAD_ATTEMPTS) {
-                                    try {
-                                        response = api.uploadFile(bytes, fileName)
-                                        if (response.code in 200..299) break
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        lastError = e
-                                    }
-                                    if (attempt < UPLOAD_ATTEMPTS) delay(UPLOAD_RETRY_DELAY_MS)
-                                }
-                                response ?: throw (
-                                    lastError ?: IllegalStateException("upload failed")
-                                    )
-                            }
-                            // runCatching 会吞 CancellationException，必须显式重抛，
-                            // 否则页面销毁后仍继续给剩余设备投送。
-                            outcome.exceptionOrNull()?.let { error ->
-                                if (error is CancellationException) throw error
-                            }
-                            val uploaded = outcome.getOrNull()?.code in 200..299
-                            // 切换效果也在单台兜底内：sendSegmentPatch 抛
-                            // 异常不能让 awaitAll 抛、其余灯结果丢失，
-                            // 记为本台「切换效果失败」。
-                            val applied = if (!uploaded) {
-                                false
-                            } else {
-                                try {
-                                    deviceConnectionManager.sendSegmentPatch(
-                                        target.device.macAddress,
-                                    ) {
-                                        it.copy(
-                                            effect = IMAGE_EFFECT,
-                                            name = fileName,
-                                            effectSpeed = normalizedToChannel(
-                                                graphicSpeedFraction(speed),
-                                            ),
-                                        )
-                                    }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
-                                    false
-                                }
-                            }
-                            val done = completed.incrementAndGet()
-                            _status.value = CreateStatus(
-                                "正在投送（$done/${targets.size}）",
-                                isError = false,
-                            )
-                            when {
-                                !uploaded ->
-                                    "$name：${uploadErrorMessage(outcome.exceptionOrNull())}"
-
-                                !applied -> "$name：图片已上传，但切换效果失败"
-
-                                else -> null
-                            }
-                        }
-                    }.awaitAll().filterNotNull()
-                }
-                _status.value = when {
-                    failures.isEmpty() -> CreateStatus(
-                        if (targets.size > 1) {
-                            "自定义图文已投送到 ${targets.size} 台设备"
-                        } else {
-                            "自定义图文已投送"
-                        },
-                        isError = false,
-                    )
-
-                    failures.size == targets.size ->
-                        CreateStatus(failures.joinToString("；"), isError = true)
-
-                    else -> CreateStatus(
-                        "已投送 ${targets.size - failures.size}/${targets.size} 台，" +
-                            "失败：${failures.joinToString("；")}",
-                        isError = true,
-                    )
-                }
+                val outcome = uploadToAllDevices(device, appContext, layers, options, speed)
+                _status.value = uploadSummary(outcome)
             } finally {
                 _busy.value = false
             }
         }
+    }
+
+    /** 一次多设备投送的结果：目标台数与逐台失败原因（空表示全部成功）。 */
+    private data class UploadOutcome(val targetCount: Int, val failures: List<String>)
+
+    /**
+     * 投送到所有在线设备（当前设备优先），逐台上传并切换效果。
+     *
+     * 多灯同步时 UDP 只同步效果参数、不传图片文件，另一盏没有 GIF 就显示不出来，
+     * 因此每台都要单独拿到文件。
+     */
+    private suspend fun uploadToAllDevices(
+        device: DeviceWithState,
+        appContext: Context,
+        layers: List<GraphicLayer>,
+        options: GraphicOptions,
+        speed: Float,
+    ): UploadOutcome {
+        val targets = (listOf(device) + devices.value.filter { it.isOnline })
+            .distinctBy { it.device.macAddress }
+        val sizes = targets.map { targetGridSize(it) }
+        val payloads = renderPayloads(sizes, appContext, layers, options)
+        val completed = java.util.concurrent.atomic.AtomicInteger(0)
+        val failures: List<String> = supervisorScope {
+            targets.mapIndexed { index, target ->
+                async {
+                    uploadToTarget(target, payloads.getValue(sizes[index]), speed, completed, targets.size)
+                }
+            }.awaitAll().filterNotNull()
+        }
+        return UploadOutcome(targets.size, failures)
+    }
+
+    /** 每台设备矩阵尺寸不同（G01 17×21、C01 9×23），必须按各自 行列分别渲染。 */
+    private fun targetGridSize(target: DeviceWithState): Pair<Int, Int> {
+        val leds = target.stateInfo?.info?.leds
+        return (leds?.width ?: _gridCols.value).coerceIn(MIN_GRID_SIDE, MAX_GRID_SIDE) to
+            (leds?.height ?: _gridRows.value).coerceIn(MIN_GRID_SIDE, MAX_GRID_SIDE)
+    }
+
+    /**
+     * 相同尺寸共用一份渲染结果，先按尺寸并行渲染再并行上传：
+     * 旧写法逐台串行，一台超时（3 次 × 180 秒）堵住后面所有灯。
+     * 同一份 GIF 发给不同尺寸的灯会错位跳动，所以按尺寸分组。
+     */
+    private suspend fun renderPayloads(
+        sizes: List<Pair<Int, Int>>,
+        appContext: Context,
+        layers: List<GraphicLayer>,
+        options: GraphicOptions,
+    ): Map<Pair<Int, Int>, Result<Pair<ByteArray, String>>> = supervisorScope {
+        sizes.distinct().map { (cols, rows) ->
+            async(Dispatchers.Default) {
+                (cols to rows) to runCatching {
+                    val frames = GraphicComposer.renderFrames(
+                        GraphicRenderRequest(appContext, cols, rows, layers, options),
+                    )
+                    require(frames.any { frame -> frame.colors.any { it != 0 } }) {
+                        "内容还没有点亮任何灯珠"
+                    }
+                    val bytes = buildGif(frames, cols, rows)
+                    bytes to customGraphicFileName(bytes)
+                }
+            }
+        }.awaitAll().toMap()
+    }
+
+    /** 单台投送：上传 GIF 后切换到 Image 效果；失败返回带设备名的提示，成功返回 null。 */
+    private suspend fun uploadToTarget(
+        target: DeviceWithState,
+        payloadResult: Result<Pair<ByteArray, String>>,
+        speed: Float,
+        completed: java.util.concurrent.atomic.AtomicInteger,
+        targetCount: Int,
+    ): String? {
+        val name = target.device.customName.ifBlank {
+            target.device.originalName.ifBlank { target.device.address }
+        }
+        val payload = payloadResult.getOrElse { error ->
+            return "$name：${uploadErrorMessage(error)}"
+        }
+        val (bytes, fileName) = payload
+        val outcome = runCatching {
+            val api = deviceApiFactory.create(target.device, UPLOAD_TIMEOUT_SECONDS)
+            uploadWithRetries(api, bytes, fileName)
+        }
+        // runCatching 会吞 CancellationException，必须显式重抛，
+        // 否则页面销毁后仍继续给剩余设备投送。
+        outcome.exceptionOrNull()?.let { error ->
+            if (error is CancellationException) throw error
+        }
+        val uploaded = outcome.getOrNull()?.code in HTTP_SUCCESS_RANGE
+        // 切换效果也在单台兜底内：sendSegmentPatch 抛异常不能让
+        // awaitAll 抛、其余灯结果丢失，记为本台「切换效果失败」。
+        val applied = if (!uploaded) false else applyImageEffect(target, fileName, speed)
+        val done = completed.incrementAndGet()
+        _status.value = CreateStatus("正在投送（$done/$targetCount）", isError = false)
+        return when {
+            !uploaded -> "$name：${uploadErrorMessage(outcome.exceptionOrNull())}"
+            !applied -> "$name：图片已上传，但切换效果失败"
+            else -> null
+        }
+    }
+
+    /** 上传失败自动重试；全部失败时抛最后一次的异常（没有异常信息则抛通用错误）。 */
+    private suspend fun uploadWithRetries(api: DeviceApi, bytes: ByteArray, fileName: String): ApiResponse<String> {
+        var lastError: Throwable? = null
+        var response: ApiResponse<String>? = null
+        for (attempt in 1..UPLOAD_ATTEMPTS) {
+            val attemptResult = runCatching { api.uploadFile(bytes, fileName) }
+            attemptResult.exceptionOrNull()?.let { error ->
+                // 取消与致命错误不重试、直接上抛，其余网络异常记录后重试
+                if (error is CancellationException || error is Error) throw error
+                lastError = error
+            }
+            attemptResult.getOrNull()?.let { response = it }
+            if (response?.code in HTTP_SUCCESS_RANGE) break
+            if (attempt < UPLOAD_ATTEMPTS) delay(UPLOAD_RETRY_DELAY_MS)
+        }
+        response?.let { return it }
+        lastError?.let { throw it }
+        error("upload failed")
+    }
+
+    /** 上传成功后把段落切到 Image 效果并指向刚上传的文件；异常记为切换失败。 */
+    private suspend fun applyImageEffect(target: DeviceWithState, fileName: String, speed: Float): Boolean {
+        val outcome = runCatching {
+            deviceConnectionManager.sendSegmentPatch(target.device.macAddress) {
+                it.copy(
+                    effect = IMAGE_EFFECT,
+                    name = fileName,
+                    effectSpeed = normalizedToChannel(graphicSpeedFraction(speed)),
+                )
+            }
+        }
+        outcome.exceptionOrNull()?.let { error ->
+            if (error is CancellationException) throw error
+        }
+        return outcome.getOrDefault(false)
+    }
+
+    private fun uploadSummary(outcome: UploadOutcome): CreateStatus = when {
+        outcome.failures.isEmpty() -> CreateStatus(
+            if (outcome.targetCount > 1) {
+                "自定义图文已投送到 ${outcome.targetCount} 台设备"
+            } else {
+                "自定义图文已投送"
+            },
+            isError = false,
+        )
+
+        outcome.failures.size == outcome.targetCount ->
+            CreateStatus(outcome.failures.joinToString("；"), isError = true)
+
+        else -> CreateStatus(
+            "已投送 ${outcome.targetCount - outcome.failures.size}/${outcome.targetCount} 台，" +
+                "失败：${outcome.failures.joinToString("；")}",
+            isError = true,
+        )
     }
 
     /**
@@ -587,28 +655,20 @@ class CreateViewModel(
         // speed 与收藏名一并快照：后台渲染期间用户继续改内容，
         // 旧写法在协程里读 _speed/_layers，存下的 GIF、速度、
         // 名称可能不是同一时刻的状态。
-        val speedPercent = (_speed.value * 100f).roundToInt()
+        val speedPercent = (_speed.value * PERCENT_SCALE).roundToInt()
         val favoriteName = graphicFavoriteName(layers)
         viewModelScope.launch {
             try {
                 val outcome = runCatching {
                     withContext(Dispatchers.Default) {
                         val frames = GraphicComposer.renderFrames(
-                            context = appContext,
-                            cols = cols,
-                            rows = rows,
-                            layers = layers,
-                            options = options,
+                            GraphicRenderRequest(appContext, cols, rows, layers, options),
                         )
                         require(frames.any { frame -> frame.colors.any { it != 0 } }) {
                             "内容还没有点亮任何灯珠"
                         }
                         val preview = GraphicComposer.renderPreview(
-                            context = appContext,
-                            cols = cols,
-                            rows = rows,
-                            layers = layers,
-                            options = options,
+                            GraphicRenderRequest(appContext, cols, rows, layers, options),
                         )
                         customGraphicStore.add(
                             gif = buildGif(frames, cols, rows),
@@ -652,10 +712,10 @@ class CreateViewModel(
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(width * height)
         for (y in 0 until height) {
-            val row = (y / PREVIEW_CELL_SCALE) * cols
+            val row = y / PREVIEW_CELL_SCALE * cols
             for (x in 0 until width) {
                 val packed = colors.getOrElse(row + x / PREVIEW_CELL_SCALE) { 0 }
-                pixels[y * width + x] = packed or 0xFF000000.toInt()
+                pixels[y * width + x] = packed or OPAQUE_ALPHA
             }
         }
         bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
@@ -665,17 +725,13 @@ class CreateViewModel(
     private fun currentSegment(device: DeviceWithState): Segment? = device.stateInfo?.state?.segment?.firstOrNull()
 
     private fun applySaturation(packed: Int): List<Int> {
-        val hsv = FloatArray(3)
-        AndroidColor.RGBToHSV(
-            (packed shr 16) and 0xFF,
-            (packed shr 8) and 0xFF,
-            packed and 0xFF,
-            hsv,
-        )
+        val hsv = FloatArray(HSV_COMPONENT_COUNT)
+        val (red, green, blue) = packed.unpackRgb()
+        AndroidColor.RGBToHSV(red, green, blue, hsv)
         val rgb = AndroidColor.HSVToColor(
-            floatArrayOf(hsv[0], hsv[1] * _saturation.value, 1f.coerceAtMost(hsv[2] + 0.1f)),
+            floatArrayOf(hsv[0], hsv[1] * _saturation.value, 1f.coerceAtMost(hsv[2] + VALUE_BOOST)),
         )
-        return listOf((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
+        return rgb.unpackRgb()
     }
 
     private fun applyPacked(packed: Int): Int {
@@ -688,14 +744,14 @@ class CreateViewModel(
         val palette = LinkedHashMap<Int, Int>()
         palette[0] = 0
         fun quantize(rgb: Int): Int {
-            val r = (rgb shr 16) and 0xE0
-            val g = (rgb shr 8) and 0xE0
-            val b = rgb and 0xC0
-            return (r shl 16) or (g shl 8) or b
+            val r = (rgb shr RED_SHIFT) and RGB332_RED_GREEN_MASK
+            val g = (rgb shr GREEN_SHIFT) and RGB332_RED_GREEN_MASK
+            val b = rgb and RGB332_BLUE_MASK
+            return (r shl RED_SHIFT) or (g shl GREEN_SHIFT) or b
         }
         val encoded = frames.map { frame ->
             val indices = ByteArray(frame.colors.size) { index ->
-                val q = quantize(frame.colors[index] and 0xFFFFFF)
+                val q = quantize(frame.colors[index] and RGB_MASK)
                 val slot = palette.getOrPut(q) { palette.size }
                 slot.toByte()
             }

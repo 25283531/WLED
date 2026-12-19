@@ -14,6 +14,7 @@ import ca.cgagnier.wlednativeandroid.ui.effects.buildEffectSegment
 import ca.cgagnier.wlednativeandroid.ui.effects.filterEffects
 import ca.cgagnier.wlednativeandroid.ui.effects.packRgb
 import ca.cgagnier.wlednativeandroid.ui.isle.SelectedDeviceStore
+import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -26,6 +27,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+
+private const val TAG = "LibraryViewModel"
+private val logger = Logger.withTag(TAG)
 
 private const val FAVORITES_SUBSCRIPTION_TIMEOUT_MS = 5_000L
 
@@ -111,6 +115,8 @@ class LibraryViewModel(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                            // 单台应用失败记日志，不静默吞掉；结果仍逐台汇总
+                            logger.e(e) { "Failed to apply effect $effectId to $mac" }
                             false
                         }
                     }

@@ -1,11 +1,14 @@
 package ca.cgagnier.wlednativeandroid.audio
 
+import co.touchlab.kermit.Logger
 import java.io.Closeable
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+
+private val logger = Logger.withTag("WledAudioSyncSender")
 
 /**
  * WLED Audio Sync v2 的 44 字节包编码。
@@ -33,6 +36,7 @@ object WledAudioSyncPacket {
     const val SIZE = 44
 
     private const val GEQ_CHANNELS = 16
+    private const val MAX_RAW_LEVEL = 255
     private const val PEAK_ON: Byte = 1
     private const val PEAK_OFF: Byte = 0
     private const val RESERVED_SHORT: Short = 0
@@ -43,7 +47,7 @@ object WledAudioSyncPacket {
         val buffer = ByteBuffer.allocate(SIZE).order(ByteOrder.LITTLE_ENDIAN)
         buffer.put(HEADER)
         // reserved1[0]：AGC 前的原始响度，供固件的音量条型灯效还原"声量等级"
-        buffer.put(frame.rawLevel.coerceIn(0, 255).toByte())
+        buffer.put(frame.rawLevel.coerceIn(0, MAX_RAW_LEVEL).toByte())
         buffer.put(RESERVED_ONE)
         buffer.putFloat(frame.sampleRaw)
         buffer.putFloat(frame.sampleSmth)
@@ -92,7 +96,9 @@ class WledAudioSyncSender(private val host: String, private val port: Int = DEFA
         socket.send(DatagramPacket(bytes, bytes.size, target, port))
         true
     } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-        // 网络边界：网卡切换、地址暂时不可解析都只意味着这次没发出去
+        // 网络边界：网卡切换、地址暂时不可解析都只意味着这次没发出去；
+        // 保留宽捕获以免单次发送异常打断采集循环，但要留日志定位。
+        logger.w(e) { "audio sync send to $address failed" }
         false
     }
 

@@ -1,5 +1,6 @@
 package ca.cgagnier.wlednativeandroid.service.update
 
+import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +15,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 
 /** 统一固件分发通道的根地址，固件与 manifest 都放在这里的 /firmware 目录下。 */
@@ -22,6 +25,9 @@ const val FIRMWARE_CHANNEL_BASE_URL = "https://alist.250886.xyz:32123"
 private const val MANIFEST_PATH = "/firmware/manifest.json"
 private const val ALIST_FILE_API = "/api/fs/get"
 private const val DOWNLOAD_BUFFER_SIZE = 64 * 1024
+private const val BYTE_MASK = 0xFF
+private const val HTTP_OK = 200
+private val logger = Logger.withTag("FirmwareReleaseRepository")
 
 /**
  * manifest.json 里的 firmware 节点。
@@ -150,12 +156,14 @@ class FirmwareReleaseRepository(
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): File = withContext(ioDispatcher) {
         downloadArtifact(
-            remoteFile = release.file,
-            dest = File(destDir, "fw-ota-${release.versionCode}.bin"),
-            expectedSize = release.size,
-            expectedSha256 = release.sha256,
-            label = "firmware",
-            onProgress = onProgress,
+            ArtifactRequest(
+                remoteFile = release.file,
+                dest = File(destDir, "fw-ota-${release.versionCode}.bin"),
+                expectedSize = release.size,
+                expectedSha256 = release.sha256,
+                label = "firmware",
+            ),
+            onProgress,
         )
     }
 
@@ -166,78 +174,134 @@ class FirmwareReleaseRepository(
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): File = withContext(ioDispatcher) {
         downloadArtifact(
-            remoteFile = release.file,
-            dest = File(destDir, "app-${release.versionCode}.apk"),
-            expectedSize = release.size,
-            expectedSha256 = release.sha256,
-            label = "app",
-            onProgress = onProgress,
+            ArtifactRequest(
+                remoteFile = release.file,
+                dest = File(destDir, "app-${release.versionCode}.apk"),
+                expectedSize = release.size,
+                expectedSha256 = release.sha256,
+                label = "app",
+            ),
+            onProgress,
         )
     }
 
+    /** 一次产物下载的全部入参（固件/APK 共用同一条校验下载路径）。 */
+    private class ArtifactRequest(
+        val remoteFile: String,
+        val dest: File,
+        val expectedSize: Long,
+        val expectedSha256: String?,
+        val label: String,
+    )
+
     private suspend fun downloadArtifact(
-        remoteFile: String,
-        dest: File,
-        expectedSize: Long,
-        expectedSha256: String?,
-        label: String,
+        request: ArtifactRequest,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): File {
-        // Fail-closed：size/sha256 缺失或格式不对就不下载，校验不是可选项。
-        val expectedSha = expectedSha256?.lowercase()?.trim()
-        if (expectedSize <= 0 || expectedSha.isNullOrEmpty() ||
-            !expectedSha.matches(Regex("[0-9a-f]{64}"))
-        ) {
-            throw FirmwareChannelException("$label manifest entry missing size/sha256")
-        }
-        val remotePath = "/firmware/${remoteFile.trimStart('/')}"
+        val expectedSha = validatedExpectedSha(request)
+        val remotePath = "/firmware/${request.remoteFile.trimStart('/')}"
         val rawUrl = resolveRawUrl(remotePath)
-        dest.parentFile?.mkdirs()
+        request.dest.parentFile?.mkdirs()
         val digest = MessageDigest.getInstance("SHA-256")
-        var written = 0L
 
         try {
-            val request = Request.Builder().url(rawUrl).get().build()
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw FirmwareChannelException("$label download failed: HTTP ${response.code}")
-                }
-                val stream = response.body.byteStream()
-                dest.outputStream().use { output ->
-                    val buffer = ByteArray(DOWNLOAD_BUFFER_SIZE)
-                    while (true) {
-                        val read = stream.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
-                        written += read
-                        val total = expectedSize.takeIf { it > 0 } ?: response.body.contentLength()
-                        onProgress(written, total.coerceAtLeast(0L))
-                    }
-                }
-            }
-
-            if (written != expectedSize) {
-                throw FirmwareChannelException("$label size mismatch: $written != $expectedSize")
-            }
-            val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-            if (actual != expectedSha) {
-                throw FirmwareChecksumException("$label checksum mismatch")
-            }
+            val written = streamArtifactToFile(request, rawUrl, digest, onProgress)
+            verifyDownload(request, written, digest, expectedSha)
             onProgress(written, written)
-            return dest
+            return request.dest
         } catch (e: CancellationException) {
-            dest.delete()
-            throw e
-        } catch (e: Throwable) {
-            dest.delete()
-            if (e is FirmwareChannelException) throw e
-            throw FirmwareChannelException("$label download failed: ${e.message}", e)
+            deletePartialAndThrow(request, e)
+        } catch (e: FirmwareChannelException) {
+            // 已是通道语义的失败（HTTP/大小/校验和）：删残文件后原样上抛，
+            // 不再二次包装，调用方靠类型区分 checksum 失败。
+            deletePartialAndThrow(request, e)
+        } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
+            // 网络/文件边界：OkHttp、文件系统、进度回调抛什么不一，
+            // 统一删残文件并包装成通道异常；保留宽捕获但留日志。
+            // 注意顺序：Cancellation 与 FirmwareChannelException 已在上面分流。
+            logger.e(e) { "${request.label} download failed" }
+            deletePartialAndThrow(
+                request,
+                FirmwareChannelException("${request.label} download failed: ${e.message}", e),
+            )
+        }
+    }
+
+    /** 下载失败统一收尾：删掉残文件（不让半成品被当成完整产物），再上抛原异常。 */
+    private fun deletePartialAndThrow(request: ArtifactRequest, error: Throwable): Nothing {
+        request.dest.delete()
+        throw error
+    }
+
+    /** Fail-closed：size/sha256 缺失或格式不对就不下载，校验不是可选项。 */
+    private fun validatedExpectedSha(request: ArtifactRequest): String {
+        val expectedSha = request.expectedSha256?.lowercase()?.trim()
+        if (request.expectedSize <= 0 || expectedSha.isNullOrEmpty() ||
+            !expectedSha.matches(Regex("[0-9a-f]{64}"))
+        ) {
+            throw FirmwareChannelException("${request.label} manifest entry missing size/sha256")
+        }
+        return expectedSha
+    }
+
+    /** 边下边写边算 sha256，返回实际写入字节数；进度 total 优先用 manifest 声明值。 */
+    private fun streamArtifactToFile(
+        request: ArtifactRequest,
+        rawUrl: String,
+        digest: MessageDigest,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): Long {
+        val httpRequest = Request.Builder().url(rawUrl).get().build()
+        return httpClient.newCall(httpRequest).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw FirmwareChannelException("${request.label} download failed: HTTP ${response.code}")
+            }
+            val stream = response.body.byteStream()
+            request.dest.outputStream().use { output ->
+                copyDownloadStream(stream, output, request, digest, onProgress)
+            }
+        }
+    }
+
+    private fun copyDownloadStream(
+        stream: InputStream,
+        output: OutputStream,
+        request: ArtifactRequest,
+        digest: MessageDigest,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): Long {
+        val buffer = ByteArray(DOWNLOAD_BUFFER_SIZE)
+        var written = 0L
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            digest.update(buffer, 0, read)
+            written += read
+            // expectedSize 已在 validatedExpectedSha 保证 > 0，进度 total 即声明值
+            onProgress(written, request.expectedSize)
+        }
+        return written
+    }
+
+    private fun verifyDownload(request: ArtifactRequest, written: Long, digest: MessageDigest, expectedSha: String) {
+        if (written != request.expectedSize) {
+            throw FirmwareChannelException("${request.label} size mismatch: $written != ${request.expectedSize}")
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and BYTE_MASK) }
+        if (actual != expectedSha) {
+            throw FirmwareChecksumException("${request.label} checksum mismatch")
         }
     }
 
     /** 通过 AList API 换取带签名的直链；签名有时效，所以每次请求都重新获取。 */
     private fun resolveRawUrl(path: String): String {
+        val parsed = fetchAlistEntry(path)
+        return parsed.data?.rawUrl?.takeIf { it.isNotBlank() }
+            ?: throw FirmwareChannelException("AList did not return a raw_url for $path")
+    }
+
+    private fun fetchAlistEntry(path: String): AlistResponse {
         val payload = buildJsonObject { put("path", path) }.toString()
         val request = Request.Builder()
             .url(FIRMWARE_CHANNEL_BASE_URL + ALIST_FILE_API)
@@ -250,14 +314,16 @@ class FirmwareReleaseRepository(
             }
             response.body.string()
         }
-        val parsed = runCatching { json.decodeFromString<AlistResponse>(text) }
-            .getOrElse { throw FirmwareChannelException("AList response parse failed", it) }
-        if (parsed.code != 200) {
+        val parsed = parseAlistResponse(text)
+        if (parsed.code != HTTP_OK) {
             throw FirmwareChannelException("AList ${parsed.code}: ${parsed.message.orEmpty()}")
         }
-        return parsed.data?.rawUrl?.takeIf { it.isNotBlank() }
-            ?: throw FirmwareChannelException("AList did not return a raw_url for $path")
+        return parsed
     }
+
+    private fun parseAlistResponse(text: String): AlistResponse =
+        runCatching { json.decodeFromString<AlistResponse>(text) }
+            .getOrElse { throw FirmwareChannelException("AList response parse failed", it) }
 
     private fun httpGetText(url: String): String {
         val request = Request.Builder().url(url).get().build()

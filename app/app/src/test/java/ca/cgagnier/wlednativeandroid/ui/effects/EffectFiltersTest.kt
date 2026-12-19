@@ -3,6 +3,7 @@ package ca.cgagnier.wlednativeandroid.ui.effects
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 /**
@@ -36,7 +37,8 @@ class EffectFiltersTest {
     }
 
     @Test
-    fun `音乐律动只覆盖声音驱动画面主体的效果`() {
+    @DisplayName("音乐律动只覆盖声音驱动画面主体的效果")
+    fun musicFilterOnlyCoversSoundDrivenEffects() {
         // 只收频谱 / 节拍 / 音量包络真正决定画面主体的效果；
         // 音量仅作亮度辅助的 Pixelwave、Juggles、Matripix、Plasmoid、Swirl、PS Attractor 不算。
         val audioNames = setOf(
@@ -54,7 +56,8 @@ class EffectFiltersTest {
     }
 
     @Test
-    fun `律动模式筛选与目录分组一致`() {
+    @DisplayName("律动模式筛选与目录分组一致")
+    fun rhythmModeFilterMatchesCatalogGrouping() {
         listOf(
             EffectFilter.AURORA to EffectMood.AURORA,
             EffectFilter.MUSIC to EffectMood.MUSIC,
@@ -67,7 +70,8 @@ class EffectFiltersTest {
     }
 
     @Test
-    fun `数字雨归入幻彩极光且隐藏在库外`() {
+    @DisplayName("数字雨归入幻彩极光且隐藏在库外")
+    fun matrixBelongsToAuroraAndHiddenEffectsStayOutOfLibrary() {
         val matrix = EffectCatalog.byName("Matrix")
         assertEquals(EffectMood.AURORA, matrix?.mood, "数字雨应归入幻彩极光")
         assertTrue(filterEffects(all, EffectFilter.AURORA, "").any { it.name == "Matrix" })
@@ -81,7 +85,8 @@ class EffectFiltersTest {
     }
 
     @Test
-    fun `睡眠夜灯不再是灯效分类`() {
+    @DisplayName("睡眠夜灯不再是灯效分类")
+    fun sleepNightLightIsNoLongerAnEffectCategory() {
         // 「睡眠夜灯」已改为设备页的一键暖光动作，不应再出现在筛选/分类里
         assertTrue(EffectFilter.entries.none { it.name == "SLEEP" })
         assertTrue(EffectMood.entries.none { it.name == "SLEEP" })
@@ -89,7 +94,8 @@ class EffectFiltersTest {
     }
 
     @Test
-    fun `搜索同时匹配英文名与中文名`() {
+    @DisplayName("搜索同时匹配英文名与中文名")
+    fun searchMatchesEnglishAndChineseNames() {
         val byEnglish = filterEffects(all, EffectFilter.ALL, "Rainbow")
         val byChinese = filterEffects(all, EffectFilter.ALL, "极光")
         assertTrue(byEnglish.isNotEmpty())
@@ -105,14 +111,16 @@ class EffectFiltersTest {
     }
 
     @Test
-    fun `搜索忽略大小写`() {
+    @DisplayName("搜索忽略大小写")
+    fun searchIsCaseInsensitive() {
         val lower = filterEffects(all, EffectFilter.ALL, "rainbow").map { it.id }
         assertEquals(lower, filterEffects(all, EffectFilter.ALL, "RAINBOW").map { it.id })
         assertTrue(lower.isNotEmpty())
     }
 
     @Test
-    fun `筛选与搜索叠加生效`() {
+    @DisplayName("筛选与搜索叠加生效")
+    fun filterAndSearchCombine() {
         val result = filterEffects(all, EffectFilter.AURORA, "数字雨")
         assertTrue(result.isNotEmpty())
         assertTrue(result.all { it.mood == EffectMood.AURORA })
@@ -120,7 +128,8 @@ class EffectFiltersTest {
     }
 
     @Test
-    fun `搜索无命中时返回空列表`() {
+    @DisplayName("搜索无命中时返回空列表")
+    fun searchWithoutHitsReturnsEmptyList() {
         assertTrue(filterEffects(all, EffectFilter.ALL, "不存在的灯效名字xyz").isEmpty())
     }
 

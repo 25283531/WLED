@@ -222,52 +222,75 @@ class AudioStreamService : Service() {
 
     // region 采集循环
 
-    private fun captureLoop(session: Session) {
-        val analyzer = FftAnalyzer(session.source.sampleRate)
-        val buffer = ShortArray(WINDOW_SIZE)
+    /** 采集循环的跨帧状态（失败计数、不可达起点、上次发送时刻）。 */
+    private class CaptureState {
         var readFailures = 0
         var unreachableSinceMs = 0L
         var lastSendMs = 0L
-        while (session.running) {
-            val read = session.source.readMono(buffer)
-            // 停止请求在 read 阻塞期间到达：迟到帧不分析不发送，
-            // read<=0 也不计失败（那是 requestStop 打断的正常返回）。
-            if (!session.running) return
-            if (read <= 0) {
-                if (++readFailures >= MAX_READ_FAILURES) {
-                    mainHandler.post {
-                        failAndStop(
-                            AudioStreamState.Failed.Failure.CAPTURE_LOST,
-                            session.transport.type,
-                            session.host,
-                        )
-                    }
-                    return
-                }
-                // 读失败时短暂让出 CPU，避免连续空转把一次瞬时错误放大成"采集丢失"
-                runCatching { Thread.sleep(READ_RETRY_MS) }
-                continue
-            }
-            readFailures = 0
-            val now = SystemClock.elapsedRealtime()
-            val frame = analyzer.analyze(buffer, read, now)
-            // FFT 期间收到停止：发送前再查一次，不发迟到帧。
-            if (!session.running) return
+    }
 
-            if (now - lastSendMs >= SEND_INTERVAL_MS) {
-                lastSendMs = now
-                if (!session.transport.send(frame)) {
-                    if (unreachableSinceMs == 0L) unreachableSinceMs = now
-                    if (now - unreachableSinceMs >= UNREACHABLE_MS) {
-                        logger.w { "device unreachable for ${UNREACHABLE_MS}ms" }
-                        unreachableSinceMs = now
-                        mainHandler.post { markUnreachable(session.transport.type) }
-                    }
-                } else if (unreachableSinceMs != 0L) {
-                    unreachableSinceMs = 0L
-                    mainHandler.post { markReachable(session.transport.type) }
-                }
+    private fun captureLoop(session: Session) {
+        val analyzer = FftAnalyzer(session.source.sampleRate)
+        val buffer = ShortArray(WINDOW_SIZE)
+        val state = CaptureState()
+        while (session.running && captureStep(session, analyzer, buffer, state)) {
+            // 单步逻辑在 captureStep，返回 false 即结束循环
+        }
+    }
+
+    /** 采集一步：读一帧、分析、按间隔发送。返回是否继续循环。 */
+    private fun captureStep(
+        session: Session,
+        analyzer: FftAnalyzer,
+        buffer: ShortArray,
+        state: CaptureState,
+    ): Boolean {
+        val read = session.source.readMono(buffer)
+        // 停止请求在 read 阻塞期间到达：迟到帧不分析不发送，
+        // read<=0 也不计失败（那是 requestStop 打断的正常返回）。
+        if (!session.running) return false
+        if (read <= 0) return onReadFailure(session, state)
+        state.readFailures = 0
+        val now = SystemClock.elapsedRealtime()
+        val frame = analyzer.analyze(buffer, read, now)
+        // FFT 期间收到停止：发送前再查一次，不发迟到帧。
+        if (!session.running) return false
+        // 未到发送间隔直接下一帧
+        if (now - state.lastSendMs < SEND_INTERVAL_MS) return true
+        state.lastSendMs = now
+        sendFrame(session, frame, now, state)
+        return true
+    }
+
+    /** 读失败处理：连续失败达上限判定采集丢失并结束循环，否则短暂让出 CPU 后继续。 */
+    private fun onReadFailure(session: Session, state: CaptureState): Boolean {
+        if (++state.readFailures >= MAX_READ_FAILURES) {
+            mainHandler.post {
+                failAndStop(
+                    AudioStreamState.Failed.Failure.CAPTURE_LOST,
+                    session.transport.type,
+                    session.host,
+                )
             }
+            return false
+        }
+        // 读失败时短暂让出 CPU，避免连续空转把一次瞬时错误放大成"采集丢失"
+        runCatching { Thread.sleep(READ_RETRY_MS) }
+        return true
+    }
+
+    /** 发送一帧并维护可达/不可达状态提示。 */
+    private fun sendFrame(session: Session, frame: AudioFrame, now: Long, state: CaptureState) {
+        if (!session.transport.send(frame)) {
+            if (state.unreachableSinceMs == 0L) state.unreachableSinceMs = now
+            if (now - state.unreachableSinceMs >= UNREACHABLE_MS) {
+                logger.w { "device unreachable for ${UNREACHABLE_MS}ms" }
+                state.unreachableSinceMs = now
+                mainHandler.post { markUnreachable(session.transport.type) }
+            }
+        } else if (state.unreachableSinceMs != 0L) {
+            state.unreachableSinceMs = 0L
+            mainHandler.post { markReachable(session.transport.type) }
         }
     }
 

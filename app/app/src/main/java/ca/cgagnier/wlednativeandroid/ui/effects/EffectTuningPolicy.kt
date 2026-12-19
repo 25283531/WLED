@@ -138,23 +138,30 @@ object EffectTuningPolicy {
     fun colorsOnlyViaPalette(effectId: Int?): Boolean = effectId != null &&
         (effectId == fireworksId || effectId == sunriseId || effectId == colorwavesId)
 
+    /**
+     * 强度滑杆文案的查表：键是目录查到的灯效 id。
+     * 目录里查不到的灯效 id 为 null、多个 null 键互相覆盖，但 [intensityLabel] 对 null
+     * 直接返回默认文案，不会查到被覆盖的条目；非 null id 各灯效互不相同，与原先逐项
+     * when 的结果一致。
+     */
+    private val intensityLabels: Map<Int?, IntensityLabel> = mapOf(
+        chaseId to IntensityLabel.WIDTH,
+        strobeMegaId to IntensityLabel.STROBE_COUNT,
+        fireworksId to IntensityLabel.FIREWORK_RATE,
+        colorfulId to IntensityLabel.SOFTNESS,
+        fairyId to IntensityLabel.DOT_COUNT,
+        scrollTextId to IntensityLabel.TEXT_Y_OFFSET,
+        copySegmentId to IntensityLabel.HUE_SHIFT,
+        colorwavesId to IntensityLabel.HUE_SHIFT,
+        railwayId to IntensityLabel.SMOOTHNESS,
+        starburstId to IntensityLabel.FRAGMENTS,
+        rollingBallsId to IntensityLabel.BALL_COUNT,
+        sunriseId to IntensityLabel.WIDTH,
+    )
+
     /** 强度滑杆文案。 */
-    fun intensityLabel(effectId: Int?): IntensityLabel = when {
-        effectId == null -> IntensityLabel.DEFAULT
-        effectId == chaseId -> IntensityLabel.WIDTH
-        effectId == strobeMegaId -> IntensityLabel.STROBE_COUNT
-        effectId == fireworksId -> IntensityLabel.FIREWORK_RATE
-        effectId == colorfulId -> IntensityLabel.SOFTNESS
-        effectId == fairyId -> IntensityLabel.DOT_COUNT
-        effectId == scrollTextId -> IntensityLabel.TEXT_Y_OFFSET
-        effectId == copySegmentId -> IntensityLabel.HUE_SHIFT
-        effectId == colorwavesId -> IntensityLabel.HUE_SHIFT
-        effectId == railwayId -> IntensityLabel.SMOOTHNESS
-        effectId == starburstId -> IntensityLabel.FRAGMENTS
-        effectId == rollingBallsId -> IntensityLabel.BALL_COUNT
-        effectId == sunriseId -> IntensityLabel.WIDTH
-        else -> IntensityLabel.DEFAULT
-    }
+    fun intensityLabel(effectId: Int?): IntensityLabel =
+        if (effectId == null) IntensityLabel.DEFAULT else intensityLabels[effectId] ?: IntensityLabel.DEFAULT
 
     /** 速度滑杆文案。 */
     fun speedLabel(effectId: Int?): SpeedLabel = when {
@@ -186,21 +193,22 @@ object EffectTuningPolicy {
      * 复制段落的色相偏移把滑杆 0..100% 直接映射到 0..255，实际 3% 时颜色已经偏移过度，
      * 因此把通道压缩到原来的 10%（原先 10% 的位置成为现在的 100%）。
      */
-    fun sliderScale(effectId: Int?): Float = if (effectId != null && effectId == copySegmentId) 0.1f else 1f
+    fun sliderScale(effectId: Int?): Float =
+        if (effectId != null && effectId == copySegmentId) COPY_SEGMENT_SLIDER_SCALE else 1f
 
     fun isScrollingText(effectId: Int?): Boolean = effectId != null && effectId == scrollTextId
 
     /** 从通道值还原滑杆百分比（考虑缩放），用于滑杆初始化。 */
     fun channelToSlider(effectId: Int?, channel: Int): Float {
         val scale = sliderScale(effectId)
-        val raw = if (scale <= 0f) 0 else (channel / scale).toInt().coerceIn(0, 255)
-        return raw / 255f
+        val raw = if (scale <= 0f) 0 else (channel / scale).toInt().coerceIn(0, CHANNEL_MAX)
+        return raw / CHANNEL_MAX_FLOAT
     }
 
     /** 滑杆百分比 → 实际下发的通道值（考虑缩放）。 */
     fun sliderToChannel(effectId: Int?, slider: Float): Int {
         val scale = sliderScale(effectId)
-        return (slider.coerceIn(0f, 1f) * 255f * scale).toInt().coerceIn(0, 255)
+        return (slider.coerceIn(0f, 1f) * CHANNEL_MAX_FLOAT * scale).toInt().coerceIn(0, CHANNEL_MAX)
     }
 
     /**
@@ -225,3 +233,10 @@ object EffectTuningPolicy {
         return result
     }
 }
+
+/** 通道值上限（8 位）及其浮点形式，滑杆百分比与通道值互转时用。 */
+private const val CHANNEL_MAX = 255
+private const val CHANNEL_MAX_FLOAT = 255f
+
+/** 复制段落色相偏移的滑杆压缩系数：通道只用前 10%。 */
+private const val COPY_SEGMENT_SLIDER_SCALE = 0.1f

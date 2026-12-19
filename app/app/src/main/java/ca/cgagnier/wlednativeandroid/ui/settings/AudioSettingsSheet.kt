@@ -19,7 +19,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,6 +43,7 @@ import ca.cgagnier.wlednativeandroid.ui.isle.IsleColors
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList") // 音频来源表单弹层布局、分支与参数一体
 fun AudioSettingsSheet(
     uiState: AudioSettingsViewModel.UiState,
     streamState: AudioStreamState,
@@ -58,7 +58,7 @@ fun AudioSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF12141A),
+        containerColor = IsleColors.Sheet,
         contentColor = IsleColors.TextPrimary,
     ) {
         Column(

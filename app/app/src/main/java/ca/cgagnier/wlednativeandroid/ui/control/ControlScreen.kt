@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -71,6 +70,7 @@ private val TIMER_MINUTES = listOf(5, 10, 15, 30, 60, 120)
  * 控制页。取代原先内嵌的固件网页，全部为原生控件。
  */
 @Composable
+@Suppress("LongMethod") // 声明式布局：整页控件自上而下排列，拆分反而割裂阅读顺序
 fun ControlScreen(
     modifier: Modifier = Modifier,
     pinnedDeviceMac: String? = null,
@@ -372,6 +372,7 @@ private fun SyncCard(enabled: Boolean, onlineCount: Int, onToggle: (Boolean) -> 
 }
 
 @Composable
+@Suppress("LongMethod") // 声明式布局：卡片与时长选择弹窗同属一个交互单元
 private fun NightlightCard(device: DeviceWithState, onStart: (Int) -> Unit, onCancel: () -> Unit) {
     val nightlight = device.stateInfo?.state?.nightlight
     val isActive = nightlight?.isOn == true

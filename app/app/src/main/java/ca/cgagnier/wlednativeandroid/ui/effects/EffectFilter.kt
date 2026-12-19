@@ -49,13 +49,21 @@ fun List<Int>.packRgb(): Int? {
 }
 
 /** 三个分量压缩成 `0xRRGGBB`。 */
-fun packRgb(red: Int, green: Int, blue: Int): Int =
-    (red.coerceIn(0, 255) shl 16) or (green.coerceIn(0, 255) shl 8) or blue.coerceIn(0, 255)
+fun packRgb(red: Int, green: Int, blue: Int): Int = (red.coerceIn(0, CHANNEL_MAX) shl RED_SHIFT) or
+    (green.coerceIn(0, CHANNEL_MAX) shl GREEN_SHIFT) or
+    blue.coerceIn(0, CHANNEL_MAX)
 
 /** `0xRRGGBB` 拆回 WLED `col` 需要的 `[r, g, b]`。 */
-fun Int.unpackRgb(): List<Int> = listOf((this shr 16) and 0xFF, (this shr 8) and 0xFF, this and 0xFF)
+fun Int.unpackRgb(): List<Int> =
+    listOf((this shr RED_SHIFT) and CHANNEL_MASK, (this shr GREEN_SHIFT) and CHANNEL_MASK, this and CHANNEL_MASK)
 
 /** 该段落当前是否正在使用 [effectId]。 */
 fun Segment.isUsingEffect(effectId: Int): Boolean = effect == effectId
 
 private const val RGB_COMPONENT_COUNT = 3
+
+/** 单通道最大值与掩码（8 位），以及红/绿分量在 `0xRRGGBB` 中的移位。 */
+private const val CHANNEL_MAX = 255
+private const val CHANNEL_MASK = 0xFF
+private const val RED_SHIFT = 16
+private const val GREEN_SHIFT = 8

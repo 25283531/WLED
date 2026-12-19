@@ -96,7 +96,6 @@ import ca.cgagnier.wlednativeandroid.ui.isle.PRESET_COLORS
 import ca.cgagnier.wlednativeandroid.ui.isle.SectionLabel
 import ca.cgagnier.wlednativeandroid.ui.isle.StarButton
 import ca.cgagnier.wlednativeandroid.ui.isle.device.DeviceAppearance
-import ca.cgagnier.wlednativeandroid.ui.isle.hsvToPacked
 import ca.cgagnier.wlednativeandroid.ui.isle.packedRgb
 import ca.cgagnier.wlednativeandroid.ui.isle.packedToColor
 import ca.cgagnier.wlednativeandroid.util.CHANNEL_MAX
@@ -107,7 +106,7 @@ import ca.cgagnier.wlednativeandroid.util.normalizedToChannel
 import ca.cgagnier.wlednativeandroid.util.normalizedToPercent
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
-import kotlin.math.roundToInt
+import java.util.Locale
 
 private val NIGHTLIGHT_OPTIONS = listOf(5, 10, 15, 30, 60, 120)
 
@@ -145,6 +144,84 @@ private val STAGE_BAND_LABELS = intArrayOf(
  */
 private const val SOLID_PALETTE_ID = 2
 
+/** 设备未回报亮度时的占位值（半亮）。 */
+private const val DEFAULT_BRIGHTNESS = 128
+
+/** 颜色缺失时的兜底色（打包 RGB 白色）。 */
+private const val DEFAULT_WHITE_PACKED = 0xFFFFFF
+
+/** 打包 RGB 的掩码：去掉 alpha 只留 0xRRGGBB。 */
+private const val RGB_MASK = 0xFFFFFF
+
+/** RGB 分量个数（WLED `col` 的一项是 [r, g, b]）。 */
+private const val RGB_COMPONENT_COUNT = 3
+
+/** 打包 RGB 时红色分量的移位。 */
+private const val RED_SHIFT = 16
+
+/** 打包 RGB 时绿色分量的移位。 */
+private const val GREEN_SHIFT = 8
+
+/** WLED 颜色槽位数量（主色 / 次色 / 第三色）。 */
+private const val COLOR_SLOT_COUNT = 3
+
+/** 自定义参数 c3 的取值上限（固件 metadata 里 c3 只有 0..31，其余通道 0..255）。 */
+private const val CUSTOM3_MAX = 31
+
+/** 固件 metadata 里 c1/c2/c3 标签的起始下标（0=速度、1=强度）。 */
+private const val CUSTOM_PARAM_LABEL_OFFSET = 2
+
+/** 固件 metadata 里 o1/o2/o3 标签的起始下标。 */
+private const val CHECK_PARAM_LABEL_OFFSET = 5
+
+/** 同步开关选中时滑块拇指色（青色轨道上的深色拇指）。 */
+private val SWITCH_CHECKED_THUMB_COLOR = Color(0xFF08121A)
+
+/** 电源按钮开启时的图标色（发光底上的深色图标）。 */
+private val POWER_ICON_ACTIVE_TINT = Color(0xFF0A0C12)
+
+/** 顶部微缩胶囊选中态的青紫渐变底。 */
+private val MINI_ACTION_ACTIVE_GRADIENT = listOf(Color(0x3D5FE3E4), Color(0x3D8C7BFF))
+
+/** 顶部微缩胶囊未选中态的玻璃渐变底。 */
+private val MINI_ACTION_INACTIVE_GRADIENT = listOf(Color(0x14FFFFFF), Color(0x0AFFFFFF))
+
+/** 顶部微缩胶囊选中态描边。 */
+private val MINI_ACTION_ACTIVE_BORDER = Color(0x805FE3E4)
+
+/** 律动胶囊选中态的青紫渐变底。 */
+private val MOOD_TILE_SELECTED_GRADIENT = listOf(Color(0x335FE3E4), Color(0x338C7BFF))
+
+/** 律动胶囊未选中态的玻璃渐变底。 */
+private val MOOD_TILE_UNSELECTED_GRADIENT = listOf(Color(0x0FFFFFFF), Color(0x08FFFFFF))
+
+/** 空态提示卡的玻璃底色。 */
+private val EMPTY_HINT_BACKGROUND = Color(0x0FFFFFFF)
+
+/** 夜灯倒计时的本地递减间隔。 */
+private const val COUNTDOWN_TICK_MS = 1_000L
+
+/** 每分钟秒数（倒计时格式化）。 */
+private const val SECONDS_PER_MINUTE = 60L
+
+/** 快捷卡片宽高比。 */
+private const val QUICK_CARD_ASPECT_RATIO = 1.55f
+
+/** 快捷卡片底色：预览图加载前不闪灰。 */
+private val QUICK_CARD_BACKGROUND = Color(0xFF101218)
+
+/** 快捷卡片底部渐隐，保证标题文字在任何灯效上可读。 */
+private val QUICK_CARD_SCRIM = listOf(Color.Transparent, Color(0x40000000), Color(0xD9030408))
+
+/** 快捷卡片副标题色。 */
+private val QUICK_CARD_SUBTITLE_COLOR = Color(0xFFB9C0CC)
+
+/** 底部弹层容器色。 */
+private val BOTTOM_SHEET_CONTAINER_COLOR = Color(0xFF12141A)
+
+/** 打包 RGB 的十六进制展示，如 `#FFB46B`；固定 Locale 避免本地化数字。 */
+private fun packedHex(packed: Int): String = String.format(Locale.ROOT, "#%06X", packed and RGB_MASK)
+
 /**
  * 首页（设备）：高频日常主控台。
  *
@@ -152,6 +229,7 @@ private const val SOLID_PALETTE_ID = 2
  * 多灯同步和定时收进顶部的两个微缩胶囊，点开是底部弹层 —— 它们不是每天都改的参数，不该占据主视觉。
  */
 @Composable
+@Suppress("LongMethod", "CyclomaticComplexMethod") // 声明式布局加弹层分发：整页状态与各弹层同属一个屏幕单元
 fun DeviceScreen(
     modifier: Modifier = Modifier,
     onOpenTextEditor: () -> Unit = {},
@@ -190,7 +268,7 @@ fun DeviceScreen(
 
     val state = device?.stateInfo?.state
     val isOn = state?.isOn ?: false
-    val brightness = (state?.brightness ?: 128).coerceIn(0, CHANNEL_MAX)
+    val brightness = (state?.brightness ?: DEFAULT_BRIGHTNESS).coerceIn(0, CHANNEL_MAX)
     val segment = state?.segment?.firstOrNull()
     val currentEffect = segment?.effect
     val frequencyEffectId = remember { FrequencyPixels.effectId }
@@ -495,7 +573,7 @@ fun DeviceScreen(
                     checked = syncEnabled,
                     onCheckedChange = viewModel::setSyncEnabled,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF08121A),
+                        checkedThumbColor = SWITCH_CHECKED_THUMB_COLOR,
                         checkedTrackColor = IsleColors.Cyan,
                     ),
                 )
@@ -609,7 +687,7 @@ fun DeviceScreen(
                 R.string.isle_freq_color_title,
                 stringResource(FREQUENCY_BAND_LABELS[band]),
             ),
-            initial = frequencyColors.getOrElse(band) { 0xFFFFFF },
+            initial = frequencyColors.getOrElse(band) { DEFAULT_WHITE_PACKED },
             onDismiss = { frequencyColorBand = null },
             onPick = { packed ->
                 device?.let { viewModel.setFrequencyColor(it, band, packed) }
@@ -679,8 +757,12 @@ fun DeviceScreen(
         ColorPickerSheet(
             title = stringResource(R.string.isle_custom_color),
             initial = segment?.colors?.firstOrNull()?.let { c ->
-                if (c.size >= 3) (c[0] shl 16) or (c[1] shl 8) or c[2] else 0xFFFFFF
-            } ?: 0xFFFFFF,
+                if (c.size >= RGB_COMPONENT_COUNT) {
+                    (c[0] shl RED_SHIFT) or (c[1] shl GREEN_SHIFT) or c[2]
+                } else {
+                    DEFAULT_WHITE_PACKED
+                }
+            } ?: DEFAULT_WHITE_PACKED,
             onDismiss = { showPrimaryColorPicker = false },
             onPick = { packed -> device?.let { viewModel.setPrimaryColor(it, packed) } },
         )
@@ -702,10 +784,11 @@ fun DeviceScreen(
 }
 
 private fun Segment.tubeColors(): List<Color> = colors.orEmpty().mapNotNull { color ->
-    if (color.size >= 3) Color(color[0], color[1], color[2]) else null
+    if (color.size >= RGB_COMPONENT_COUNT) Color(color[0], color[1], color[2]) else null
 }
 
 @Composable
+@Suppress("LongMethod", "LongParameterList") // 声明式布局：标题行各控件与回调按单向数据流展开传入
 private fun HeaderRow(
     devices: List<DeviceWithState>,
     device: DeviceWithState?,
@@ -800,7 +883,7 @@ private fun HeaderRow(
             GlyphIcon(
                 glyph = Glyph.Power,
                 size = 22.dp,
-                tint = if (isOn) Color(0xFF0A0C12) else IsleColors.TextSecondary,
+                tint = if (isOn) POWER_ICON_ACTIVE_TINT else IsleColors.TextSecondary,
             )
         }
     }
@@ -814,13 +897,13 @@ private fun MiniAction(glyph: Glyph, label: String, active: Boolean, onClick: ()
                 .size(width = 40.dp, height = 30.dp)
                 .background(
                     if (active) {
-                        Brush.linearGradient(listOf(Color(0x3D5FE3E4), Color(0x3D8C7BFF)))
+                        Brush.linearGradient(MINI_ACTION_ACTIVE_GRADIENT)
                     } else {
-                        Brush.linearGradient(listOf(Color(0x14FFFFFF), Color(0x0AFFFFFF)))
+                        Brush.linearGradient(MINI_ACTION_INACTIVE_GRADIENT)
                     },
                     RoundedCornerShape(999.dp),
                 )
-                .border(1.dp, if (active) Color(0x805FE3E4) else IsleColors.Stroke, RoundedCornerShape(999.dp))
+                .border(1.dp, if (active) MINI_ACTION_ACTIVE_BORDER else IsleColors.Stroke, RoundedCornerShape(999.dp))
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -872,6 +955,7 @@ private fun BrightnessRow(value: Int, onCommit: (Int) -> Unit) {
  * 设备页要保持「一屏一目的」，参数调节是低频微调，不该抢走主控台的视觉重心。
  */
 @Composable
+@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList") // 声明式布局：各灯效模式的参数面板与回调按单向数据流展开传入
 private fun EffectTuning(
     effectId: Int?,
     expanded: Boolean,
@@ -957,7 +1041,6 @@ private fun EffectTuning(
         )
     }
     val paramSpeedLabel = EffectParams.label(effectId, 0)
-    val paramIntensityLabel = EffectParams.label(effectId, 1)
     val speedLabelText = paramSpeedLabel.ifEmpty {
         stringResource(
             when (EffectTuningPolicy.speedLabel(effectId)) {
@@ -1162,14 +1245,14 @@ private fun EffectTuning(
                         }
 
                         // c1/c2/c3 自定义参数与 o1/o2/o3 开关：固件 metadata 有名才显示
-                        (0..2).forEach { index ->
-                            val label = EffectParams.label(effectId, 2 + index)
+                        for (index in 0..2) {
+                            val label = EffectParams.label(effectId, CUSTOM_PARAM_LABEL_OFFSET + index)
                             if (label.isNotEmpty()) {
                                 var local by remember(effectId, index, customValues.getOrElse(index) { 0 }) {
                                     mutableFloatStateOf(
                                         (
                                             customValues.getOrElse(index) { 0 }.toFloat() /
-                                                if (index == 2) 31f else 255f
+                                                if (index == 2) CUSTOM3_MAX.toFloat() else CHANNEL_MAX.toFloat()
                                             ).coerceIn(0f, 1f),
                                     )
                                 }
@@ -1180,14 +1263,14 @@ private fun EffectTuning(
                                     onCommit = {
                                         onCustom(
                                             index,
-                                            (local * if (index == 2) 31 else 255).toInt(),
+                                            (local * if (index == 2) CUSTOM3_MAX else CHANNEL_MAX).toInt(),
                                         )
                                     },
                                 )
                             }
                         }
-                        (0..2).forEach { index ->
-                            val label = EffectParams.label(effectId, 5 + index)
+                        for (index in 0..2) {
+                            val label = EffectParams.label(effectId, CHECK_PARAM_LABEL_OFFSET + index)
                             if (label.isNotEmpty()) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1235,7 +1318,7 @@ private fun EffectTuning(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                colors.take(3).forEach { color ->
+                                colors.take(COLOR_SLOT_COUNT).forEach { color ->
                                     Box(
                                         modifier = Modifier
                                             .size(22.dp)
@@ -1270,7 +1353,7 @@ private fun EffectTuning(
                         if (!hidePalette) {
                             PalettePicker(
                                 selected = palette,
-                                primaryPacked = colors.firstOrNull()?.let { packedRgb(it) } ?: 0xFFFFFF,
+                                primaryPacked = colors.firstOrNull()?.let { packedRgb(it) } ?: DEFAULT_WHITE_PACKED,
                                 colorsPacked = colors.map { packedRgb(it) },
                                 templates = paletteTemplates,
                                 templateSlots = paletteSlots,
@@ -1297,6 +1380,7 @@ private fun EffectTuning(
  * 用当前段落的颜色实时拼出预览，避免出现一排灰色空块。
  */
 @Composable
+@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList") // 声明式布局：调色板预览拼装与选择回调按单向数据流展开传入
 private fun PalettePicker(
     selected: Int,
     primaryPacked: Int,
@@ -1335,7 +1419,7 @@ private fun PalettePicker(
     }
     // 「*」动态调色板在固件里从当前颜色槽取色，这里用当前段落颜色拼出真实预览。
     val dynamicPreviews = remember(palettes, colorsPacked) {
-        val c1 = colorsPacked.getOrElse(0) { 0xFFFFFF }
+        val c1 = colorsPacked.getOrElse(0) { DEFAULT_WHITE_PACKED }
         val c2 = colorsPacked.getOrElse(1) { 0x000000 }
         val c3 = colorsPacked.getOrElse(2) { c2 }
         palettes.mapNotNull { palette ->
@@ -1474,6 +1558,7 @@ private fun PaletteSwatch(palette: PaletteInfo, selected: Boolean, onClick: () -
 }
 
 @Composable
+@Suppress("LongMethod") // 声明式布局：频段行与模板行自上而下排列
 private fun FrequencyColorEditor(colors: List<Int>, onEdit: (Int) -> Unit, onPalette: (FourColorPalette) -> Unit) {
     val matched = remember(colors) { FrequencyPixels.matchPalette(colors) }
     Row(
@@ -1518,7 +1603,7 @@ private fun FrequencyColorEditor(colors: List<Int>, onEdit: (Int) -> Unit, onPal
                     .padding(start = 10.dp),
             )
             Text(
-                text = String.format("#%06X", packed and 0xFFFFFF),
+                text = packedHex(packed),
                 color = IsleColors.TextMuted,
                 fontSize = 11.sp,
             )
@@ -1554,6 +1639,7 @@ private fun FrequencyColorEditor(colors: List<Int>, onEdit: (Int) -> Unit, onPal
  * 颜色分别写进 `col[0..2]`，未设置时按 [defaultColors] 显示。
  */
 @Composable
+@Suppress("LongMethod", "LongParameterList") // 声明式布局：频段行、模板行与回调按单向数据流展开传入
 private fun TriBandColorEditor(
     colors: List<Int>,
     defaultColors: List<Int>,
@@ -1580,7 +1666,7 @@ private fun TriBandColorEditor(
         )
     }
     STAGE_BAND_LABELS.forEachIndexed { band, labelRes ->
-        val packed = colors.getOrElse(band) { defaultColors.getOrElse(band) { 0xFFFFFF } }
+        val packed = colors.getOrElse(band) { defaultColors.getOrElse(band) { DEFAULT_WHITE_PACKED } }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -1604,7 +1690,7 @@ private fun TriBandColorEditor(
                     .padding(start = 10.dp),
             )
             Text(
-                text = String.format("#%06X", packed and 0xFFFFFF),
+                text = packedHex(packed),
                 color = IsleColors.TextMuted,
                 fontSize = 11.sp,
             )
@@ -1673,7 +1759,7 @@ private fun SpiralColorEditor(colors: List<Int>, onEdit: (Int) -> Unit) {
                     .padding(start = 10.dp),
             )
             Text(
-                text = String.format("#%06X", packed and 0xFFFFFF),
+                text = packedHex(packed),
                 color = IsleColors.TextMuted,
                 fontSize = 11.sp,
             )
@@ -1722,6 +1808,7 @@ private fun TriColorPaletteSwatch(palette: TriColorPalette, selected: Boolean, o
  * 颜色分别写进 `col[0..2]`，未设置时按 [defaultColors] 展示。
  */
 @Composable
+@Suppress("LongMethod", "LongParameterList") // 声明式布局：频段选择、取色行与回调按单向数据流展开传入
 private fun BandColorEditor(
     mask: Int,
     colors: List<Int>,
@@ -1751,7 +1838,7 @@ private fun BandColorEditor(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         STAGE_BAND_LABELS.forEachIndexed { band, labelRes ->
-            val selected = (mask and (1 shl band)) != 0
+            val selected = mask and (1 shl band) != 0
             val shape = RoundedCornerShape(9.dp)
             Box(
                 modifier = Modifier
@@ -1781,8 +1868,8 @@ private fun BandColorEditor(
         modifier = Modifier.padding(top = 14.dp, bottom = 4.dp),
     )
     STAGE_BAND_LABELS.forEachIndexed { band, labelRes ->
-        if ((mask and (1 shl band)) == 0) return@forEachIndexed
-        val packed = colors.getOrElse(band) { defaultColors.getOrElse(band) { 0xFFFFFF } }
+        if (mask and (1 shl band) == 0) return@forEachIndexed
+        val packed = colors.getOrElse(band) { defaultColors.getOrElse(band) { DEFAULT_WHITE_PACKED } }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -1806,7 +1893,7 @@ private fun BandColorEditor(
                     .padding(start = 10.dp),
             )
             Text(
-                text = String.format("#%06X", packed and 0xFFFFFF),
+                text = packedHex(packed),
                 color = IsleColors.TextMuted,
                 fontSize = 11.sp,
             )
@@ -1927,9 +2014,9 @@ private fun MoodTile(
                 .height(56.dp)
                 .background(
                     if (selected) {
-                        Brush.linearGradient(listOf(Color(0x335FE3E4), Color(0x338C7BFF)))
+                        Brush.linearGradient(MOOD_TILE_SELECTED_GRADIENT)
                     } else {
-                        Brush.linearGradient(listOf(Color(0x0FFFFFFF), Color(0x08FFFFFF)))
+                        Brush.linearGradient(MOOD_TILE_UNSELECTED_GRADIENT)
                     },
                     RoundedCornerShape(18.dp),
                 )
@@ -1989,7 +2076,7 @@ private fun rememberNightlightRemaining(seconds: Long?): Long? {
         var left = seconds ?: return@LaunchedEffect
         while (left > 0) {
             remaining = left
-            delay(1_000)
+            delay(COUNTDOWN_TICK_MS)
             left -= 1
         }
         remaining = 0L
@@ -1998,9 +2085,11 @@ private fun rememberNightlightRemaining(seconds: Long?): Long? {
 }
 
 /** `90` -> `1:30`。 */
-private fun formatCountdown(seconds: Long): String = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+private fun formatCountdown(seconds: Long): String =
+    "${seconds / SECONDS_PER_MINUTE}:${(seconds % SECONDS_PER_MINUTE).toString().padStart(2, '0')}"
 
 @Composable
+@Suppress("LongParameterList") // 声明式布局：卡片数据与点击回调按单向数据流展开传入
 private fun QuickGrid(
     cards: List<QuickCardItem>,
     favoriteIds: Set<Int>,
@@ -2047,7 +2136,7 @@ private fun EmptyQuickHint(text: String, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0x0FFFFFFF), RoundedCornerShape(18.dp))
+            .background(EMPTY_HINT_BACKGROUND, RoundedCornerShape(18.dp))
             .border(1.dp, IsleColors.Stroke, RoundedCornerShape(18.dp))
             .padding(horizontal = 16.dp, vertical = 18.dp),
     ) {
@@ -2062,6 +2151,7 @@ private fun EmptyQuickHint(text: String, modifier: Modifier = Modifier) {
  * 点星标即从收藏里移除。
  */
 @Composable
+@Suppress("LongMethod") // 声明式布局：卡片各层叠放顺序即阅读顺序
 private fun QuickGraphicCard(
     graphic: CustomGraphicFavorite,
     isActive: Boolean,
@@ -2074,8 +2164,8 @@ private fun QuickGraphicCard(
     }
     Box(
         modifier = modifier
-            .aspectRatio(1.55f)
-            .background(Color(0xFF101218), RoundedCornerShape(20.dp))
+            .aspectRatio(QUICK_CARD_ASPECT_RATIO)
+            .background(QUICK_CARD_BACKGROUND, RoundedCornerShape(20.dp))
             .border(
                 width = if (isActive) 1.6.dp else 1.dp,
                 brush = if (isActive) {
@@ -2104,9 +2194,7 @@ private fun QuickGraphicCard(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color(0x40000000), Color(0xD9030408)),
-                    ),
+                    Brush.verticalGradient(QUICK_CARD_SCRIM),
                 ),
         )
         Column(
@@ -2124,7 +2212,7 @@ private fun QuickGraphicCard(
             )
             Text(
                 text = stringResource(R.string.isle_mood_text),
-                color = Color(0xFFB9C0CC),
+                color = QUICK_CARD_SUBTITLE_COLOR,
                 fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2142,6 +2230,7 @@ private fun QuickGraphicCard(
 }
 
 @Composable
+@Suppress("LongMethod", "LongParameterList") // 声明式布局：卡片各层叠放顺序即阅读顺序，数据与回调展开传入
 private fun QuickCard(
     effect: EffectInfo,
     isFavorite: Boolean,
@@ -2154,8 +2243,8 @@ private fun QuickCard(
     val curated = CuratedEffects.find(effect.id)
     Box(
         modifier = modifier
-            .aspectRatio(1.55f)
-            .background(Color(0xFF101218), RoundedCornerShape(20.dp))
+            .aspectRatio(QUICK_CARD_ASPECT_RATIO)
+            .background(QUICK_CARD_BACKGROUND, RoundedCornerShape(20.dp))
             .border(
                 width = if (isActive) 1.6.dp else 1.dp,
                 brush = if (isActive) {
@@ -2176,9 +2265,7 @@ private fun QuickCard(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color(0x40000000), Color(0xD9030408)),
-                    ),
+                    Brush.verticalGradient(QUICK_CARD_SCRIM),
                 ),
         )
         Column(
@@ -2198,7 +2285,7 @@ private fun QuickCard(
             if (subtitle != null) {
                 Text(
                     text = subtitle,
-                    color = Color(0xFFB9C0CC),
+                    color = QUICK_CARD_SUBTITLE_COLOR,
                     fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2223,7 +2310,7 @@ private fun BottomSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF12141A),
+        containerColor = BOTTOM_SHEET_CONTAINER_COLOR,
         contentColor = IsleColors.TextPrimary,
     ) {
         Column(
@@ -2251,6 +2338,7 @@ private fun SheetTitle(text: String) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+@Suppress("LongParameterList") // 声明式布局：行内容与点击回调按单向数据流展开传入
 private fun SheetRow(
     label: String,
     onClick: () -> Unit,

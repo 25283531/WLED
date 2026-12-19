@@ -1,5 +1,6 @@
 package ca.cgagnier.wlednativeandroid.ui.settings
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ca.cgagnier.wlednativeandroid.model.wledapi.JsonPost
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+private const val TAG = "WifiSettings"
 private const val SCAN_ATTEMPTS = 8
 private const val SCAN_INTERVAL_MS = 1_500L
 
@@ -79,6 +81,7 @@ class WifiSettingsViewModel(private val deviceApiFactory: DeviceApiFactory) : Vi
                 throw cancellation
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
                 // 网络边界：超时/不可达/解析失败都按「扫描失败」处理
+                Log.w(TAG, "WiFi scan failed", e)
                 _uiState.update { it.copy(scanning = false, error = UiState.Error.SCAN) }
                 return@launch
             }
@@ -111,8 +114,11 @@ class WifiSettingsViewModel(private val deviceApiFactory: DeviceApiFactory) : Vi
                     ),
                 )
                 response.code in 200..299
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
                 // 网络边界：连接中断与超时都视为未提交成功
+                Log.w(TAG, "WiFi connect submit failed", e)
                 false
             }
             _uiState.update {
@@ -137,7 +143,10 @@ class WifiSettingsViewModel(private val deviceApiFactory: DeviceApiFactory) : Vi
             val accepted = try {
                 deviceApiFactory.create(address)
                     .postJson(JsonPost(lumiProvision = true)).code in 200..299
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                Log.w(TAG, "BLE provisioning request failed", e)
                 false
             }
             _uiState.update {

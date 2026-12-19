@@ -107,7 +107,9 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
                     writeLegacy(activeGatt, characteristic, payload)
                 }
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                // 连接在写入瞬间被系统回收属于正常竞争，这一帧丢掉即可
+                // 连接在写入瞬间被系统回收属于正常竞争，这一帧丢掉即可；
+                // 保留宽捕获不让单帧失败打断采集循环，但留日志区分真故障。
+                logger.w(e) { "BLE audio sync write failed" }
                 false
             }
         }

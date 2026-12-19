@@ -92,6 +92,7 @@ import org.koin.androidx.compose.koinViewModel
  * 时间与日程、音频灵敏度、备份/恢复/出厂、本地固件上传。
  */
 @Composable
+@Suppress("LongMethod", "CyclomaticComplexMethod") // 设置页整页布局与各弹层状态一体，拆分只会把状态传递绕远
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     viewModel: DeviceHomeViewModel = koinViewModel(),
@@ -194,21 +195,30 @@ fun SettingsScreen(
      * 这里如实反映设备当前状态，不在 App 侧猜测或缓存。
      */
     fun bootStateLabel(): String? {
-        savedBootEffectName?.let { return context.getString(R.string.isle_boot_state_effect, it) }
-        val leds = device?.stateInfo?.info?.leds ?: return null
-        val presetId = leds.bootPresetId ?: 0
-        if (presetId > 0) {
-            // App 自己写入的开机预设：显示用户当时选中的灯效名，而不是冷冰冰的编号
-            if (presetId == DeviceHomeViewModel.BOOT_PRESET_ID) {
-                val stored = bootEffectName(context, device?.device?.macAddress.orEmpty())
-                if (!stored.isNullOrBlank()) return context.getString(R.string.isle_boot_state_effect, stored)
-            }
-            return context.getString(R.string.isle_boot_state_preset, presetId)
+        val saved = savedBootEffectName
+        val leds = device?.stateInfo?.info?.leds
+        val presetId = leds?.bootPresetId ?: 0
+        // App 自己写入的开机预设：显示用户当时选中的灯效名，而不是冷冰冰的编号
+        val stored = if (saved == null && presetId == DeviceHomeViewModel.BOOT_PRESET_ID) {
+            bootEffectName(context, device?.device?.macAddress.orEmpty())
+        } else {
+            null
         }
-        val bootFx = leds.defaultEffectId
-        val name = bootFx?.let { EffectCatalog.find(it)?.nameZh }
-            ?: return context.getString(R.string.isle_boot_state_factory)
-        return context.getString(R.string.isle_boot_state_effect, name)
+        val bootFxName = leds?.defaultEffectId?.let { EffectCatalog.find(it)?.nameZh }
+        return when {
+            saved != null -> context.getString(R.string.isle_boot_state_effect, saved)
+
+            leds == null -> null
+
+            presetId > 0 && !stored.isNullOrBlank() ->
+                context.getString(R.string.isle_boot_state_effect, stored)
+
+            presetId > 0 -> context.getString(R.string.isle_boot_state_preset, presetId)
+
+            bootFxName == null -> context.getString(R.string.isle_boot_state_factory)
+
+            else -> context.getString(R.string.isle_boot_state_effect, bootFxName)
+        }
     }
 
     // T2：手机音频 → WLED。内录需要每次会话重新授权，因此先拿投屏 token 再启动前台服务
@@ -417,7 +427,7 @@ fun SettingsScreen(
                                 text = stringResource(
                                     R.string.isle_fw_attempt,
                                     ecosystemState.maintenanceAttempt,
-                                    3,
+                                    LOCAL_FIRMWARE_MAX_ATTEMPTS,
                                 ),
                             )
                         }
@@ -873,6 +883,12 @@ fun SettingsScreen(
 
 private const val BOOT_EFFECT_PREFS = "isle_boot_effect"
 
+/** 日程星期位掩码的默认值：127 = 每天（bit0=周日 … bit6=周六）。 */
+private const val ALL_DAYS_DOW = 127
+
+/** 本地固件写入的最大尝试次数，与 EcosystemSettingsViewModel 的重试上限一致。 */
+private const val LOCAL_FIRMWARE_MAX_ATTEMPTS = 3
+
 private fun saveBootEffectName(context: Context, macAddress: String, name: String) {
     context.getSharedPreferences(BOOT_EFFECT_PREFS, Context.MODE_PRIVATE)
         .edit()
@@ -885,6 +901,7 @@ private fun bootEffectName(context: Context, macAddress: String): String? =
         .getString(macAddress, null)
 
 @Composable
+@Suppress("LongMethod") // 设备摘要卡片单一布局，拆分只会打散阅读顺序
 private fun DeviceSummaryCard(
     name: String,
     model: String?,
@@ -896,7 +913,7 @@ private fun DeviceSummaryCard(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                Brush.linearGradient(listOf(Color(0xFF1A1D25), Color(0xFF12141A))),
+                Brush.linearGradient(listOf(IsleColors.SurfaceHigh, IsleColors.Sheet)),
                 RoundedCornerShape(24.dp),
             )
             .border(1.dp, IsleColors.Stroke, RoundedCornerShape(24.dp)),
@@ -930,7 +947,7 @@ private fun DeviceSummaryCard(
                     modifier = Modifier
                         .padding(start = 6.dp)
                         .size(28.dp)
-                        .background(Color(0x14FFFFFF), CircleShape)
+                        .background(IsleColors.SurfaceTint, CircleShape)
                         .border(1.dp, IsleColors.Stroke, CircleShape)
                         .clickable(onClick = onEditName),
                     contentAlignment = Alignment.Center,
@@ -1042,6 +1059,7 @@ private fun MatterInfoDialog(onDismiss: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("LongMethod", "LongParameterList") // 表单弹层布局与参数即调用方配置面
 private fun MqttSettingsSheet(
     state: EcosystemSettingsViewModel.UiState,
     onDismiss: () -> Unit,
@@ -1055,7 +1073,7 @@ private fun MqttSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF14161C),
+        containerColor = IsleColors.SheetSurface,
     ) {
         Column(
             modifier = Modifier
@@ -1135,6 +1153,7 @@ private fun MqttSettingsSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("LongMethod", "LongParameterList") // 表单弹层布局与参数即调用方配置面
 private fun HueSettingsSheet(
     state: EcosystemSettingsViewModel.UiState,
     onDismiss: () -> Unit,
@@ -1147,7 +1166,7 @@ private fun HueSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF14161C),
+        containerColor = IsleColors.SheetSurface,
     ) {
         Column(
             modifier = Modifier
@@ -1222,6 +1241,7 @@ private fun HueSettingsSheet(
 }
 
 @Composable
+@Suppress("LongParameterList") // Compose 组件参数即调用方配置面
 private fun EcosystemField(
     label: String,
     value: String,
@@ -1250,7 +1270,7 @@ private fun SaveResultText(result: Boolean?) {
     if (result == null) return
     Text(
         text = stringResource(if (result) R.string.isle_saved else R.string.isle_save_failed),
-        color = if (result) IsleColors.Online else Color(0xFFFF6B6B),
+        color = if (result) IsleColors.Online else IsleColors.Error,
         fontSize = 12.sp,
         modifier = Modifier.padding(top = 10.dp),
     )
@@ -1258,6 +1278,7 @@ private fun SaveResultText(result: Boolean?) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("LongMethod") // 选择弹层单一列表布局，拆分只会打散阅读顺序
 private fun BootEffectPickerSheet(
     favorites: List<ca.cgagnier.wlednativeandroid.model.FavoriteEffect>,
     onDismiss: () -> Unit,
@@ -1274,7 +1295,7 @@ private fun BootEffectPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF14161C),
+        containerColor = IsleColors.SheetSurface,
     ) {
         Column(
             modifier = Modifier
@@ -1353,10 +1374,10 @@ private fun BootPickTab(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .background(
-                if (selected) Color(0x335FE3E4) else Color(0x14FFFFFF),
+                if (selected) IsleColors.AccentSoft else IsleColors.SurfaceTint,
                 RoundedCornerShape(999.dp),
             )
-            .border(1.dp, if (selected) Color(0x805FE3E4) else IsleColors.Stroke, RoundedCornerShape(999.dp))
+            .border(1.dp, if (selected) IsleColors.AccentStroke else IsleColors.Stroke, RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
@@ -1383,6 +1404,7 @@ private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
+@Suppress("LongParameterList") // Compose 组件参数即调用方配置面
 private fun SettingsRow(
     glyph: Glyph,
     iconTint: Color,
@@ -1467,7 +1489,7 @@ private fun LanguageSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF12141A),
+        containerColor = IsleColors.Sheet,
         contentColor = IsleColors.TextPrimary,
     ) {
         Column(
@@ -1534,7 +1556,7 @@ private fun AlexaSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF14161C),
+        containerColor = IsleColors.SheetSurface,
     ) {
         Column(
             modifier = Modifier
@@ -1593,7 +1615,7 @@ private fun ApPasswordSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF14161C),
+        containerColor = IsleColors.SheetSurface,
     ) {
         Column(
             modifier = Modifier
@@ -1631,6 +1653,7 @@ private fun ApPasswordSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("LongMethod", "LongParameterList") // 表单弹层布局与参数即调用方配置面
 private fun TimeScheduleSheet(
     state: EcosystemSettingsViewModel.UiState,
     onDismiss: () -> Unit,
@@ -1644,7 +1667,7 @@ private fun TimeScheduleSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF14161C),
+        containerColor = IsleColors.SheetSurface,
     ) {
         Column(
             modifier = Modifier
@@ -1734,6 +1757,7 @@ private fun TimeScheduleSheet(
 }
 
 @Composable
+@Suppress("LongMethod", "CyclomaticComplexMethod") // 日程行表单布局一体，分支即字段校验
 private fun TimerEntryRow(timer: TimerEntry, onChange: (TimerEntry) -> Unit, onDelete: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1779,21 +1803,21 @@ private fun TimerEntryRow(timer: TimerEntry, onChange: (TimerEntry) -> Unit, onD
                 R.string.isle_day_sat,
             )
             dayLabels.forEachIndexed { bit, labelRes ->
-                val selected = ((timer.dow ?: 127) shr bit) and 1 == 1
+                val selected = ((timer.dow ?: ALL_DAYS_DOW) shr bit) and 1 == 1
                 Box(
                     modifier = Modifier
                         .padding(end = 6.dp)
                         .background(
-                            if (selected) Color(0x335FE3E4) else Color(0x14FFFFFF),
+                            if (selected) IsleColors.AccentSoft else IsleColors.SurfaceTint,
                             RoundedCornerShape(999.dp),
                         )
                         .border(
                             1.dp,
-                            if (selected) Color(0x805FE3E4) else IsleColors.Stroke,
+                            if (selected) IsleColors.AccentStroke else IsleColors.Stroke,
                             RoundedCornerShape(999.dp),
                         )
                         .clickable {
-                            val dow = timer.dow ?: 127
+                            val dow = timer.dow ?: ALL_DAYS_DOW
                             onChange(timer.copy(dow = if (selected) dow and (1 shl bit).inv() else dow or (1 shl bit)))
                         }
                         .padding(horizontal = 8.dp, vertical = 4.dp),

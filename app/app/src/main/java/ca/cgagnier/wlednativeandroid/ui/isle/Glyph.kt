@@ -68,6 +68,7 @@ fun GlyphIcon(
     }
 }
 
+@Suppress("LongMethod", "CyclomaticComplexMethod") // 手绘图标坐标表：when 分支即图标清单，拆分只会把坐标打散
 private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, width: Float) {
     val stroke = Stroke(width = width, cap = StrokeCap.Round)
     fun line(x1: Float, y1: Float, x2: Float, y2: Float) =

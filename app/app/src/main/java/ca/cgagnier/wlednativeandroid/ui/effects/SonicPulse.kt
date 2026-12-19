@@ -29,7 +29,7 @@ object SonicPulse {
         return if (mask != 0) mask else DEFAULT_MASK
     }
 
-    fun isLinked(mask: Int, band: Int): Boolean = (mask and (1 shl band)) != 0
+    fun isLinked(mask: Int, band: Int): Boolean = mask and (1 shl band) != 0
 
     /** 勾选/取消某个频段，至少保留一个频段。 */
     fun toggleBand(mask: Int, band: Int): Int {

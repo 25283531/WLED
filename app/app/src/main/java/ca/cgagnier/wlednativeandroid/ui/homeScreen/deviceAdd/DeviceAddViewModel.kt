@@ -35,6 +35,18 @@ private const val PROVISIONING_CONTACT_ATTEMPTS = 20
 private const val MANUAL_CONTACT_ATTEMPTS = 3
 private const val CONTACT_RETRY_DELAY_MS = 2_000L
 
+/** Wi-Fi 名称（SSID）的协议长度上限。 */
+private const val SSID_MAX_LENGTH = 32
+
+/** Wi-Fi 密码（WPA 口令）的协议长度上限。 */
+private const val WIFI_PASSWORD_MAX_LENGTH = 64
+
+/** Improv 配网状态：正在连接 Wi-Fi（与固件 Improv 协议状态码一致）。 */
+private const val IMPROV_STATE_PROVISIONING = 0x03
+
+/** Improv 配网状态：已连上 Wi-Fi、等待取 IP（与固件 Improv 协议状态码一致）。 */
+private const val IMPROV_STATE_PROVISIONED = 0x04
+
 class DeviceAddViewModel(
     private val addressValidator: AddressValidator,
     private val deviceFirstContactService: DeviceFirstContactService,
@@ -121,11 +133,14 @@ class DeviceAddViewModel(
     }
 
     fun setSsid(ssid: String) {
-        if (state.step is DeviceAddStep.WifiSetup) state = state.copy(ssid = ssid.take(32))
+        if (state.step is DeviceAddStep.WifiSetup) state = state.copy(ssid = ssid.take(SSID_MAX_LENGTH))
     }
 
     fun setPassword(password: String) {
-        if (state.step is DeviceAddStep.WifiSetup) state = state.copy(password = password.take(64))
+        if (state.step is DeviceAddStep.WifiSetup) {
+            state =
+                state.copy(password = password.take(WIFI_PASSWORD_MAX_LENGTH))
+        }
     }
 
     fun chooseNetwork(network: ProvisioningWifiNetwork) {
@@ -217,12 +232,12 @@ class DeviceAddViewModel(
 
     override fun onProvisioningState(state: Int) {
         when (state) {
-            0x03 -> this.state = this.state.copy(
+            IMPROV_STATE_PROVISIONING -> this.state = this.state.copy(
                 step = DeviceAddStep.Provisioning(ProvisioningPhase.WaitingForWifi),
                 errorRes = null,
             )
 
-            0x04 -> this.state = this.state.copy(
+            IMPROV_STATE_PROVISIONED -> this.state = this.state.copy(
                 step = DeviceAddStep.Provisioning(ProvisioningPhase.FindingAddress),
             )
         }

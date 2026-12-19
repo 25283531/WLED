@@ -8,6 +8,8 @@ import ca.cgagnier.wlednativeandroid.model.wledapi.State
 import ca.cgagnier.wlednativeandroid.service.DeviceConnectionManager
 import ca.cgagnier.wlednativeandroid.service.websocket.DeviceWithState
 import ca.cgagnier.wlednativeandroid.ui.effects.unpackRgb
+import ca.cgagnier.wlednativeandroid.util.CHANNEL_MAX
+import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -16,6 +18,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+
+private const val TAG = "ControlViewModel"
+private val logger = Logger.withTag(TAG)
 
 /** WLED 夜灯（定时关灯）模式：渐变到目标亮度。 */
 private const val NIGHTLIGHT_MODE_FADE = 1
@@ -57,7 +62,7 @@ class ControlViewModel(private val deviceConnectionManager: DeviceConnectionMana
     }
 
     fun setBrightness(device: DeviceWithState, brightness: Int) {
-        broadcast(device) { mac -> deviceConnectionManager.setBrightness(mac, brightness.coerceIn(0, 255)) }
+        broadcast(device) { mac -> deviceConnectionManager.setBrightness(mac, brightness.coerceIn(0, CHANNEL_MAX)) }
     }
 
     fun setEffect(device: DeviceWithState, effectId: Int) {
@@ -68,13 +73,15 @@ class ControlViewModel(private val deviceConnectionManager: DeviceConnectionMana
 
     fun setSpeed(device: DeviceWithState, speed: Int) {
         broadcast(device) { mac ->
-            deviceConnectionManager.sendSegmentPatch(mac) { it.copy(effectSpeed = speed.coerceIn(0, 255)) }
+            deviceConnectionManager.sendSegmentPatch(mac) { it.copy(effectSpeed = speed.coerceIn(0, CHANNEL_MAX)) }
         }
     }
 
     fun setIntensity(device: DeviceWithState, intensity: Int) {
         broadcast(device) { mac ->
-            deviceConnectionManager.sendSegmentPatch(mac) { it.copy(effectIntensity = intensity.coerceIn(0, 255)) }
+            deviceConnectionManager.sendSegmentPatch(mac) {
+                it.copy(effectIntensity = intensity.coerceIn(0, CHANNEL_MAX))
+            }
         }
     }
 
@@ -133,6 +140,8 @@ class ControlViewModel(private val deviceConnectionManager: DeviceConnectionMana
                         } catch (e: CancellationException) {
                             throw e
                         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                            // 单台下发失败记日志，不静默吞掉；其余灯继续执行
+                            logger.e(e) { "Failed to send command to $mac" }
                             false
                         }
                     }

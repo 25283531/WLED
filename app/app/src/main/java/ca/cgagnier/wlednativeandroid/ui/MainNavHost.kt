@@ -10,14 +10,10 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import kotlinx.serialization.Serializable
 
-@Serializable
-data object HomeKey : NavKey
-
 @Composable
 fun MainNavHost(
     backStack: NavBackStack<NavKey> = rememberNavBackStack(HomeKey),
     startDeviceAddress: NavigationEvent? = null,
-    openChangelogs: () -> Unit = {},
 ) {
     NavDisplay(
         backStack = backStack,
@@ -32,12 +28,11 @@ fun MainNavHost(
         ),
         entryProvider = entryProvider {
             entry<HomeKey> {
-                HomeScaffold(
-                    initialDeviceMacAddress = startDeviceAddress,
-                    openSettings = {},
-                    openChangelogs = openChangelogs,
-                )
+                HomeScaffold(initialDeviceMacAddress = startDeviceAddress)
             }
         },
     )
 }
+
+@Serializable
+data object HomeKey : NavKey

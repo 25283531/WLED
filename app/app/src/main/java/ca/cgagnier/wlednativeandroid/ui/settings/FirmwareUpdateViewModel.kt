@@ -1,10 +1,13 @@
 package ca.cgagnier.wlednativeandroid.ui.settings
 
 import android.content.Context
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ca.cgagnier.wlednativeandroid.model.wledapi.Info
 import ca.cgagnier.wlednativeandroid.service.DeviceConnectionManager
+import ca.cgagnier.wlednativeandroid.service.api.ApiResponse
+import ca.cgagnier.wlednativeandroid.service.api.DeviceApi
 import ca.cgagnier.wlednativeandroid.service.api.DeviceApiFactory
 import ca.cgagnier.wlednativeandroid.service.update.FirmwareChannelException
 import ca.cgagnier.wlednativeandroid.service.update.FirmwareChecksumException
@@ -28,8 +31,17 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
 
+private const val TAG = "FirmwareUpdate"
 private const val UPLOAD_TIMEOUT_SECONDS = 180L
+private const val PERCENT_MAX = 100
+
+/** 写入进度到此百分比后开始交错探活，提前发现设备已重启到新版本。 */
+private const val WATCHER_START_PERCENT = 90
+
+/** 错误详情截断长度：设备错误页是整页 HTML，只保留关键句。 */
+private const val MAX_DETAIL_LENGTH = 160
 
 /** 固件 0.1.100 的 VERSION；此前版本 OTA 兼容性校验误拒所有固件。 */
 private const val LEGACY_VALIDATION_BUG_FIXED_BUILD_ID = 2607220
@@ -107,7 +119,7 @@ data class FirmwareUpdateState(
 
 /** 已传输 / 总量 → 百分比；总量未知时返回 0。 */
 internal fun transferPercent(transferredBytes: Long, totalBytes: Long): Int = if (totalBytes > 0) {
-    ((transferredBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+    (transferredBytes * PERCENT_MAX / totalBytes).toInt().coerceIn(0, PERCENT_MAX)
 } else {
     0
 }
@@ -171,53 +183,57 @@ class FirmwareUpdateViewModel(
             )
             try {
                 val release = repository.fetchLatestFirmware(device.stateInfo?.info?.product)
-                val deviceModel = device.stateInfo?.info?.product
-                if (
-                    !release.model.isNullOrBlank() &&
-                    !deviceModel.isNullOrBlank() &&
-                    !release.model.equals(deviceModel, ignoreCase = true)
-                ) {
-                    // 通道里是别的机型固件，绝不能下发
-                    _state.value = FirmwareUpdateState(
-                        phase = FirmwareUpdatePhase.Failed,
-                        failure = FirmwareFailure.ModelMismatch,
-                        release = release,
-                        currentVersion = device.stateInfo?.info?.version,
-                    )
-                    return@launch
-                }
-                val hasUpdate = hasUpdate(device, release)
-                _state.value = FirmwareUpdateState(
-                    phase = if (hasUpdate) {
-                        FirmwareUpdatePhase.Available
-                    } else {
-                        FirmwareUpdatePhase.UpToDate
-                    },
-                    release = release,
-                    currentVersion = device.stateInfo?.info?.version,
-                )
+                applyCheckResult(device, release)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: FirmwareChannelException) {
-                _state.value = FirmwareUpdateState(
-                    phase = FirmwareUpdatePhase.Failed,
-                    failure = if (e.message?.startsWith("no firmware entry") == true) {
-                        FirmwareFailure.ModelMismatch
-                    } else {
-                        FirmwareFailure.Check
-                    },
-                    currentVersion = device.stateInfo?.info?.version,
-                    detail = e.message,
-                )
+                val failure = if (e.message?.startsWith("no firmware entry") == true) {
+                    FirmwareFailure.ModelMismatch
+                } else {
+                    FirmwareFailure.Check
+                }
+                failCheck(device, e, failure)
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                _state.value = FirmwareUpdateState(
-                    phase = FirmwareUpdatePhase.Failed,
-                    failure = FirmwareFailure.Check,
-                    currentVersion = device.stateInfo?.info?.version,
-                    detail = e.message,
-                )
+                failCheck(device, e, FirmwareFailure.Check)
             }
         }
+    }
+
+    /** 检查结果落状态：机型不符绝不能下发，其余按版本号判定有无更新。 */
+    private fun applyCheckResult(device: DeviceWithState, release: FirmwareRelease) {
+        val deviceModel = device.stateInfo?.info?.product
+        if (
+            !release.model.isNullOrBlank() &&
+            !deviceModel.isNullOrBlank() &&
+            !release.model.equals(deviceModel, ignoreCase = true)
+        ) {
+            // 通道里是别的机型固件，绝不能下发
+            _state.value = FirmwareUpdateState(
+                phase = FirmwareUpdatePhase.Failed,
+                failure = FirmwareFailure.ModelMismatch,
+                release = release,
+                currentVersion = device.stateInfo?.info?.version,
+            )
+            return
+        }
+        _state.value = FirmwareUpdateState(
+            phase = if (hasUpdate(device, release)) {
+                FirmwareUpdatePhase.Available
+            } else {
+                FirmwareUpdatePhase.UpToDate
+            },
+            release = release,
+            currentVersion = device.stateInfo?.info?.version,
+        )
+    }
+
+    private fun failCheck(device: DeviceWithState, error: Exception, failure: FirmwareFailure) {
+        _state.value = FirmwareUpdateState(
+            phase = FirmwareUpdatePhase.Failed,
+            failure = failure,
+            currentVersion = device.stateInfo?.info?.version,
+            detail = error.message,
+        )
     }
 
     fun startUpdate(device: DeviceWithState?) {
@@ -239,200 +255,240 @@ class FirmwareUpdateViewModel(
             val ticker = launchElapsedTicker()
             var downloaded: File? = null
             try {
-                // 阶段 1/3：下载固件到手机，百分比 + 字节数实时显示。
-                _state.update {
-                    it.copy(
-                        phase = FirmwareUpdatePhase.Downloading,
-                        progress = 0,
-                        transferredBytes = 0L,
-                        totalBytes = release.size,
-                        attempt = 0,
-                        elapsedSeconds = 0,
-                        failure = null,
-                        detail = null,
-                    )
-                }
-                val file = repository.downloadFirmware(release, appContext.cacheDir) { done, total ->
-                    val effectiveTotal = total.takeIf { it > 0 } ?: release.size
-                    _state.update {
-                        it.copy(
-                            progress = transferPercent(done, effectiveTotal),
-                            transferredBytes = done,
-                            totalBytes = effectiveTotal,
-                        )
-                    }
-                }
+                // 阶段 1/3：下载固件到手机。阶段 2/3：写入设备（弱链路自动重试）。
+                val file = downloadStage(release)
                 downloaded = file
-
-                // 阶段 2/3：写入设备。上传有进度回调；弱链路自动重试，
-                // 界面显示第几次尝试与已等待秒数，不再无限「正在写入」。
-                val bytes = withContext(ioDispatcher) { file.readBytes() }
-                val api = deviceApiFactory.create(device.device, UPLOAD_TIMEOUT_SECONDS)
-                var lastError: Exception? = null
-                var lastHttpDetail: String? = null
-                var written = false
-                // Chunked OTA when firmware supports it (per-chunk ack/retry
-                // inside, one pass); legacy multipart is paced + retried whole.
-                val chunked = device.stateInfo?.info?.otaChunk == 1
-                // 兼容性校验默认开启（与 iOS 共用路径一致）；仅 0.1.100 之前
-                // 校验本身有 bug、会误拒所有 OTA 的旧固件才跳过，否则升不上去。
-                val currentBuildId = device.stateInfo?.info?.buildId ?: 0
-                val skipValidation = currentBuildId in 1 until LEGACY_VALIDATION_BUG_FIXED_BUILD_ID
-                val attempts = if (chunked) 1 else UPLOAD_ATTEMPTS
-                for (attempt in 1..attempts) {
-                    _state.update {
-                        it.copy(
-                            phase = FirmwareUpdatePhase.Installing,
-                            progress = 0,
-                            transferredBytes = 0L,
-                            totalBytes = bytes.size.toLong(),
-                            attempt = attempt,
-                            elapsedSeconds = 0,
-                        )
-                    }
-                    try {
-                        val onUploadProgress: (Long, Long) -> Unit = { sent, total ->
-                            val effectiveTotal = total.takeIf { it > 0 } ?: bytes.size.toLong()
-                            val percent = transferPercent(sent, effectiveTotal)
-                            // 只在百分比变化时刷新，避免高频回调刷爆重组。
-                            if (percent != _state.value.progress || sent >= effectiveTotal) {
-                                _state.update {
-                                    it.copy(
-                                        progress = percent,
-                                        transferredBytes = sent,
-                                        totalBytes = effectiveTotal,
-                                        awaitingDeviceConfirm = percent >= 100,
-                                    )
-                                }
-                            }
-                        }
-                        // Legacy multipart progress reaching 100% only means
-                        // the phone finished writing to the socket; the
-                        // device then writes flash and reboots, often
-                        // dropping the HTTP response. Waiting for that
-                        // response burned the full 180 s timeout (x3) with
-                        // the lamp dark and no UI change. Race the upload
-                        // against polling for the new version: once the
-                        // device is back on the release, stop waiting and
-                        // move to the restart stage immediately.
-                        val response = coroutineScope {
-                            val upload = async {
-                                if (chunked) {
-                                    api.updateDeviceChunked(
-                                        bytes,
-                                        release.file.substringAfterLast('/'),
-                                        skipValidation = skipValidation,
-                                        onProgress = onUploadProgress,
-                                    )
-                                } else {
-                                    api.updateDevice(
-                                        bytes,
-                                        release.file.substringAfterLast('/'),
-                                        skipValidation = skipValidation,
-                                        onProgress = onUploadProgress,
-                                    )
-                                }
-                            }
-                            // 交错探活：不等上一个探活返回就启动下一个，
-                            // 设备重启回来后约一个间隔内就能停掉上传等待。
-                            var watcherConfirmed = false
-                            val watcher = launch {
-                                while (true) {
-                                    kotlinx.coroutines.delay(RESTART_POLL_INTERVAL_MS)
-                                    // Probe regardless of reported progress: chunked OTA's
-                                    // final ack can be lost in the reboot, leaving progress
-                                    // stuck below 100 while the device is already back on
-                                    // the new release (version check prevents false hits).
-                                    if (_state.value.progress >= 90) {
-                                        launch {
-                                            if (isDeviceOnRelease(latestDevice(device), release)) {
-                                                watcherConfirmed = true
-                                                upload.cancel()
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            try {
-                                upload.await()
-                            } catch (e: CancellationException) {
-                                // watcher 已确认新版本才取消的上传，不要再串行复查一次
-                                // （复查若瞬时失败会把取消误报成整个更新被取消、界面卡死）。
-                                if (watcherConfirmed || isDeviceOnRelease(latestDevice(device), release)) {
-                                    null
-                                } else {
-                                    throw e
-                                }
-                            } finally {
-                                watcher.cancel()
-                            }
-                        }
-                        if (response == null || response.isSuccessful) {
-                            written = true
-                            break
-                        }
-                        lastHttpDetail = "HTTP ${response?.code} ${response?.errorBody.orEmpty()}".trim()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                        lastError = e
-                    }
-                    // 响应可能在设备重启时丢失：重试前先确认设备是否已是新版本，
-                    // 已更新就不要再对重启中的设备重复写入（旧逻辑会因此卡数分钟）。
-                    if (isDeviceOnRelease(latestDevice(device), release)) {
-                        written = true
-                        break
-                    }
-                    if (attempt < attempts) {
-                        kotlinx.coroutines.delay(UPLOAD_RETRY_DELAY_MS)
-                    }
-                }
-                if (!written) {
-                    _state.update {
-                        it.copy(
-                            phase = FirmwareUpdatePhase.Failed,
-                            failure = FirmwareFailure.Upload,
-                            detail = friendlyUploadDetail(lastHttpDetail ?: lastError?.message),
-                        )
-                    }
-                    return@launch
-                }
-
-                // 阶段 3/3：等设备重启上线并上报新版本，轮询状态实时显示；
-                // 超时给明确结果与下一步，不无限等待。
-                _state.update {
-                    it.copy(
-                        phase = FirmwareUpdatePhase.Restarting,
-                        progress = 100,
-                        elapsedSeconds = 0,
-                        awaitingDeviceConfirm = false,
-                    )
-                }
-                if (waitForDeviceOnRelease(device, release)) {
-                    _state.update { it.copy(phase = FirmwareUpdatePhase.Done) }
-                } else {
-                    _state.update {
-                        it.copy(
-                            phase = FirmwareUpdatePhase.Failed,
-                            failure = FirmwareFailure.RestartTimeout,
-                            detail = null,
-                        )
-                    }
-                }
+                if (!uploadStage(device, release, file)) return@launch
+                // 阶段 3/3：等设备重启上线并上报新版本。
+                restartStage(device, release)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: FirmwareChecksumException) {
                 failWith(FirmwareFailure.Checksum, e)
-            } catch (e: Exception) {
-                val failure = if (e is FirmwareChannelException) {
-                    FirmwareFailure.Download
-                } else {
-                    FirmwareFailure.Upload
-                }
-                failWith(failure, e)
+            } catch (e: FirmwareChannelException) {
+                // 仓库层把下载失败统一包装成通道异常
+                failWith(FirmwareFailure.Download, e)
+            } catch (e: IOException) {
+                // 读已下载的固件文件失败
+                failWith(FirmwareFailure.Upload, e)
+            } catch (e: IllegalArgumentException) {
+                // 设备地址非法等本地参数问题，按写入失败呈现
+                failWith(FirmwareFailure.Upload, e)
             } finally {
                 ticker.cancel()
                 downloaded?.delete()
+            }
+        }
+    }
+
+    /** 阶段 1/3：下载固件到手机，百分比 + 字节数实时显示。 */
+    private suspend fun downloadStage(release: FirmwareRelease): File {
+        _state.update {
+            it.copy(
+                phase = FirmwareUpdatePhase.Downloading,
+                progress = 0,
+                transferredBytes = 0L,
+                totalBytes = release.size,
+                attempt = 0,
+                elapsedSeconds = 0,
+                failure = null,
+                detail = null,
+            )
+        }
+        return repository.downloadFirmware(release, appContext.cacheDir) { done, total ->
+            val effectiveTotal = total.takeIf { it > 0 } ?: release.size
+            _state.update {
+                it.copy(
+                    progress = transferPercent(done, effectiveTotal),
+                    transferredBytes = done,
+                    totalBytes = effectiveTotal,
+                )
+            }
+        }
+    }
+
+    /**
+     * 阶段 2/3：写入设备。上传有进度回调；弱链路自动重试，
+     * 界面显示第几次尝试与已等待秒数，不再无限「正在写入」。
+     * 返回是否写入成功；失败时已把失败状态（含中文详情）落进状态。
+     */
+    private suspend fun uploadStage(device: DeviceWithState, release: FirmwareRelease, file: File): Boolean {
+        val bytes = withContext(ioDispatcher) { file.readBytes() }
+        val api = deviceApiFactory.create(device.device, UPLOAD_TIMEOUT_SECONDS)
+        // Chunked OTA when firmware supports it (per-chunk ack/retry
+        // inside, one pass); legacy multipart is paced + retried whole.
+        val chunked = device.stateInfo?.info?.otaChunk == 1
+        // 兼容性校验默认开启（与 iOS 共用路径一致）；仅 0.1.100 之前
+        // 校验本身有 bug、会误拒所有 OTA 的旧固件才跳过，否则升不上去。
+        val currentBuildId = device.stateInfo?.info?.buildId ?: 0
+        val skipValidation = currentBuildId in 1 until LEGACY_VALIDATION_BUG_FIXED_BUILD_ID
+        val attempts = if (chunked) 1 else UPLOAD_ATTEMPTS
+        var lastError: Exception? = null
+        var lastHttpDetail: String? = null
+        var written = false
+        var attempt = 1
+        while (!written && attempt <= attempts) {
+            _state.update {
+                it.copy(
+                    phase = FirmwareUpdatePhase.Installing,
+                    progress = 0,
+                    transferredBytes = 0L,
+                    totalBytes = bytes.size.toLong(),
+                    attempt = attempt,
+                    elapsedSeconds = 0,
+                )
+            }
+            try {
+                val response = attemptUpload(UploadAttempt(api, device, release, bytes, chunked, skipValidation))
+                if (response == null || response.isSuccessful) {
+                    written = true
+                } else {
+                    lastHttpDetail = "HTTP ${response.code} ${response.errorBody.orEmpty()}".trim()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                lastError = e
+            }
+            written = confirmWrittenOrDelay(written, attempt, attempts, device, release)
+            attempt++
+        }
+        if (!written) {
+            _state.update {
+                it.copy(
+                    phase = FirmwareUpdatePhase.Failed,
+                    failure = FirmwareFailure.Upload,
+                    detail = friendlyUploadDetail(lastHttpDetail ?: lastError?.message),
+                )
+            }
+        }
+        return written
+    }
+
+    /**
+     * 响应可能在设备重启时丢失：重试前先确认设备是否已是新版本，
+     * 已更新就不要再对重启中的设备重复写入（旧逻辑会因此卡数分钟）；
+     * 未确认且还有重试机会时等待一轮再试。
+     */
+    private suspend fun confirmWrittenOrDelay(
+        written: Boolean,
+        attempt: Int,
+        attempts: Int,
+        device: DeviceWithState,
+        release: FirmwareRelease,
+    ): Boolean {
+        if (written) return true
+        if (isDeviceOnRelease(latestDevice(device), release)) return true
+        if (attempt < attempts) {
+            kotlinx.coroutines.delay(UPLOAD_RETRY_DELAY_MS)
+        }
+        return false
+    }
+
+    // 单次写入尝试的入参（与探活竞速共用同一份上下文）。
+    private data class UploadAttempt(
+        val api: DeviceApi,
+        val device: DeviceWithState,
+        val release: FirmwareRelease,
+        val bytes: ByteArray,
+        val chunked: Boolean,
+        val skipValidation: Boolean,
+    )
+
+    /**
+     * 单次写入尝试，与探活竞速：旧版 multipart 进度 100% 只表示手机写完了
+     * socket，设备随后写 flash 并重启，常把 HTTP 响应丢掉；干等响应会烧满
+     * 180 秒超时（×3）且界面无变化。探活确认新版本后立即停掉上传等待。
+     * 返回 null 表示探活已确认设备在新版本（响应丢失但实际写成功）。
+     */
+    private suspend fun attemptUpload(attempt: UploadAttempt): ApiResponse<String>? = coroutineScope {
+        val onUploadProgress: (Long, Long) -> Unit = { sent, total ->
+            val effectiveTotal = total.takeIf { it > 0 } ?: attempt.bytes.size.toLong()
+            val percent = transferPercent(sent, effectiveTotal)
+            // 只在百分比变化时刷新，避免高频回调刷爆重组。
+            if (percent != _state.value.progress || sent >= effectiveTotal) {
+                _state.update {
+                    it.copy(
+                        progress = percent,
+                        transferredBytes = sent,
+                        totalBytes = effectiveTotal,
+                        awaitingDeviceConfirm = percent >= PERCENT_MAX,
+                    )
+                }
+            }
+        }
+        val upload = async {
+            val fileName = attempt.release.file.substringAfterLast('/')
+            if (attempt.chunked) {
+                attempt.api.updateDeviceChunked(
+                    attempt.bytes,
+                    fileName,
+                    skipValidation = attempt.skipValidation,
+                    onProgress = onUploadProgress,
+                )
+            } else {
+                attempt.api.updateDevice(
+                    attempt.bytes,
+                    fileName,
+                    skipValidation = attempt.skipValidation,
+                    onProgress = onUploadProgress,
+                )
+            }
+        }
+        // 交错探活：不等上一个探活返回就启动下一个，
+        // 设备重启回来后约一个间隔内就能停掉上传等待。
+        var watcherConfirmed = false
+        val watcher = launch {
+            while (true) {
+                kotlinx.coroutines.delay(RESTART_POLL_INTERVAL_MS)
+                // Probe regardless of reported progress: attempt.chunked OTA's
+                // final ack can be lost in the reboot, leaving progress
+                // stuck below 100 while the attempt.device is already back on
+                // the new attempt.release (version check prevents false hits).
+                if (_state.value.progress >= WATCHER_START_PERCENT) {
+                    launch {
+                        if (isDeviceOnRelease(latestDevice(attempt.device), attempt.release)) {
+                            watcherConfirmed = true
+                            upload.cancel()
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            upload.await()
+        } catch (e: CancellationException) {
+            // watcher 已确认新版本才取消的上传，不要再串行复查一次
+            // （复查若瞬时失败会把取消误报成整个更新被取消、界面卡死）。
+            if (watcherConfirmed || isDeviceOnRelease(latestDevice(attempt.device), attempt.release)) {
+                null
+            } else {
+                throw e
+            }
+        } finally {
+            watcher.cancel()
+        }
+    }
+
+    /** 阶段 3/3：等设备重启上线并上报新版本；超时给明确结果与下一步，不无限等待。 */
+    private suspend fun restartStage(device: DeviceWithState, release: FirmwareRelease) {
+        _state.update {
+            it.copy(
+                phase = FirmwareUpdatePhase.Restarting,
+                progress = PERCENT_MAX,
+                elapsedSeconds = 0,
+                awaitingDeviceConfirm = false,
+            )
+        }
+        if (waitForDeviceOnRelease(device, release)) {
+            _state.update { it.copy(phase = FirmwareUpdatePhase.Done) }
+        } else {
+            _state.update {
+                it.copy(
+                    phase = FirmwareUpdatePhase.Failed,
+                    failure = FirmwareFailure.RestartTimeout,
+                    detail = null,
+                )
             }
         }
     }
@@ -515,6 +571,8 @@ class FirmwareUpdateViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // 探活失败只说明这一轮没探成，记日志后按未上线处理
+                Log.w(TAG, "release probe failed", e)
                 null
             }
         } ?: return false
@@ -586,7 +644,19 @@ class FirmwareUpdateViewModel(
         }
     }
 
-    /** 设备/网络英文错误转中文具体原因，原文保留在括号里便于排查。 */
+    /** 设备/网络英文错误关键词 → 中文具体原因，原文保留在括号里便于排查。 */
+    private val uploadErrorHints: List<Pair<List<String>, String>> = listOf(
+        listOf("flash write failed") to "设备闪存写入失败",
+        listOf("offset mismatch") to "分片偏移不一致，已尝试重新同步仍失败",
+        listOf("too large") to "固件超过设备 OTA 分区大小",
+        listOf("validation", "metadata") to "固件兼容性校验不通过（可能选错机型）",
+        listOf("incomplete firmware") to "固件传输不完整",
+        listOf("already in progress") to "设备上已有更新在进行，请稍后再试",
+        listOf("timeout", "timed out") to "传输超时，设备未响应（信号弱或设备忙）",
+        listOf("reset") to "连接被设备重置（传输中断）",
+        listOf("refused", "unreachable") to "连不上设备，请确认设备在线且在同一网络",
+    )
+
     private fun friendlyUploadDetail(raw: String?): String? {
         if (raw.isNullOrBlank()) return raw
         // Device error pages are full HTML; keep only the key sentence.
@@ -598,20 +668,12 @@ class FirmwareUpdateViewModel(
                 val start = text.indexOf("Firmware release name mismatch")
                 if (start >= 0) text.substring(start).substringBefore(" Enable") else text
             }
-            .take(160)
+            .take(MAX_DETAIL_LENGTH)
         val lower = cleaned.lowercase()
-        val friendly = when {
-            "flash write failed" in lower -> "设备闪存写入失败"
-            "offset mismatch" in lower -> "分片偏移不一致，已尝试重新同步仍失败"
-            "too large" in lower -> "固件超过设备 OTA 分区大小"
-            "validation" in lower || "metadata" in lower -> "固件兼容性校验不通过（可能选错机型）"
-            "incomplete firmware" in lower -> "固件传输不完整"
-            "already in progress" in lower -> "设备上已有更新在进行，请稍后再试"
-            "timeout" in lower || "timed out" in lower -> "传输超时，设备未响应（信号弱或设备忙）"
-            "reset" in lower -> "连接被设备重置（传输中断）"
-            "refused" in lower || "unreachable" in lower -> "连不上设备，请确认设备在线且在同一网络"
-            else -> return cleaned
-        }
+        val friendly = uploadErrorHints
+            .firstOrNull { (needles, _) -> needles.any { it in lower } }
+            ?.second
+            ?: return cleaned
         return "$friendly（$cleaned）"
     }
 

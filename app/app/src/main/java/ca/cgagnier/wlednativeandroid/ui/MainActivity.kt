@@ -72,7 +72,6 @@ class MainActivity : ComponentActivity() {
                 )
                 MainNavHost(
                     startDeviceAddress = navigationEvent,
-                    openChangelogs = { changelogViewModel.showAllChangelogs() },
                 )
                 ChangelogBottomSheet(viewModel = changelogViewModel)
                 // 发送失败时给一次明确提示，不再弹任何降级确认框

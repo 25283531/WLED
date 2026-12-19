@@ -65,6 +65,15 @@ private const val FAVORITES_SUBSCRIPTION_TIMEOUT_MS = 5_000L
 private const val NIGHTLIGHT_MODE_FADE = 1
 private const val NIGHTLIGHT_TARGET_BRIGHTNESS_OFF = 0
 
+/** 自定义参数 c3 的取值上限（固件 metadata 里 c3 只有 0..31，其余通道 0..255）。 */
+private const val CUSTOM3_MAX = 31
+
+/** 保存开机预设前等固件应用段落补丁的间隔。 */
+private const val BOOT_PRESET_APPLY_DELAY_MS = 500L
+
+/** 百分比换算成 0..1 比例的除数。 */
+private const val PERCENT_DIVISOR = 100f
+
 /**
  * 睡眠夜灯配方：纯色 + 暖黄 + 低亮度。
  *
@@ -233,13 +242,13 @@ class DeviceHomeViewModel(
     }
 
     fun setBrightness(device: DeviceWithState, brightness: Int) = broadcast(device) { mac ->
-        deviceConnectionManager.setBrightness(mac, brightness.coerceIn(0, 255))
+        deviceConnectionManager.setBrightness(mac, brightness.coerceIn(0, CHANNEL_MAX))
     }
 
     /** 灯效速度（`seg.sx`）。 */
     fun setSpeed(device: DeviceWithState, speed: Int) = broadcast(device) { mac ->
         deviceConnectionManager.sendSegmentPatch(mac) {
-            it.copy(effectSpeed = speed.coerceIn(0, 255))
+            it.copy(effectSpeed = speed.coerceIn(0, CHANNEL_MAX))
         }
     }
 
@@ -247,9 +256,9 @@ class DeviceHomeViewModel(
     fun setCustom(device: DeviceWithState, index: Int, value: Int) = broadcast(device) { mac ->
         deviceConnectionManager.sendSegmentPatch(mac) {
             when (index) {
-                0 -> it.copy(custom1 = value.coerceIn(0, 255))
-                1 -> it.copy(custom2 = value.coerceIn(0, 255))
-                else -> it.copy(custom3 = value.coerceIn(0, 31))
+                0 -> it.copy(custom1 = value.coerceIn(0, CHANNEL_MAX))
+                1 -> it.copy(custom2 = value.coerceIn(0, CHANNEL_MAX))
+                else -> it.copy(custom3 = value.coerceIn(0, CUSTOM3_MAX))
             }
         }
     }
@@ -268,7 +277,7 @@ class DeviceHomeViewModel(
     /** 灯效强度（`seg.ix`）。 */
     fun setIntensity(device: DeviceWithState, intensity: Int) = broadcast(device) { mac ->
         deviceConnectionManager.sendSegmentPatch(mac) {
-            it.copy(effectIntensity = intensity.coerceIn(0, 255))
+            it.copy(effectIntensity = intensity.coerceIn(0, CHANNEL_MAX))
         }
     }
 
@@ -280,7 +289,7 @@ class DeviceHomeViewModel(
      */
     fun setPalette(device: DeviceWithState, palette: Int) = broadcast(device) { mac ->
         deviceConnectionManager.sendSegmentPatch(mac) {
-            it.copy(palette = palette.coerceIn(0, 255))
+            it.copy(palette = palette.coerceIn(0, CHANNEL_MAX))
         }
     }
 
@@ -372,7 +381,7 @@ class DeviceHomeViewModel(
     fun applyFrequencyPalette(device: DeviceWithState, palette: FourColorPalette) {
         if (palette.colors.size != FrequencyPixels.BAND_COUNT) return
         val colors = palette.colors.take(COLOR_SLOT_COUNT).map { it.unpackRgb() }
-        val (c1, c2, c3) = FrequencyPixels.packBand4(palette.colors[3])
+        val (c1, c2, c3) = FrequencyPixels.packBand4(palette.colors[FrequencyPixels.BAND_COUNT - 1])
         broadcast(device) { mac ->
             deviceConnectionManager.sendSegmentPatch(mac) {
                 it.copy(colors = colors, custom1 = c1, custom2 = c2, custom3 = c3)
@@ -564,7 +573,7 @@ class DeviceHomeViewModel(
                 return@launch
             }
             // 给固件一点时间把段落补丁应用到运行状态，再保存预设
-            delay(500)
+            delay(BOOT_PRESET_APPLY_DELAY_MS)
             val api = deviceApiFactory.create(target.device)
             val saveResult = runCatching {
                 api.postJson(JsonPost(savePresetId = BOOT_PRESET_ID, presetName = name, verbose = false))
@@ -607,7 +616,7 @@ class DeviceHomeViewModel(
             val bytes = withContext(Dispatchers.IO) { customGraphicStore.readGif(graphic) } ?: return@launch
             val imageId = EffectCatalog.byName("Image")?.id ?: return@launch
             val fileName = customGraphicFileName(bytes)
-            val speed = normalizedToChannel(graphicSpeedFraction(graphic.speedPercent / 100f))
+            val speed = normalizedToChannel(graphicSpeedFraction(graphic.speedPercent / PERCENT_DIVISOR))
             // 并行上传：串行时一台慢/离线灯堵住其余灯的图文切换。
             supervisorScope {
                 targets(device).map { mac ->
@@ -783,6 +792,8 @@ class DeviceHomeViewModel(
     } catch (e: CancellationException) {
         throw e
     } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+        // 单台下发失败记日志，不静默吞掉；调用方仍按失败汇总结果
+        logger.e(e) { "Device command failed" }
         false
     }
 

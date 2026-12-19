@@ -106,38 +106,54 @@ class EcosystemSettingsViewModel(
         _uiState.update { it.copy(address = address, loading = true, loadFailed = false) }
         loadJob = viewModelScope.launch {
             val config = runCatching { deviceApiFactory.create(address).getConfig().body }.getOrNull()
-            val mqtt = config?.interfaces?.mqtt
-            val hue = config?.interfaces?.hue
-            val alexa = config?.interfaces?.voiceAssistant
-            val ntp = config?.interfaces?.ntp
-            _uiState.update {
-                it.copy(
-                    loading = false,
-                    loadFailed = config == null,
-                    mqttSaveResult = null,
-                    hueSaveResult = null,
-                    mqttEnabled = mqtt?.enabled ?: it.mqttEnabled,
-                    mqttBroker = mqtt?.broker ?: it.mqttBroker,
-                    mqttPort = (mqtt?.port ?: it.mqttPort.toIntOrNull() ?: 1883).toString(),
-                    mqttUser = mqtt?.user ?: it.mqttUser,
-                    hueEnabled = hue?.enabled ?: it.hueEnabled,
-                    hueBridgeIp = hue?.ip?.toIpText() ?: it.hueBridgeIp,
-                    hueLightId = (hue?.id ?: it.hueLightId.toIntOrNull() ?: 1).toString(),
-                    hueIntervalSec = hue?.iv?.let { formatSeconds(it) } ?: it.hueIntervalSec,
-                    alexaEnabled = alexa?.enabled ?: it.alexaEnabled,
-                    alexaName = config?.id?.alexaName ?: it.alexaName,
-                    espNowEnabled = config?.nw?.espnow ?: it.espNowEnabled,
-                    ntpEnabled = ntp?.enabled ?: it.ntpEnabled,
-                    ntpHost = ntp?.host ?: it.ntpHost,
-                    utcOffsetHours = ntp?.offset?.let { offset ->
-                        formatSeconds(offset / 360)
-                    } ?: it.utcOffsetHours,
-                    timers = config?.timers?.ins ?: it.timers,
-                    audioGain = config?.um?.audioReactive?.config?.gain ?: it.audioGain,
-                )
+            _uiState.update { current ->
+                current.copy(loading = false, loadFailed = config == null)
+                    .withMqttHue(config)
+                    .withAlexaEspNowNtp(config)
+                    .withTimersAudio(config)
             }
         }
     }
+
+    /** 把读回的 MQTT / Hue 配置并入状态；读不到的字段保留界面现值。 */
+    private fun UiState.withMqttHue(config: WledConfig?): UiState {
+        val mqtt = config?.interfaces?.mqtt
+        val hue = config?.interfaces?.hue
+        return copy(
+            mqttSaveResult = null,
+            hueSaveResult = null,
+            mqttEnabled = mqtt?.enabled ?: mqttEnabled,
+            mqttBroker = mqtt?.broker ?: mqttBroker,
+            mqttPort = (mqtt?.port ?: mqttPort.toIntOrNull() ?: DEFAULT_MQTT_PORT).toString(),
+            mqttUser = mqtt?.user ?: mqttUser,
+            hueEnabled = hue?.enabled ?: hueEnabled,
+            hueBridgeIp = hue?.ip?.toIpText() ?: hueBridgeIp,
+            hueLightId = (hue?.id ?: hueLightId.toIntOrNull() ?: 1).toString(),
+            hueIntervalSec = hue?.iv?.let { formatSeconds(it) } ?: hueIntervalSec,
+        )
+    }
+
+    /** 把读回的 Alexa / ESP-NOW / NTP 配置并入状态；读不到的字段保留界面现值。 */
+    private fun UiState.withAlexaEspNowNtp(config: WledConfig?): UiState {
+        val alexa = config?.interfaces?.voiceAssistant
+        val ntp = config?.interfaces?.ntp
+        return copy(
+            alexaEnabled = alexa?.enabled ?: alexaEnabled,
+            alexaName = config?.id?.alexaName ?: alexaName,
+            espNowEnabled = config?.nw?.espnow ?: espNowEnabled,
+            ntpEnabled = ntp?.enabled ?: ntpEnabled,
+            ntpHost = ntp?.host ?: ntpHost,
+            utcOffsetHours = ntp?.offset?.let { offset ->
+                formatSeconds(offset / OFFSET_SECONDS_PER_DECIHOUR)
+            } ?: utcOffsetHours,
+        )
+    }
+
+    /** 把读回的日程与音频灵敏度并入状态；读不到时保留界面现值。 */
+    private fun UiState.withTimersAudio(config: WledConfig?): UiState = copy(
+        timers = config?.timers?.ins ?: timers,
+        audioGain = config?.um?.audioReactive?.config?.gain ?: audioGain,
+    )
 
     fun updateMqttEnabled(enabled: Boolean) {
         _uiState.update { it.copy(mqttEnabled = enabled, mqttSaveResult = null) }
@@ -226,8 +242,8 @@ class EcosystemSettingsViewModel(
             return
         }
         val lightId = state.hueLightId.toIntOrNull()?.takeIf { it > 0 } ?: 1
-        val seconds = state.hueIntervalSec.toDoubleOrNull()?.takeIf { it > 0 } ?: 2.5
-        val interval = (seconds * 10).roundToInt().coerceAtLeast(2)
+        val seconds = state.hueIntervalSec.toDoubleOrNull()?.takeIf { it > 0 } ?: DEFAULT_HUE_INTERVAL_SEC
+        val interval = (seconds * HUE_INTERVAL_UNITS_PER_SECOND).roundToInt().coerceAtLeast(2)
         _uiState.update { it.copy(hueSaving = true, hueSaveResult = null) }
         viewModelScope.launch {
             val hue = HueConfig(
@@ -291,7 +307,7 @@ class EcosystemSettingsViewModel(
         val state = _uiState.value
         if (state.apSaving) return
         val password = state.apPassword
-        if (password.length < 8) {
+        if (password.length < MIN_AP_PASSWORD_LENGTH) {
             _uiState.update { it.copy(apSaveResult = false) }
             return
         }
@@ -346,7 +362,7 @@ class EcosystemSettingsViewModel(
         val state = _uiState.value
         if (state.ntpSaving) return
         val hours = state.utcOffsetHours.toDoubleOrNull()
-        if (hours == null || hours !in -12.0..14.0) {
+        if (hours == null || hours !in MIN_UTC_OFFSET_HOURS..MAX_UTC_OFFSET_HOURS) {
             _uiState.update { it.copy(ntpSaveResult = false) }
             return
         }
@@ -381,10 +397,10 @@ class EcosystemSettingsViewModel(
         val entries = state.timers.map { timer ->
             TimerEntry(
                 enabled = timer.enabled ?: 1,
-                hour = (timer.hour ?: 0).coerceIn(0, 23),
-                min = (timer.min ?: 0).coerceIn(0, 59),
-                macro = (timer.macro ?: 0).coerceIn(0, 250),
-                dow = (timer.dow ?: 127).coerceIn(0, 127),
+                hour = (timer.hour ?: 0).coerceIn(0, MAX_HOUR),
+                min = (timer.min ?: 0).coerceIn(0, MAX_MINUTE),
+                macro = (timer.macro ?: 0).coerceIn(0, MAX_MACRO_ID),
+                dow = (timer.dow ?: ALL_DAYS_DOW).coerceIn(0, ALL_DAYS_DOW),
                 start = timer.start ?: TimerDate(mon = 1, day = 1),
                 end = timer.end ?: TimerDate(mon = 12, day = 31),
             )
@@ -401,7 +417,7 @@ class EcosystemSettingsViewModel(
     }
 
     fun updateAudioGain(gain: Int) {
-        _uiState.update { it.copy(audioGain = gain.coerceIn(0, 255), audioGainSaveResult = null) }
+        _uiState.update { it.copy(audioGain = gain.coerceIn(0, MAX_AUDIO_GAIN), audioGainSaveResult = null) }
     }
 
     /** 音频灵敏度滑杆松手时保存（gain 0-255）。 */
@@ -518,58 +534,15 @@ class EcosystemSettingsViewModel(
             )
         }
         viewModelScope.launch {
-            // Local OTA: long timeout + retries, weak links drop mid-upload
-            // (the default 30 s client timeout always failed on G01).
             // 先记基线版本/uptime，写入后靠它区分「已重启新固件」与「旧固件还在线」。
             val baseline = deviceInfo(address)
-            var written = false
-            for (attempt in 1..3) {
-                _uiState.update {
-                    it.copy(maintenanceProgress = 0, maintenanceAttempt = attempt)
-                }
-                val code = runCatching {
-                    deviceApiFactory.create(address, 180L).updateDevice(bytes, fileName) { sent, total ->
-                        val percent = transferPercent(sent, total)
-                        if (percent != _uiState.value.maintenanceProgress) {
-                            _uiState.update { it.copy(maintenanceProgress = percent) }
-                        }
-                    }
-                }.getOrNull()?.code
-                if (code != null && code in 200..299) {
-                    written = true
-                    break
-                }
-                // 响应可能在设备重启时丢失：字节已全部发完时，先确认设备
-                // 是否已重启（uptime 归零或 vid 变化），是就不要重复写入。
-                if ((_uiState.value.maintenanceProgress ?: 0) >= 100 &&
-                    hasDeviceRestarted(address, baseline)
-                ) {
-                    written = true
-                    break
-                }
-                if (attempt < 3) kotlinx.coroutines.delay(3000L)
-            }
+            var written = writeLocalFirmware(address, bytes, fileName, baseline)
             if (written) {
                 _uiState.update {
-                    it.copy(maintenanceProgress = 100, maintenanceRestarting = true)
+                    it.copy(maintenanceProgress = PERCENT_MAX, maintenanceRestarting = true)
                 }
                 // 等设备重启上线（最长 2 分钟）；本地文件版本未知，以能应答为准。
-                var waitedMs = 0L
-                var back = false
-                var sawOffline = false
-                while (waitedMs <= 120_000L) {
-                    val info = deviceInfo(address)
-                    if (info == null) {
-                        sawOffline = true
-                    } else if (sawOffline || hasDeviceRestarted(address, baseline)) {
-                        // 掉线后重新应答，或 uptime/vid 证明已重启
-                        back = true
-                        break
-                    }
-                    kotlinx.coroutines.delay(3_000L)
-                    waitedMs += 3_000L
-                }
-                written = back
+                written = waitForDeviceBack(address, baseline)
             }
             _uiState.update {
                 it.copy(
@@ -583,8 +556,72 @@ class EcosystemSettingsViewModel(
         }
     }
 
+    /**
+     * 本地固件写入：长超时 + 重试，弱链路会在传输中途断开
+     * （默认 30 秒客户端超时在 G01 上必失败）。响应可能在设备重启时丢失，
+     * 字节已全部发完时先确认设备是否已重启，是就不要重复写入。
+     */
+    private suspend fun writeLocalFirmware(
+        address: String,
+        bytes: ByteArray,
+        fileName: String,
+        baseline: ca.cgagnier.wlednativeandroid.model.wledapi.Info?,
+    ): Boolean {
+        var written = false
+        var attempt = 1
+        while (!written && attempt <= LOCAL_UPLOAD_ATTEMPTS) {
+            _uiState.update {
+                it.copy(maintenanceProgress = 0, maintenanceAttempt = attempt)
+            }
+            val code = runCatching {
+                deviceApiFactory.create(address, LOCAL_UPLOAD_TIMEOUT_SECONDS)
+                    .updateDevice(bytes, fileName) { sent, total ->
+                        val percent = transferPercent(sent, total)
+                        if (percent != _uiState.value.maintenanceProgress) {
+                            _uiState.update { it.copy(maintenanceProgress = percent) }
+                        }
+                    }
+            }.getOrNull()?.code
+            if (code != null && code in 200..299) {
+                written = true
+            } else if ((_uiState.value.maintenanceProgress ?: 0) >= PERCENT_MAX &&
+                hasDeviceRestarted(address, baseline)
+            ) {
+                written = true
+            }
+            if (!written && attempt < LOCAL_UPLOAD_ATTEMPTS) {
+                kotlinx.coroutines.delay(LOCAL_UPLOAD_RETRY_DELAY_MS)
+            }
+            attempt++
+        }
+        return written
+    }
+
+    /** 写入后等设备重启上线：掉线后重新应答，或 uptime/vid 证明已重启。 */
+    private suspend fun waitForDeviceBack(
+        address: String,
+        baseline: ca.cgagnier.wlednativeandroid.model.wledapi.Info?,
+    ): Boolean {
+        var waitedMs = 0L
+        var back = false
+        var sawOffline = false
+        while (!back && waitedMs <= RESTART_WAIT_TIMEOUT_MS) {
+            val info = deviceInfo(address)
+            if (info == null) {
+                sawOffline = true
+            } else if (sawOffline || hasDeviceRestarted(address, baseline)) {
+                back = true
+            }
+            if (!back) {
+                kotlinx.coroutines.delay(RESTART_POLL_INTERVAL_MS)
+                waitedMs += RESTART_POLL_INTERVAL_MS
+            }
+        }
+        return back
+    }
+
     private suspend fun deviceInfo(address: String): ca.cgagnier.wlednativeandroid.model.wledapi.Info? = runCatching {
-        deviceApiFactory.create(address, 5L).getInfo().body
+        deviceApiFactory.create(address, DEVICE_INFO_TIMEOUT_SECONDS).getInfo().body
     }.getOrNull()
 
     /** 设备已重启并应答：uptime 小于基线或 vid 变化；无基线时能应答即算回来。 */
@@ -662,7 +699,7 @@ class EcosystemSettingsViewModel(
                     api.postJson(
                         JsonPost(
                             savePresetId = index + 1,
-                            presetName = favorite.effectName.take(32),
+                            presetName = favorite.effectName.take(MAX_PRESET_NAME_LENGTH),
                             saveAsCommand = true,
                             command = buildPresetCommand(favorite),
                             verbose = false,
@@ -708,18 +745,19 @@ class EcosystemSettingsViewModel(
         return params.joinToString("&")
     }
 
-    private fun Int.toHexColor(): String = (this and 0xFFFFFF).toString(16).uppercase().padStart(6, '0')
+    private fun Int.toHexColor(): String =
+        (this and RGB_MASK).toString(HEX_RADIX).uppercase().padStart(HEX_COLOR_LENGTH, '0')
 
     private fun formatSeconds(interval100ms: Int): String {
-        val seconds = interval100ms / 10.0
+        val seconds = interval100ms / INTERVAL_UNITS_PER_SECOND
         return if (seconds % 1.0 == 0.0) seconds.toInt().toString() else seconds.toString()
     }
 
     private fun parseIp(text: String): List<Int>? {
         if (text.isBlank()) return null
         val parts = text.split('.')
-        if (parts.size != 4) return null
-        val octets = ArrayList<Int>(4)
+        if (parts.size != IPV4_OCTET_COUNT) return null
+        val octets = ArrayList<Int>(IPV4_OCTET_COUNT)
         for (part in parts) {
             val value = part.toIntOrNull() ?: return null
             if (value !in 0..255) return null
@@ -728,10 +766,62 @@ class EcosystemSettingsViewModel(
         return octets
     }
 
-    private fun List<Int>.toIpText(): String? = if (size == 4 && all { it in 0..255 }) joinToString(".") else null
+    private fun List<Int>.toIpText(): String? =
+        if (size == IPV4_OCTET_COUNT && all { it in 0..MAX_OCTET }) joinToString(".") else null
 
     private companion object {
         /** 1–9 号预设会同时暴露给 Alexa 语音，超出部分暂不同步。 */
         const val MAX_FAVORITE_PRESETS = 9
+
+        const val DEFAULT_MQTT_PORT = 1883
+
+        /** NTP offset 是秒，formatSeconds 吃 100ms 单位：秒 ÷ 360 = 十分之一小时数。 */
+        const val OFFSET_SECONDS_PER_DECIHOUR = 360
+
+        /** Hue 同步间隔默认值（秒）与固件单位（100ms）换算。 */
+        const val DEFAULT_HUE_INTERVAL_SEC = 2.5
+        const val HUE_INTERVAL_UNITS_PER_SECOND = 10
+        const val INTERVAL_UNITS_PER_SECOND = 10.0
+
+        /** 热点密码最短长度（WPA 要求至少 8 位）。 */
+        const val MIN_AP_PASSWORD_LENGTH = 8
+
+        /** UTC 时区偏移的合法范围（小时）。 */
+        const val MIN_UTC_OFFSET_HOURS = -12.0
+        const val MAX_UTC_OFFSET_HOURS = 14.0
+
+        /** 日程字段上限：小时、分钟、宏编号、星期位掩码（127 = 每天）。 */
+        const val MAX_HOUR = 23
+        const val MAX_MINUTE = 59
+        const val MAX_MACRO_ID = 250
+        const val ALL_DAYS_DOW = 127
+
+        /** 音频灵敏度 gain 上限（8 位）。 */
+        const val MAX_AUDIO_GAIN = 255
+
+        /** 本地固件写入：长超时、尝试次数与重试间隔。 */
+        const val LOCAL_UPLOAD_TIMEOUT_SECONDS = 180L
+        const val LOCAL_UPLOAD_ATTEMPTS = 3
+        const val LOCAL_UPLOAD_RETRY_DELAY_MS = 3000L
+        const val PERCENT_MAX = 100
+
+        /** 写入后等设备重启上线的上限与探活间隔。 */
+        const val RESTART_WAIT_TIMEOUT_MS = 120_000L
+        const val RESTART_POLL_INTERVAL_MS = 3_000L
+
+        /** 探活单次请求超时（秒）。 */
+        const val DEVICE_INFO_TIMEOUT_SECONDS = 5L
+
+        /** 同步成设备预设时名称截断长度。 */
+        const val MAX_PRESET_NAME_LENGTH = 32
+
+        /** 颜色转十六进制文本：RGB 掩码、进制与补齐长度。 */
+        const val RGB_MASK = 0xFFFFFF
+        const val HEX_RADIX = 16
+        const val HEX_COLOR_LENGTH = 6
+
+        /** IPv4 四段、每段上限。 */
+        const val IPV4_OCTET_COUNT = 4
+        const val MAX_OCTET = 255
     }
 }

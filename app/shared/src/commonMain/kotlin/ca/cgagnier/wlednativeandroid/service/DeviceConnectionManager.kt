@@ -81,27 +81,6 @@ class DeviceConnectionManager(
     private val _isPaused = MutableStateFlow(false)
     val isPaused: StateFlow<Boolean> = _isPaused.asStateFlow()
 
-    private class DeviceSession(
-        var address: String,
-        var connection: DeviceConnection,
-        var connectionJob: Job? = null,
-        var updateCheckJob: Job? = null,
-        var lastSeenPersisted: Long = 0L,
-        var nextUpdateCheckAt: Long = 0L,
-        /**
-         * 入帧序号：每落内存一帧递增。更新检查完成时只有序号未变
-         * 才提交 tag——不能用 stateInfo 对象身份判断，本地乐观补丁
-         * 也会 copy 出新 stateInfo，会把本帧有效的 tag 误跳过。
-         * 只在 lock 内读写。
-         */
-        var incomingFrameRevision: Long = 0L,
-    ) {
-        fun cancelJobs() {
-            connectionJob?.cancel()
-            updateCheckJob?.cancel()
-        }
-    }
-
     private val lock = SynchronizedObject()
     private val sessions = mutableMapOf<String, DeviceSession>()
 
@@ -338,15 +317,6 @@ class DeviceConnectionManager(
         }
     }
 
-    private inline fun <T> runCatchingNonCancellation(errorMessage: () -> String, block: () -> T): T? = try {
-        block()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-        logger.e(e) { errorMessage() }
-        null
-    }
-
     private fun onConnectionStatusChanged(mac: String, connection: DeviceConnection, status: WebsocketStatus) {
         if (synchronized(lock) { sessions[mac]?.connection !== connection }) return
         updateDevice(mac) { it.copy(websocketStatus = status) }
@@ -398,14 +368,7 @@ class DeviceConnectionManager(
         // 解析挂起期间 Session 可能已被替换：身份核对与 repositoryId
         // 合并同一临界区，旧帧不写新设备的 repositoryId；身份已变
         // 整帧作废，后续元数据持久化与 tag 检查也不再执行。
-        synchronized(lock) {
-            if (sessions[mac] !== session || session.connection !== connection) return
-            if (repoId != currentDevice.repositoryId) {
-                updateDevice(mac) { item ->
-                    item.copy(device = item.device.copy(repositoryId = repoId))
-                }
-            }
-        }
+        if (!mergeRepositoryId(mac, session, connection, currentDevice.repositoryId, repoId)) return
         val updatedDevice = deviceBeforeRepo.copy(repositoryId = repoId)
 
         // 元数据持久化前再复核身份：repositoryId 合并后到此处之间
@@ -424,6 +387,37 @@ class DeviceConnectionManager(
         // Session 的序号与新 Session 撞号误提交。地址变更时
         // Session 不变、只换 connection，须一并核对 connection，
         // 否则旧连接帧的 tag 仍会写入当前设备。
+        commitUpdateTag(mac, session, connection, frameRevision, updateTag)
+    }
+
+    /**
+     * 身份核对与 repositoryId 合并同一临界区；身份已变返回 false，
+     * 调用方整帧作废（旧帧不写新设备的 repositoryId）。
+     */
+    private fun mergeRepositoryId(
+        mac: String,
+        session: DeviceSession,
+        connection: DeviceConnection,
+        currentRepositoryId: Long,
+        repoId: Long,
+    ): Boolean = synchronized(lock) {
+        if (sessions[mac] !== session || session.connection !== connection) return false
+        if (repoId != currentRepositoryId) {
+            updateDevice(mac) { item ->
+                item.copy(device = item.device.copy(repositoryId = repoId))
+            }
+        }
+        true
+    }
+
+    /** 序号+身份核对与 tag 写入同一临界区（理由见 onIncomingStateInfo 调用处）。 */
+    private fun commitUpdateTag(
+        mac: String,
+        session: DeviceSession,
+        connection: DeviceConnection,
+        frameRevision: Long,
+        updateTag: String?,
+    ) {
         synchronized(lock) {
             if (sessions[mac] === session && session.connection === connection &&
                 session.incomingFrameRevision == frameRevision
@@ -439,22 +433,6 @@ class DeviceConnectionManager(
                     item.copy(updateVersionTag = finalTag)
                 }
             }
-        }
-    }
-
-    /**
-     * 设备显示名：优先用户/固件自定义名称，默认的 "WLED" 改为型号。
-     *
-     * 与 [DeviceFirstContactService] 的首次添加逻辑保持一致，否则设备连上 WebSocket 后
-     * 会把已经修正成 C01 的名称又覆盖回 "WLED"。
-     */
-    private fun resolveDisplayName(name: String, product: String?): String {
-        val trimmedName = name.trim()
-        val trimmedProduct = product?.trim().orEmpty()
-        return when {
-            trimmedName.isEmpty() -> trimmedProduct
-            trimmedName.equals("WLED", ignoreCase = true) && trimmedProduct.isNotEmpty() -> trimmedProduct
-            else -> trimmedName
         }
     }
 
@@ -587,33 +565,6 @@ class DeviceConnectionManager(
             tag
         }
         return if (checkSucceeded) resolvedTag else current.updateVersionTag
-    }
-
-    private fun hasMetadataChanged(
-        current: DeviceWithState,
-        deviceToUse: Device,
-        stateInfo: DeviceStateInfo,
-    ): Boolean {
-        val oldStateInfo = current.stateInfo ?: return true
-        val info = stateInfo.info
-        val oldInfo = oldStateInfo.info
-
-        val firmwareChanged = oldInfo.version != info.version ||
-            oldInfo.options != info.options ||
-            oldInfo.repository != info.repository
-        val hardwareChanged = oldInfo.brand != info.brand ||
-            oldInfo.product != info.product
-        val settingsChanged = current.device.branch != deviceToUse.branch ||
-            current.device.skipUpdateTag != deviceToUse.skipUpdateTag
-
-        return firmwareChanged || hardwareChanged || settingsChanged
-    }
-
-    private fun inferBranch(currentBranch: Branch, version: String?): Branch {
-        if (currentBranch != Branch.UNKNOWN || version.isNullOrBlank()) {
-            return currentBranch
-        }
-        return if (version.contains("-b")) Branch.BETA else Branch.STABLE
     }
 
     fun refreshOfflineDevices() {
@@ -810,33 +761,6 @@ class DeviceConnectionManager(
         )
     }
 
-    /** Fields of [after] that differ from [before], plus the segment id. */
-    private fun diffSegment(before: Segment, after: Segment): Segment = Segment(
-        id = after.id ?: before.id,
-        start = after.start.takeIf { it != before.start },
-        stop = after.stop.takeIf { it != before.stop },
-        length = after.length.takeIf { it != before.length },
-        grouping = after.grouping.takeIf { it != before.grouping },
-        spacing = after.spacing.takeIf { it != before.spacing },
-        isOn = after.isOn.takeIf { it != before.isOn },
-        brightness = after.brightness.takeIf { it != before.brightness },
-        colors = after.colors.takeIf { it != before.colors },
-        effect = after.effect.takeIf { it != before.effect },
-        effectSpeed = after.effectSpeed.takeIf { it != before.effectSpeed },
-        effectIntensity = after.effectIntensity.takeIf { it != before.effectIntensity },
-        palette = after.palette.takeIf { it != before.palette },
-        isSelected = after.isSelected.takeIf { it != before.isSelected },
-        isReversed = after.isReversed.takeIf { it != before.isReversed },
-        isMirrored = after.isMirrored.takeIf { it != before.isMirrored },
-        name = after.name.takeIf { it != before.name },
-        custom1 = after.custom1.takeIf { it != before.custom1 },
-        custom2 = after.custom2.takeIf { it != before.custom2 },
-        custom3 = after.custom3.takeIf { it != before.custom3 },
-        check1 = after.check1.takeIf { it != before.check1 },
-        check2 = after.check2.takeIf { it != before.check2 },
-        check3 = after.check3.takeIf { it != before.check3 },
-    )
-
     suspend fun sendState(macAddress: String, patch: State, wirePatch: State = patch): Boolean =
         withDeviceSendMutex(macAddress) { session -> sendStateLocked(macAddress, session, patch, wirePatch) }
 
@@ -884,37 +808,6 @@ class DeviceConnectionManager(
         return success
     }
 
-    private fun applyPatch(original: State, patch: State): State = original.copy(
-        isOn = patch.isOn ?: original.isOn,
-        brightness = patch.brightness ?: original.brightness,
-        transition = patch.transition ?: original.transition,
-        selectedPresetId = patch.selectedPresetId ?: original.selectedPresetId,
-        selectedPlaylistId = patch.selectedPlaylistId ?: original.selectedPlaylistId,
-        nightlight = patch.nightlight ?: original.nightlight,
-        liveDataOverride = patch.liveDataOverride ?: original.liveDataOverride,
-        mainSegment = patch.mainSegment ?: original.mainSegment,
-        segment = patch.segment ?: original.segment,
-    )
-
-    private fun <T> rollbackField(current: T?, patch: T?, previous: T?): T? =
-        if (patch != null && current == patch) previous else current
-
-    private fun rollbackPatch(current: State, patch: State, previous: State): State = current.copy(
-        isOn = rollbackField(current.isOn, patch.isOn, previous.isOn),
-        brightness = rollbackField(current.brightness, patch.brightness, previous.brightness),
-        transition = rollbackField(current.transition, patch.transition, previous.transition),
-        selectedPresetId = rollbackField(current.selectedPresetId, patch.selectedPresetId, previous.selectedPresetId),
-        selectedPlaylistId = rollbackField(
-            current.selectedPlaylistId,
-            patch.selectedPlaylistId,
-            previous.selectedPlaylistId,
-        ),
-        nightlight = rollbackField(current.nightlight, patch.nightlight, previous.nightlight),
-        liveDataOverride = rollbackField(current.liveDataOverride, patch.liveDataOverride, previous.liveDataOverride),
-        mainSegment = rollbackField(current.mainSegment, patch.mainSegment, previous.mainSegment),
-        segment = rollbackField(current.segment, patch.segment, previous.segment),
-    )
-
     fun destroy() {
         managerScope.cancel()
         val toDestroy = synchronized(lock) {
@@ -927,3 +820,136 @@ class DeviceConnectionManager(
         toDestroy.forEach { it.destroy() }
     }
 }
+
+// ---- 文件级纯逻辑 ----
+// 以下均为不持有协调器状态的纯函数/会话载体，从 DeviceConnectionManager 中抽出，
+// 让协调器只保留持锁的状态编排；调用点与行为不变。
+
+private class DeviceSession(
+    var address: String,
+    var connection: DeviceConnection,
+    var connectionJob: Job? = null,
+    var lastSeenPersisted: Long = 0L,
+) {
+    var updateCheckJob: Job? = null
+    var nextUpdateCheckAt: Long = 0L
+
+    /**
+     * 入帧序号：每落内存一帧递增。更新检查完成时只有序号未变
+     * 才提交 tag——不能用 stateInfo 对象身份判断，本地乐观补丁
+     * 也会 copy 出新 stateInfo，会把本帧有效的 tag 误跳过。
+     * 只在 lock 内读写。
+     */
+    var incomingFrameRevision: Long = 0L
+
+    fun cancelJobs() {
+        connectionJob?.cancel()
+        updateCheckJob?.cancel()
+    }
+}
+
+private inline fun <T> runCatchingNonCancellation(errorMessage: () -> String, block: () -> T): T? = try {
+    block()
+} catch (e: CancellationException) {
+    throw e
+} catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+    logger.e(e) { errorMessage() }
+    null
+}
+
+/**
+ * 设备显示名：优先用户/固件自定义名称，默认的 "WLED" 改为型号。
+ *
+ * 与 [DeviceFirstContactService] 的首次添加逻辑保持一致，否则设备连上 WebSocket 后
+ * 会把已经修正成 C01 的名称又覆盖回 "WLED"。
+ */
+private fun resolveDisplayName(name: String, product: String?): String {
+    val trimmedName = name.trim()
+    val trimmedProduct = product?.trim().orEmpty()
+    return when {
+        trimmedName.isEmpty() -> trimmedProduct
+        trimmedName.equals("WLED", ignoreCase = true) && trimmedProduct.isNotEmpty() -> trimmedProduct
+        else -> trimmedName
+    }
+}
+
+private fun hasMetadataChanged(current: DeviceWithState, deviceToUse: Device, stateInfo: DeviceStateInfo): Boolean {
+    val oldStateInfo = current.stateInfo ?: return true
+    val info = stateInfo.info
+    val oldInfo = oldStateInfo.info
+
+    val firmwareChanged = oldInfo.version != info.version ||
+        oldInfo.options != info.options ||
+        oldInfo.repository != info.repository
+    val hardwareChanged = oldInfo.brand != info.brand ||
+        oldInfo.product != info.product
+    val settingsChanged = current.device.branch != deviceToUse.branch ||
+        current.device.skipUpdateTag != deviceToUse.skipUpdateTag
+
+    return firmwareChanged || hardwareChanged || settingsChanged
+}
+
+private fun inferBranch(currentBranch: Branch, version: String?): Branch {
+    if (currentBranch != Branch.UNKNOWN || version.isNullOrBlank()) {
+        return currentBranch
+    }
+    return if (version.contains("-b")) Branch.BETA else Branch.STABLE
+}
+
+/** Fields of [after] that differ from [before], plus the segment id. */
+private fun diffSegment(before: Segment, after: Segment): Segment = Segment(
+    id = after.id ?: before.id,
+    start = after.start.takeIf { it != before.start },
+    stop = after.stop.takeIf { it != before.stop },
+    length = after.length.takeIf { it != before.length },
+    grouping = after.grouping.takeIf { it != before.grouping },
+    spacing = after.spacing.takeIf { it != before.spacing },
+    isOn = after.isOn.takeIf { it != before.isOn },
+    brightness = after.brightness.takeIf { it != before.brightness },
+    colors = after.colors.takeIf { it != before.colors },
+    effect = after.effect.takeIf { it != before.effect },
+    effectSpeed = after.effectSpeed.takeIf { it != before.effectSpeed },
+    effectIntensity = after.effectIntensity.takeIf { it != before.effectIntensity },
+    palette = after.palette.takeIf { it != before.palette },
+    isSelected = after.isSelected.takeIf { it != before.isSelected },
+    isReversed = after.isReversed.takeIf { it != before.isReversed },
+    isMirrored = after.isMirrored.takeIf { it != before.isMirrored },
+    name = after.name.takeIf { it != before.name },
+    custom1 = after.custom1.takeIf { it != before.custom1 },
+    custom2 = after.custom2.takeIf { it != before.custom2 },
+    custom3 = after.custom3.takeIf { it != before.custom3 },
+    check1 = after.check1.takeIf { it != before.check1 },
+    check2 = after.check2.takeIf { it != before.check2 },
+    check3 = after.check3.takeIf { it != before.check3 },
+)
+
+private fun applyPatch(original: State, patch: State): State = original.copy(
+    isOn = patch.isOn ?: original.isOn,
+    brightness = patch.brightness ?: original.brightness,
+    transition = patch.transition ?: original.transition,
+    selectedPresetId = patch.selectedPresetId ?: original.selectedPresetId,
+    selectedPlaylistId = patch.selectedPlaylistId ?: original.selectedPlaylistId,
+    nightlight = patch.nightlight ?: original.nightlight,
+    liveDataOverride = patch.liveDataOverride ?: original.liveDataOverride,
+    mainSegment = patch.mainSegment ?: original.mainSegment,
+    segment = patch.segment ?: original.segment,
+)
+
+private fun <T> rollbackField(current: T?, patch: T?, previous: T?): T? =
+    if (patch != null && current == patch) previous else current
+
+private fun rollbackPatch(current: State, patch: State, previous: State): State = current.copy(
+    isOn = rollbackField(current.isOn, patch.isOn, previous.isOn),
+    brightness = rollbackField(current.brightness, patch.brightness, previous.brightness),
+    transition = rollbackField(current.transition, patch.transition, previous.transition),
+    selectedPresetId = rollbackField(current.selectedPresetId, patch.selectedPresetId, previous.selectedPresetId),
+    selectedPlaylistId = rollbackField(
+        current.selectedPlaylistId,
+        patch.selectedPlaylistId,
+        previous.selectedPlaylistId,
+    ),
+    nightlight = rollbackField(current.nightlight, patch.nightlight, previous.nightlight),
+    liveDataOverride = rollbackField(current.liveDataOverride, patch.liveDataOverride, previous.liveDataOverride),
+    mainSegment = rollbackField(current.mainSegment, patch.mainSegment, previous.mainSegment),
+    segment = rollbackField(current.segment, patch.segment, previous.segment),
+)

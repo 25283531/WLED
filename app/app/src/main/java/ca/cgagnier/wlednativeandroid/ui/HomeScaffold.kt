@@ -48,6 +48,15 @@ import ca.cgagnier.wlednativeandroid.ui.library.LibraryScreen
 import ca.cgagnier.wlednativeandroid.ui.settings.SettingsScreen
 import org.koin.compose.koinInject
 
+/** Material 主色上的文字色：深青底上保证对比度。 */
+private val ON_PRIMARY_COLOR = Color(0xFF08202A)
+
+/** 底部导航栏底色：近黑微透，与页面背景融为一体。 */
+private val BOTTOM_BAR_BACKGROUND = Color(0xF00A0B10)
+
+/** 选中光晕动画的可见阈值：低于此值不绘制，避免静止时留一层淡影。 */
+private const val GLOW_VISIBILITY_THRESHOLD = 0.01f
+
 /** 底部导航页签。顺序即设计稿：设备 / 灯效库 / 创作 / 设置。 */
 enum class HomeTab(@StringRes val labelRes: Int, val glyph: Glyph) {
     DEVICE(R.string.isle_tab_device, Glyph.Devices),
@@ -63,11 +72,7 @@ enum class HomeTab(@StringRes val labelRes: Int, val glyph: Glyph) {
  * 整条栏与背景融为一体"，Material3 的默认胶囊指示器在这里反而抢眼。
  */
 @Composable
-fun HomeScaffold(
-    initialDeviceMacAddress: NavigationEvent? = null,
-    openSettings: () -> Unit = {},
-    openChangelogs: () -> Unit = {},
-) {
+fun HomeScaffold(initialDeviceMacAddress: NavigationEvent? = null) {
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(HomeTab.DEVICE.ordinal) }
     // 选中「动态字幕」等字画灯效时跳到创作页的自定义图文；用递增计数触发一次模式切换。
     var composerRequest by rememberSaveable { mutableIntStateOf(0) }
@@ -94,7 +99,7 @@ fun HomeScaffold(
             background = IsleColors.Background,
             surface = IsleColors.Surface,
             surfaceVariant = IsleColors.SurfaceHigh,
-            onPrimary = Color(0xFF08202A),
+            onPrimary = ON_PRIMARY_COLOR,
             onBackground = IsleColors.TextPrimary,
             onSurface = IsleColors.TextPrimary,
             onSurfaceVariant = IsleColors.TextSecondary,
@@ -133,12 +138,12 @@ private fun IsleBottomBar(selected: HomeTab, onSelect: (HomeTab) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xF00A0B10))
+            .background(BOTTOM_BAR_BACKGROUND)
             .drawBehind {
                 // 顶部一道极细高光，把导航栏和内容区分开
                 drawLine(
                     brush = Brush.horizontalGradient(
-                        listOf(Color.Transparent, Color(0x1FFFFFFF), Color.Transparent),
+                        listOf(Color.Transparent, IsleColors.Stroke, Color.Transparent),
                     ),
                     start = androidx.compose.ui.geometry.Offset(0f, 0f),
                     end = androidx.compose.ui.geometry.Offset(size.width, 0f),
@@ -180,7 +185,7 @@ private fun BottomBarItem(tab: HomeTab, selected: Boolean, onClick: () -> Unit, 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            if (glow > 0.01f) {
+            if (glow > GLOW_VISIBILITY_THRESHOLD) {
                 Box(
                     modifier = Modifier
                         .size(width = 44.dp, height = 26.dp)

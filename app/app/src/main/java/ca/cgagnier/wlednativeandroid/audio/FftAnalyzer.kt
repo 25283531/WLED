@@ -42,24 +42,25 @@ data class AudioFrame(
  *  4. 粉噪归一化 `fftResultPink`（高频最高拉 9.55 倍）。
  *  5. sqrt 感知缩放（对应固件 `FFTScalingMode = 3`）。
  *  6. 上升快 / 回落慢平滑 + 限幅（对应固件 limiter 默认开启）。
- */
-
-/**
+ *
  * 非线程安全：内部窗口/AGC 状态无锁，只能由单一采集线程调用
  * （[AudioStreamService] 的 captureLoop 每会话独占一个实例）。
  */
 class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEFAULT_WINDOW_SIZE) {
 
     init {
-        require(windowSize > 1 && windowSize and (windowSize - 1) == 0) {
+        require(windowSize > 1 && windowSize and windowSize - 1 == 0) {
             "windowSize 必须是 2 的幂"
         }
     }
 
     /** 最近 windowSize 个单声道样本（已归一化到 [-1, 1]），新样本追加到末尾。 */
     private val window = FloatArray(windowSize)
+
+    // Hann 窗分母是 windowSize-1（首尾样本窗值为 0），单独命名避免误读成 /windowSize-1
+    private val hannDenominator = windowSize - 1
     private val hann = FloatArray(windowSize) { index ->
-        (0.5 - 0.5 * cos(2.0 * PI * index / (windowSize - 1))).toFloat()
+        (0.5 - 0.5 * cos(2.0 * PI * index / hannDenominator)).toFloat()
     }
     private val real = FloatArray(windowSize)
     private val imaginary = FloatArray(windowSize)
@@ -105,18 +106,48 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
     private var debugFrame = 0
 
     fun analyze(samples: ShortArray, length: Int, nowMs: Long): AudioFrame {
-        val n = min(length, windowSize)
-        if (n > 0) {
-            // 滑动窗：丢掉最旧的 n 个，把新的 n 个（归一化）追加到末尾
-            if (n < windowSize) {
-                window.copyInto(window, destinationOffset = 0, startIndex = n, endIndex = windowSize)
-            }
-            for (i in 0 until n) {
-                window[windowSize - n + i] = samples[i] / PCM_SCALE
-            }
-        }
+        appendSamples(samples, length)
+        val windowLevel = measureWindowLevel()
+        updateRawLevel(windowLevel.rms)
+        computeMagnitudes()
+        val bandPeak = computeBandAverages()
+        val gain = updateAgc(windowLevel.peak, bandPeak.pinkPeak)
+        val geqMax = computeGeq(gain)
 
-        // 电平（RMS，未加 AGC）—— 噪声门用；RMS 与峰值同一次遍历算完
+        // ---- 电平 sampleRaw / sampleSmth：AGC 后 RMS，dBFS 映射（-60dB 起步）----
+        val level = levelFromRms(windowLevel.rms * gain)
+        val isPeak = detectPeak(level, nowMs)
+        smoothedLevel += (level - smoothedLevel) * if (level > smoothedLevel) ATTACK else RELEASE
+
+        logDebugFrame(gain, bandPeak.pinkPeak, windowLevel.peak, level, geqMax)
+
+        val majorPeak = (bandPeak.loudestBin.toFloat() * sampleRate / windowSize)
+            .coerceIn(1f, MAX_MAJOR_PEAK_HZ)
+        return AudioFrame(
+            sampleRaw = level,
+            sampleSmth = smoothedLevel,
+            peak = isPeak,
+            geq = geq.copyOf(),
+            magnitude = (bandPeak.loudestMag * gain).coerceAtLeast(0f) * MAGNITUDE_SCALE,
+            majorPeak = majorPeak,
+            rawLevel = smoothedRawLevel.toInt(),
+        )
+    }
+
+    private fun appendSamples(samples: ShortArray, length: Int) {
+        val n = min(length, windowSize)
+        if (n <= 0) return
+        // 滑动窗：丢掉最旧的 n 个，把新的 n 个（归一化）追加到末尾
+        if (n < windowSize) {
+            window.copyInto(window, destinationOffset = 0, startIndex = n, endIndex = windowSize)
+        }
+        for (i in 0 until n) {
+            window[windowSize - n + i] = samples[i] / PCM_SCALE
+        }
+    }
+
+    /** 窗口 RMS 与峰值同一次遍历算完；RMS 供噪声门/电平，峰值供 AGC 噪声门。 */
+    private fun measureWindowLevel(): WindowLevel {
         var sumSquares = 0.0
         var rawPeak = 0f
         for (value in window) {
@@ -124,15 +155,25 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
             val abs = if (value < 0f) -value else value
             if (abs > rawPeak) rawPeak = abs
         }
-        val rawRms = sqrt(sumSquares / windowSize).toFloat().coerceAtLeast(0f)
+        val rms = sqrt(sumSquares / windowSize).toFloat().coerceAtLeast(0f)
+        return WindowLevel(rms = rms, peak = rawPeak)
+    }
 
-        // 原始响度（AGC 之前，dBFS 线性映射）—— 保留真实音量等级，写入 reserved1[0]
-        val rawDbfs = 20f * log10(rawRms.coerceAtLeast(SILENCE_FLOOR))
-        val rawLevel = ((rawDbfs - LEVEL_FLOOR_DB) / -LEVEL_FLOOR_DB * MAX_BYTE)
-            .coerceIn(0f, MAX_BYTE.toFloat())
+    /** 原始响度（AGC 之前，dBFS 线性映射）—— 保留真实音量等级，写入 reserved1[0]。 */
+    private fun updateRawLevel(rawRms: Float) {
+        val rawLevel = levelFromRms(rawRms)
         smoothedRawLevel += (rawLevel - smoothedRawLevel) *
             if (rawLevel > smoothedRawLevel) RAW_ATTACK else RAW_RELEASE
+    }
 
+    /** RMS -> 0-255 电平：dBFS（20*log10）从 LEVEL_FLOOR_DB 线性映射到满量程。 */
+    private fun levelFromRms(rms: Float): Float {
+        val dbfs = DBFS_FACTOR * log10(rms.coerceAtLeast(SILENCE_FLOOR))
+        return ((dbfs - LEVEL_FLOOR_DB) / -LEVEL_FLOOR_DB * MAX_BYTE)
+            .coerceIn(0f, MAX_BYTE.toFloat())
+    }
+
+    private fun computeMagnitudes() {
         for (index in 0 until windowSize) {
             real[index] = window[index] * hann[index]
             imaginary[index] = 0f
@@ -145,8 +186,11 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
         for (bin in 1 until magnitudeLimit) {
             magnitudes[bin] = sqrt(real[bin] * real[bin] + imaginary[bin] * imaginary[bin]) * twoOverWindow
         }
+    }
 
-        // ---- 各段原始平均幅度（对齐固件 fftAddAvg：取区间平均，再乘阻尼）----
+    /** 各段原始平均幅度（对齐固件 fftAddAvg：取区间平均，再乘阻尼），并跟踪峰值。 */
+    private fun computeBandAverages(): BandPeak {
+        val maxBin = windowSize / 2
         var loudestBin = 1
         var loudestMag = 0f
         var pinkPeak = 0f
@@ -170,23 +214,27 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
             val pink = bandAvg[band] * PINK[band]
             if (pink > pinkPeak) pinkPeak = pink
         }
+        return BandPeak(loudestBin = loudestBin, loudestMag = loudestMag, pinkPeak = pinkPeak)
+    }
 
-        // ---- AGC：把「幅度 × 粉噪」的峰值拉到 TARGET_PINK_PEAK ----
+    /** AGC：把「幅度 × 粉噪」的峰值拉到 TARGET_PINK_PEAK，返回本帧增益。 */
+    private fun updateAgc(rawPeak: Float, pinkPeak: Float): Float {
         // 噪声门：信号太弱时不抬增益，避免把静噪放大成底噪
         val gateOpen = rawPeak > NOISE_PEAK
         smoothedPinkPeak += (pinkPeak - smoothedPinkPeak) *
             if (pinkPeak > smoothedPinkPeak) PEAK_RISE else PEAK_FALL
-        if (gateOpen && smoothedPinkPeak > 1e-4f) {
+        if (gateOpen && smoothedPinkPeak > PINK_PEAK_EPSILON) {
             val desired = (TARGET_PINK_PEAK / smoothedPinkPeak).coerceIn(MIN_GAIN, MAX_GAIN)
             val adapt = if (desired < agcGain) AGC_ATTACK else AGC_RELEASE
             agcGain += (desired - agcGain) * adapt
             agcGain = agcGain.coerceIn(MIN_GAIN, MAX_GAIN)
         }
-        val gain = agcGain
+        return agcGain
+    }
 
-        // ---- 段值：AGC → 粉噪 → 平滑（上升快、回落慢）→ sqrt 感知缩放 ----
+    /** 段值：AGC → 粉噪 → 平滑（上升快、回落慢）→ sqrt 感知缩放。返回段最大值供调试日志。 */
+    private fun computeGeq(gain: Float): Float {
         var geqMax = 0f
-        var geqSum = 0f
         for (band in 0 until BAND_COUNT) {
             val withPink = bandAvg[band] * gain * PINK[band]
             val prev = fftAvg[band]
@@ -195,50 +243,36 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
             } else {
                 withPink * BAND_FALL_NEW + prev * BAND_FALL_OLD
             }
-            fftAvg[band] = smoothed.coerceIn(0f, 1023f)
+            fftAvg[band] = smoothed.coerceIn(0f, FFT_AVG_MAX)
             // sqrt 感知缩放，校准到归一化幅度量程（sqrt(peak) * OUT_SCALE → ~TARGET_BYTE）
             val cr = smoothed.coerceAtLeast(0f)
             val v = if (cr > SQRT_FLOOR) sqrt(cr) else 0f
             val out = (v * OUT_SCALE).coerceIn(0f, MAX_BYTE.toFloat())
             geq[band] = out.toInt().toByte()
             if (out > geqMax) geqMax = out
-            geqSum += out
         }
+        return geqMax
+    }
 
-        // ---- 电平 sampleRaw / sampleSmth：AGC 后 RMS，dBFS 映射（-60dB 起步）----
-        val agcRms = (rawRms * gain).coerceAtLeast(SILENCE_FLOOR)
-        val dbfs = 20f * log10(agcRms)
-        val level = ((dbfs - LEVEL_FLOOR_DB) / -LEVEL_FLOOR_DB * MAX_BYTE).coerceIn(0f, MAX_BYTE.toFloat())
-        val isPeak = detectPeak(level, nowMs)
-        smoothedLevel += (level - smoothedLevel) * if (level > smoothedLevel) ATTACK else RELEASE
-
-        if (DEBUG) {
-            debugFrame++
-            if (debugFrame % DEBUG_INTERVAL == 0) {
-                val sb = StringBuilder()
-                for (b in 0 until BAND_COUNT) {
-                    sb.append(geq[b].toInt().and(0xFF))
-                    if (b < 15) sb.append(',')
-                }
-                Log.d(
-                    TAG,
-                    "gain=%.2f pinkPeak=%.3f rawPeak=%.4f level=%d max=%d geq=[%s]"
-                        .format(gain, smoothedPinkPeak, rawPeak, level.toInt(), geqMax.toInt(), sb),
-                )
-            }
+    private fun logDebugFrame(gain: Float, pinkPeak: Float, rawPeak: Float, level: Float, geqMax: Float) {
+        if (!DEBUG) return
+        debugFrame++
+        if (debugFrame % DEBUG_INTERVAL != 0) return
+        val sb = StringBuilder()
+        for (b in 0 until BAND_COUNT) {
+            sb.append(geq[b].toInt().and(BYTE_MASK))
+            if (b < BAND_COUNT - 1) sb.append(',')
         }
-
-        val majorPeak = (loudestBin.toFloat() * sampleRate / windowSize).coerceIn(1f, MAX_MAJOR_PEAK_HZ)
-        return AudioFrame(
-            sampleRaw = level,
-            sampleSmth = smoothedLevel,
-            peak = isPeak,
-            geq = geq.copyOf(),
-            magnitude = (loudestMag * gain).coerceAtLeast(0f) * MAGNITUDE_SCALE,
-            majorPeak = majorPeak,
-            rawLevel = smoothedRawLevel.toInt(),
+        Log.d(
+            TAG,
+            "gain=%.2f pinkPeak=%.3f rawPeak=%.4f level=%d max=%d geq=[%s]"
+                .format(gain, pinkPeak, rawPeak, level.toInt(), geqMax.toInt(), sb),
         )
     }
+
+    private data class WindowLevel(val rms: Float, val peak: Float)
+
+    private data class BandPeak(val loudestBin: Int, val loudestMag: Float, val pinkPeak: Float)
 
     private fun detectPeak(level: Float, nowMs: Long): Boolean {
         if (level < PEAK_MIN_LEVEL) return false
@@ -303,6 +337,16 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
         const val BAND_COUNT = 16
         const val MAX_BYTE = 255
         const val PCM_SCALE = 32768f
+        const val BYTE_MASK = 0xFF
+
+        /** 幅度比转 dB 的系数：dBFS = 20 * log10(rms)。 */
+        const val DBFS_FACTOR = 20f
+
+        /** fftAvg 限幅上限（对齐固件 limiter 的 10 位量程）。 */
+        const val FFT_AVG_MAX = 1023f
+
+        /** smoothedPinkPeak 低于此值视为无信号，不做 AGC 除法。 */
+        const val PINK_PEAK_EPSILON = 1e-4f
 
         // 电平映射
         const val LEVEL_FLOOR_DB = -60f

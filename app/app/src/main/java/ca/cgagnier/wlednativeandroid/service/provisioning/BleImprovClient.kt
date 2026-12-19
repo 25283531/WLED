@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
+import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
@@ -30,6 +31,25 @@ import java.util.UUID
 
 private const val TAG = "BleImprovClient"
 private val logger = Logger.withTag(TAG)
+
+// Improv 帧布局：magic(6) + version + type + payloadLength + payload + checksum。
+// 帧编解码是纯逻辑，放在文件级（见文件末尾），客户端类只管连接状态机。
+private const val BYTE_MASK = 0xFF
+private const val MAGIC_LENGTH = 6
+private const val VERSION_OFFSET = 6
+private const val TYPE_OFFSET = 7
+private const val PAYLOAD_LENGTH_OFFSET = 8
+private const val PAYLOAD_OFFSET = 9
+private const val COMMAND_ID_OFFSET = 9
+private const val DATA_LENGTH_OFFSET = 10
+private const val COMMAND_DATA_OFFSET = 11
+
+/** 空 payload 的最小帧长（magic+version+type+length+checksum）。 */
+private const val MIN_FRAME_SIZE = 10
+private const val FRAME_OVERHEAD = 10
+private const val PROTOCOL_VERSION = 1
+private const val PACKET_RPC_COMMAND = 0x03
+private const val AUTH_OPEN = 0x01
 
 data class BleProvisioningDevice(val address: String, val name: String, val rssi: Int)
 
@@ -108,6 +128,11 @@ class BleImprovClient(context: Context) {
             listener?.onError("Bluetooth scan could not start")
             return
         }
+        startScanWith(scanner)
+    }
+
+    /** 前置检查已通过后真正启动扫描（调用方须持 lock）。 */
+    private fun startScanWith(scanner: BluetoothLeScanner) {
         _scanResults.value = emptyList()
         scanning = true
         val started = runCatching {
@@ -175,7 +200,7 @@ class BleImprovClient(context: Context) {
             return@synchronized
         }
         networkRetries = 0
-        enqueueCommand(commandFrame(CMD_GET_WIFI_NETWORKS))
+        enqueueCommand(improvCommandFrame(CMD_GET_WIFI_NETWORKS))
         scheduleNetworkRetry()
     }
 
@@ -198,8 +223,8 @@ class BleImprovClient(context: Context) {
         // 协议长度字段是字节数：多字节 SSID 按字符数校验会超长，
         // 长度字节溢出后整帧被灯拒绝且无明确报错。
         if (ssid.isBlank() ||
-            ssid.toByteArray(Charsets.UTF_8).size > 32 ||
-            password.toByteArray(Charsets.UTF_8).size > 64
+            ssid.toByteArray(Charsets.UTF_8).size > MAX_SSID_BYTES ||
+            password.toByteArray(Charsets.UTF_8).size > MAX_PASSWORD_BYTES
         ) {
             listener?.onError("The Wi-Fi name or password is invalid")
             return
@@ -213,15 +238,12 @@ class BleImprovClient(context: Context) {
         }
         val ssidBytes = ssid.toByteArray(Charsets.UTF_8)
         val passwordBytes = password.toByteArray(Charsets.UTF_8)
-        val data = byteArrayOf(
-            ssidBytes.size.toByte(),
-            *ssidBytes,
-            passwordBytes.size.toByte(),
-            *passwordBytes,
-        )
+        // 长度前缀 + 内容依次拼接（不用 spread，避免逐字节装箱式展开）
+        val data = byteArrayOf(ssidBytes.size.toByte()) + ssidBytes +
+            byteArrayOf(passwordBytes.size.toByte()) + passwordBytes
         provisioningStartedAt = System.currentTimeMillis()
         lastState = STATE_PROVISIONING
-        enqueueCommand(commandFrame(CMD_WIFI_SETTINGS, data))
+        enqueueCommand(improvCommandFrame(CMD_WIFI_SETTINGS, data))
         mainHandler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
     }
 
@@ -280,9 +302,9 @@ class BleImprovClient(context: Context) {
         // 轮询/重试每 1.5 秒入队一条查询命令；写入卡住时旧写法
         // 队列无界增长，恢复后还要逐条把过期查询发完。查询类命令
         // 幂等：同命令已在队列里就不再重复入队，队列再设硬上限。
-        val commandId = command.getOrNull(COMMAND_ID_OFFSET)?.toInt()?.and(0xFF)
+        val commandId = command.getOrNull(COMMAND_ID_OFFSET)?.toInt()?.and(BYTE_MASK)
         if (commandId != null && commandId in COALESCABLE_COMMANDS &&
-            commandQueue.any { it.getOrNull(COMMAND_ID_OFFSET)?.toInt()?.and(0xFF) == commandId }
+            commandQueue.any { it.getOrNull(COMMAND_ID_OFFSET)?.toInt()?.and(BYTE_MASK) == commandId }
         ) {
             return
         }
@@ -397,8 +419,8 @@ class BleImprovClient(context: Context) {
             mainHandler.removeCallbacks(pollRunnable)
             return
         }
-        enqueueCommand(commandFrame(CMD_GET_CURRENT_STATE))
-        if (lastState == STATE_PROVISIONED) enqueueCommand(commandFrame(CMD_GET_IP))
+        enqueueCommand(improvCommandFrame(CMD_GET_CURRENT_STATE))
+        if (lastState == STATE_PROVISIONED) enqueueCommand(improvCommandFrame(CMD_GET_IP))
         mainHandler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
     }
 
@@ -407,7 +429,7 @@ class BleImprovClient(context: Context) {
             if (!sessionActive) return@synchronized
             if (networkRetries < MAX_NETWORK_RETRIES) {
                 networkRetries++
-                enqueueCommand(commandFrame(CMD_GET_WIFI_NETWORKS))
+                enqueueCommand(improvCommandFrame(CMD_GET_WIFI_NETWORKS))
                 scheduleNetworkRetry()
             } else {
                 listener?.onNetworks(emptyList(), scanComplete = true, timedOut = true)
@@ -446,16 +468,19 @@ class BleImprovClient(context: Context) {
                 failSession("This lamp does not support the LumiIsle provisioning service")
                 return
             }
-            val state = service.getCharacteristic(IMPROV_STATE_UUID)
-            val error = service.getCharacteristic(IMPROV_ERROR_UUID)
             val command = service.getCharacteristic(IMPROV_RPC_COMMAND_UUID)
-            val result = service.getCharacteristic(IMPROV_RPC_RESULT_UUID)
-            if (state == null || error == null || command == null || result == null) {
+            // state/error/result 三个通知特征缺一不可
+            val notifyCharacteristics = listOfNotNull(
+                service.getCharacteristic(IMPROV_STATE_UUID),
+                service.getCharacteristic(IMPROV_ERROR_UUID),
+                service.getCharacteristic(IMPROV_RPC_RESULT_UUID),
+            )
+            if (command == null || notifyCharacteristics.size != NOTIFY_CHARACTERISTIC_COUNT) {
                 failSession("The lamp provisioning service is incomplete")
                 return
             }
             commandCharacteristic = command
-            for (characteristic in listOf(state, error, result)) {
+            for (characteristic in notifyCharacteristics) {
                 activeGatt.setCharacteristicNotification(characteristic, true)
                 val descriptor = characteristic.getDescriptor(CLIENT_CONFIG_UUID)
                 if (descriptor != null) descriptorQueue.addLast(descriptor)
@@ -553,8 +578,8 @@ class BleImprovClient(context: Context) {
         mainHandler.removeCallbacks(connectionTimeout)
         val deviceName = runCatching { activeGatt.device.name }.getOrNull().orEmpty()
         postListener { it.onLampConnected(deviceName.ifBlank { "LumiIsle" }) }
-        enqueueCommand(commandFrame(CMD_GET_DEVICE_INFO))
-        enqueueCommand(commandFrame(CMD_GET_CURRENT_STATE))
+        enqueueCommand(improvCommandFrame(CMD_GET_DEVICE_INFO))
+        enqueueCommand(improvCommandFrame(CMD_GET_CURRENT_STATE))
         requestNetworks()
     }
 
@@ -571,28 +596,31 @@ class BleImprovClient(context: Context) {
     }
 
     private fun handleNotification(raw: ByteArray) {
-        if (raw.size < 10 || String(raw, 0, 6, Charsets.US_ASCII) != "IMPROV") return
-        if (raw[6].toInt() and 0xFF != 1) return
-        val packetType = raw[7].toInt() and 0xFF
-        val payloadLength = raw[8].toInt() and 0xFF
+        if (raw.size < MIN_FRAME_SIZE || String(raw, 0, MAGIC_LENGTH, Charsets.US_ASCII) != "IMPROV") return
+        if (raw.unsignedAt(VERSION_OFFSET) != PROTOCOL_VERSION) return
+        val packetType = raw.unsignedAt(TYPE_OFFSET)
+        val payloadLength = raw.unsignedAt(PAYLOAD_LENGTH_OFFSET)
         // Frame: "IMPROV" + version + type + payloadLength + payload +
         // checksum. The checksum covers version..payload and sits at
-        // 9 + payloadLength; summing only to 8 + payloadLength and
-        // comparing against that byte (the last payload byte) rejects
+        // PAYLOAD_OFFSET + payloadLength; summing only to the byte before
+        // that and comparing against it (the last payload byte) rejects
         // every notification the lamp sends.
-        if (raw.size < 10 + payloadLength) return
+        if (raw.size < MIN_FRAME_SIZE + payloadLength) return
         var checksum = 0
-        for (index in 6 until 9 + payloadLength) checksum += raw[index].toInt() and 0xFF
-        if ((checksum and 0xFF) != (raw[9 + payloadLength].toInt() and 0xFF)) return
-        val payload = raw.copyOfRange(9, 9 + payloadLength)
+        for (index in VERSION_OFFSET until PAYLOAD_OFFSET + payloadLength) {
+            checksum += raw.unsignedAt(index)
+        }
+        val expectedChecksum = raw.unsignedAt(PAYLOAD_OFFSET + payloadLength)
+        if (checksum and BYTE_MASK != expectedChecksum) return
+        val payload = raw.copyOfRange(PAYLOAD_OFFSET, PAYLOAD_OFFSET + payloadLength)
 
         when (packetType) {
-            PACKET_CURRENT_STATE -> if (payload.isNotEmpty()) handleState(payload[0].toInt() and 0xFF)
+            PACKET_CURRENT_STATE -> if (payload.isNotEmpty()) handleState(payload.unsignedAt(0))
 
             PACKET_RPC_RESULT -> handleRpcResult(payload)
 
             PACKET_ERROR_STATE -> if (payload.isNotEmpty()) {
-                val error = payload[0].toInt() and 0xFF
+                val error = payload.unsignedAt(0)
                 if (error != 0) postListener { it.onError("The lamp reported provisioning error $error") }
             }
         }
@@ -600,14 +628,14 @@ class BleImprovClient(context: Context) {
 
     private fun handleRpcResult(payload: ByteArray) {
         if (payload.size < 2) return
-        val command = payload[0].toInt() and 0xFF
-        val dataLength = payload[1].toInt() and 0xFF
+        val command = payload.unsignedAt(0)
+        val dataLength = payload.unsignedAt(1)
         if (payload.size < 2 + dataLength) return
         val data = payload.copyOfRange(2, 2 + dataLength)
 
         when (command) {
             CMD_GET_WIFI_NETWORKS -> {
-                val networks = parseNetworks(data)
+                val networks = parseImprovNetworks(data)
                 postListener { it.onNetworks(networks, networks.isNotEmpty(), timedOut = false) }
                 if (networks.isNotEmpty()) {
                     mainHandler.removeCallbacks(networkRetryRunnable)
@@ -617,13 +645,12 @@ class BleImprovClient(context: Context) {
             }
 
             CMD_GET_CURRENT_STATE -> if (data.isNotEmpty()) {
-                handleState(data[0].toInt() and 0xFF)
+                handleState(data.unsignedAt(0))
             }
 
             CMD_GET_IP -> {
-                if (data.size < 4) return
-                val ip = "${data[0].toInt() and 0xFF}.${data[1].toInt() and 0xFF}." +
-                    "${data[2].toInt() and 0xFF}.${data[3].toInt() and 0xFF}"
+                if (data.size < IPV4_BYTES) return
+                val ip = (0 until IPV4_BYTES).joinToString(".") { data.unsignedAt(it).toString() }
                 if (ip != "0.0.0.0") {
                     mainHandler.removeCallbacks(pollRunnable)
                     postListener { it.onLampAddress(ip) }
@@ -635,30 +662,7 @@ class BleImprovClient(context: Context) {
     private fun handleState(state: Int) {
         lastState = state
         postListener { it.onProvisioningState(state) }
-        if (state == STATE_PROVISIONED) enqueueCommand(commandFrame(CMD_GET_IP))
-    }
-
-    private fun parseNetworks(data: ByteArray): List<ProvisioningWifiNetwork> {
-        val result = mutableListOf<ProvisioningWifiNetwork>()
-        var offset = 0
-        while (offset < data.size) {
-            val ssidLength = data[offset].toInt() and 0xFF
-            offset++
-            if (offset + ssidLength + 2 > data.size) break
-            val ssid = String(data, offset, ssidLength, Charsets.UTF_8)
-            offset += ssidLength
-            val rssi = data[offset].toInt()
-            val auth = data[offset + 1].toInt() and 0xFF
-            offset += 2
-            if (ssid.isNotBlank()) {
-                result += ProvisioningWifiNetwork(
-                    ssid = ssid,
-                    rssi = rssi,
-                    secure = auth != AUTH_OPEN,
-                )
-            }
-        }
-        return result.sortedByDescending { it.rssi }
+        if (state == STATE_PROVISIONED) enqueueCommand(improvCommandFrame(CMD_GET_IP))
     }
 
     private fun failSession(message: String) {
@@ -679,27 +683,9 @@ class BleImprovClient(context: Context) {
         }
     }
 
-    private fun commandFrame(command: Int, data: ByteArray = byteArrayOf()): ByteArray {
-        val packetPayloadLength = 2 + data.size
-        val packet = ByteArray(6 + 4 + packetPayloadLength)
-        "IMPROV".toByteArray(Charsets.US_ASCII).copyInto(packet, 0)
-        packet[6] = PROTOCOL_VERSION.toByte()
-        packet[7] = PACKET_RPC_COMMAND.toByte()
-        packet[8] = packetPayloadLength.toByte()
-        packet[9] = command.toByte()
-        packet[10] = data.size.toByte()
-        data.copyInto(packet, 11)
-        var checksum = 0
-        for (index in 6 until packet.lastIndex) checksum += packet[index].toInt() and 0xFF
-        packet[packet.lastIndex] = checksum.toByte()
-        return packet
-    }
-
     companion object {
-        private const val PROTOCOL_VERSION = 1
         private const val PACKET_CURRENT_STATE = 0x01
         private const val PACKET_ERROR_STATE = 0x02
-        private const val PACKET_RPC_COMMAND = 0x03
         private const val PACKET_RPC_RESULT = 0x04
 
         private const val CMD_WIFI_SETTINGS = 0x01
@@ -708,9 +694,15 @@ class BleImprovClient(context: Context) {
         private const val CMD_GET_WIFI_NETWORKS = 0x05
         private const val CMD_GET_IP = 0x50
 
+        private const val NOTIFY_CHARACTERISTIC_COUNT = 3
+        private const val IPV4_BYTES = 4
+
+        /** 802.11 SSID 上限 32 字节、WPA 口令上限 64 字节（协议长度字段为字节数）。 */
+        private const val MAX_SSID_BYTES = 32
+        private const val MAX_PASSWORD_BYTES = 64
+
         private const val STATE_PROVISIONING = 0x03
         private const val STATE_PROVISIONED = 0x04
-        private const val AUTH_OPEN = 0x01
 
         // Lamp-side Wi-Fi scans under AP+BLE coexistence can take
         // tens of seconds; 40 retries at 1.5 s give a 60 s window
@@ -721,7 +713,6 @@ class BleImprovClient(context: Context) {
 
         /** 凭据帧最大 110 字节（ATT 载荷 mtu-3），留余量取 120。 */
         private const val MIN_MTU = 120
-        private const val COMMAND_ID_OFFSET = 9
         private const val MAX_QUEUED_COMMANDS = 16
         private const val WRITE_TIMEOUT_MS = 5_000L
 
@@ -772,4 +763,49 @@ class BleImprovClient(context: Context) {
                 .adapter?.isEnabled == true
         }.getOrDefault(false)
     }
+}
+
+// ---- Improv 帧编解码（纯逻辑，无连接状态） ----
+
+/** 协议字节按无符号读（Kotlin Byte 有符号，& 0xFF 还原 0-255）。 */
+private fun ByteArray.unsignedAt(index: Int): Int = this[index].toInt() and BYTE_MASK
+
+private fun parseImprovNetworks(data: ByteArray): List<ProvisioningWifiNetwork> {
+    val result = mutableListOf<ProvisioningWifiNetwork>()
+    var offset = 0
+    while (offset < data.size) {
+        val ssidLength = data.unsignedAt(offset)
+        offset++
+        if (offset + ssidLength + 2 > data.size) break
+        val ssid = String(data, offset, ssidLength, Charsets.UTF_8)
+        offset += ssidLength
+        val rssi = data[offset].toInt()
+        val auth = data.unsignedAt(offset + 1)
+        offset += 2
+        if (ssid.isNotBlank()) {
+            result += ProvisioningWifiNetwork(
+                ssid = ssid,
+                rssi = rssi,
+                secure = auth != AUTH_OPEN,
+            )
+        }
+    }
+    return result.sortedByDescending { it.rssi }
+}
+
+private fun improvCommandFrame(command: Int, data: ByteArray = byteArrayOf()): ByteArray {
+    // payload = command + dataLength + data；整帧再加 magic/version/type/length/checksum
+    val packetPayloadLength = 2 + data.size
+    val packet = ByteArray(FRAME_OVERHEAD + packetPayloadLength)
+    "IMPROV".toByteArray(Charsets.US_ASCII).copyInto(packet, 0)
+    packet[VERSION_OFFSET] = PROTOCOL_VERSION.toByte()
+    packet[TYPE_OFFSET] = PACKET_RPC_COMMAND.toByte()
+    packet[PAYLOAD_LENGTH_OFFSET] = packetPayloadLength.toByte()
+    packet[COMMAND_ID_OFFSET] = command.toByte()
+    packet[DATA_LENGTH_OFFSET] = data.size.toByte()
+    data.copyInto(packet, COMMAND_DATA_OFFSET)
+    var checksum = 0
+    for (index in VERSION_OFFSET until packet.lastIndex) checksum += packet.unsignedAt(index)
+    packet[packet.lastIndex] = checksum.toByte()
+    return packet
 }

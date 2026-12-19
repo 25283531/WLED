@@ -60,16 +60,16 @@ fun packedToColor(packed: Int): Color = Color(
 )
 
 /** Compose 颜色压回 `0xRRGGBB`，与 `col[]` 协议字段一致。 */
-fun packedRgb(color: Color): Int = color.toArgb() and 0xFFFFFF
+fun packedRgb(color: Color): Int = color.toArgb() and RGB_MASK
 
 /** HSV（0..1）压成 `0xRRGGBB`。 */
 fun hsvToPacked(hue: Float, saturation: Float, brightness: Float): Int = android.graphics.Color.HSVToColor(
     floatArrayOf(
-        hue.coerceIn(0f, 1f) * 360f,
+        hue.coerceIn(0f, 1f) * HUE_DEGREES,
         saturation.coerceIn(0f, 1f),
         brightness.coerceIn(0f, 1f),
     ),
-) and 0xFFFFFF
+) and RGB_MASK
 
 /**
  * 任意取色弹层：HSV 三个滑条 + 产品预设色。
@@ -79,18 +79,19 @@ fun hsvToPacked(hue: Float, saturation: Float, brightness: Float): Int = android
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("LongMethod") // 取色弹层是单一表单布局（三滑条+预设色），拆分只会把状态传递绕远
 fun ColorPickerSheet(title: String, initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
-    val hsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial, it) } }
-    var hue by remember { mutableFloatStateOf(hsv[0] / 360f) }
+    val hsv = remember { FloatArray(HSV_COMPONENT_COUNT).also { android.graphics.Color.colorToHSV(initial, it) } }
+    var hue by remember { mutableFloatStateOf(hsv[0] / HUE_DEGREES) }
     var saturation by remember { mutableFloatStateOf(hsv[1]) }
-    var brightness by remember { mutableFloatStateOf(if (hsv[2] < 0.05f) 1f else hsv[2]) }
+    var brightness by remember { mutableFloatStateOf(if (hsv[2] < MIN_VISIBLE_BRIGHTNESS) 1f else hsv[2]) }
     val current = hsvToPacked(hue, saturation, brightness)
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF12141A),
+        containerColor = IsleColors.Sheet,
         contentColor = IsleColors.TextPrimary,
     ) {
         Column(
@@ -213,3 +214,15 @@ private fun ColorSlider(
         )
     }
 }
+
+/** 去掉 alpha 的 RGB 掩码，与协议 `0xRRGGBB` 对齐。 */
+private const val RGB_MASK = 0xFFFFFF
+
+/** 色相一圈的度数：HSV 的 H 分量用角度，界面里归一化到 0..1。 */
+private const val HUE_DEGREES = 360f
+
+/** HSV 三个分量（H/S/V）。 */
+private const val HSV_COMPONENT_COUNT = 3
+
+/** 初始亮度低于此值时按全亮打开，避免黑色的取色弹层无从下手。 */
+private const val MIN_VISIBLE_BRIGHTNESS = 0.05f

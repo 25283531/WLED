@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import ca.cgagnier.wlednativeandroid.R
 
 @Composable
+@Suppress("LongMethod") // 声明式布局：空态卡片内容自上而下排列，拆分反而割裂阅读顺序
 fun NoDevicesItem(
     modifier: Modifier = Modifier,
     shouldShowHiddenDevices: Boolean,

@@ -9,7 +9,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.RequiresApi
+import co.touchlab.kermit.Logger
 import kotlin.math.max
+
+private val logger = Logger.withTag("AudioCaptureSource")
 
 /**
  * 单声道 PCM 采集源。实现必须让 [readMono] 阻塞到读满一帧或出错，
@@ -145,6 +148,8 @@ class PlaybackCaptureSource(
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             // 投影 token 失效或系统版本不支持时，构造/注册/启动会抛异常；
             // 局部 created 尚未发布到 record，必须在这里一并释放。
+            // 系统边界保留宽捕获（各厂商实现抛什么不一），但必须留日志。
+            logger.e(e) { "playback capture start failed" }
             failStartLocked(created)
         }
     }

@@ -19,6 +19,9 @@ import java.util.UUID
 /** 上传到设备时的文件名前缀，创作页投送与设备页调用共用。 */
 private const val GRAPHIC_FILE_PREFIX = "isle_"
 
+/** 文件名里内容哈希的进制，十六进制更短也便于肉眼比对。 */
+private const val HASH_HEX_RADIX = 16
+
 /**
  * 按 GIF 内容生成设备端文件名。
  *
@@ -26,7 +29,7 @@ private const val GRAPHIC_FILE_PREFIX = "isle_"
  * 用内容哈希拼出唯一名字，既满足后缀要求，也让重复投送/重新调用能真正刷新画面。
  */
 fun customGraphicFileName(bytes: ByteArray): String =
-    "$GRAPHIC_FILE_PREFIX${bytes.size}_${bytes.contentHashCode().toUInt().toString(16)}.gif"
+    "$GRAPHIC_FILE_PREFIX${bytes.size}_${bytes.contentHashCode().toUInt().toString(HASH_HEX_RADIX)}.gif"
 
 /**
  * 自定义图文滚动速度的有效上限。
@@ -36,6 +39,16 @@ fun customGraphicFileName(bytes: ByteArray): String =
  */
 private const val GRAPHIC_SPEED_CEILING = 0.2f
 
+/** smoothstep 多项式 3t²-2t³ 的系数，低速段更细腻、中段过渡平滑。 */
+private const val SMOOTHSTEP_QUADRATIC_COEFFICIENT = 3f
+private const val SMOOTHSTEP_CUBIC_COEFFICIENT = 2f
+
+/** PNG 无损压缩的质量参数（0..100，PNG 实际忽略该值，取上限表意）。 */
+private const val PNG_COMPRESS_QUALITY = 100
+
+/** 收藏里保存的滑杆速度百分比上限。 */
+private const val SPEED_PERCENT_MAX = 100
+
 /**
  * 滑杆位置 → 实际滚动速度（0..[GRAPHIC_SPEED_CEILING]）。
  *
@@ -44,7 +57,7 @@ private const val GRAPHIC_SPEED_CEILING = 0.2f
  */
 fun graphicSpeedFraction(slider: Float): Float {
     val t = slider.coerceIn(0f, 1f)
-    val eased = t * t * (3f - 2f * t)
+    val eased = t * t * (SMOOTHSTEP_QUADRATIC_COEFFICIENT - SMOOTHSTEP_CUBIC_COEFFICIENT * t)
     return GRAPHIC_SPEED_CEILING * eased
 }
 
@@ -102,7 +115,7 @@ class CustomGraphicStore(context: Context) {
         File(root, "$id.gif").writeBytes(gif)
         val previewFile = File(root, "$id.png")
         FileOutputStream(previewFile).use { out ->
-            preview.compress(Bitmap.CompressFormat.PNG, 100, out)
+            preview.compress(Bitmap.CompressFormat.PNG, PNG_COMPRESS_QUALITY, out)
         }
         val record = CustomGraphicFavorite(
             id = id,
@@ -110,7 +123,7 @@ class CustomGraphicStore(context: Context) {
             gifFile = "$id.gif",
             previewPath = previewFile.absolutePath,
             deviceFileName = customGraphicFileName(gif),
-            speedPercent = speedPercent.coerceIn(0, 100),
+            speedPercent = speedPercent.coerceIn(0, SPEED_PERCENT_MAX),
             createdAt = System.currentTimeMillis(),
         )
         synchronized(this) {

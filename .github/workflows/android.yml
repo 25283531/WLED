@@ -99,11 +99,10 @@ jobs:
               sys.exit(1)
           EOF
 
-      # 首次全量 spotless/detekt：存量违规规模未知，先非阻断摸清清单，
-      # 且排在单测与关键测试核验之后，不挡单测/APK；清单修完后去掉 continue-on-error 转硬阻断。
-      - name: Spotless + Detekt (first full run, non-blocking)
+      # spotless/detekt 全量硬阻断：存量清单已清理（数据表豁免见 detekt.yml），
+      # 排在单测与关键测试核验之后，失败即挡 APK。
+      - name: Spotless + Detekt
         timeout-minutes: 15
-        continue-on-error: true
         run: ./gradlew spotlessCheck detekt --continue
 
       - name: Upload test reports

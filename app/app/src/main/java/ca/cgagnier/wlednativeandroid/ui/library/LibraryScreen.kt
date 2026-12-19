@@ -58,6 +58,22 @@ import ca.cgagnier.wlednativeandroid.ui.isle.IsleColors
 import ca.cgagnier.wlednativeandroid.ui.isle.StarButton
 import org.koin.androidx.compose.koinViewModel
 
+/** 搜索按钮与搜索框的玻璃底色。 */
+private val SEARCH_SURFACE_COLOR = Color(0x14FFFFFF)
+
+/** 灯效卡片宽高比。 */
+private const val LIBRARY_CARD_ASPECT_RATIO = 1.32f
+
+/** 灯效卡片底色：预览图加载前不闪灰。 */
+private val LIBRARY_CARD_BACKGROUND = Color(0xFF101218)
+
+/** 卡片底部渐隐的中间与底端颜色，保证标题文字可读。 */
+private val LIBRARY_CARD_SCRIM_MID = Color(0x26000000)
+private val LIBRARY_CARD_SCRIM_BOTTOM = Color(0xE6040508)
+
+/** 卡片副标题色。 */
+private val LIBRARY_CARD_SUBTITLE_COLOR = Color(0xFFB4BCC9)
+
 /**
  * 灯效库：一行筛选胶囊 + 搜索 + 星标收藏。
  *
@@ -65,6 +81,7 @@ import org.koin.androidx.compose.koinViewModel
  * 点亮星标后该灯效会同步到首页的 2×2 快捷卡片。
  */
 @Composable
+@Suppress("LongMethod") // 声明式布局：标题、搜索、筛选与网格同属一屏，拆分反而割裂阅读顺序
 fun LibraryScreen(
     modifier: Modifier = Modifier,
     onOpenTextEditor: () -> Unit = {},
@@ -107,7 +124,7 @@ fun LibraryScreen(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .background(Color(0x14FFFFFF), CircleShape)
+                                .background(SEARCH_SURFACE_COLOR, CircleShape)
                                 .border(1.dp, IsleColors.Stroke, CircleShape)
                                 .clickable { searchOpen = !searchOpen },
                             contentAlignment = Alignment.Center,
@@ -125,7 +142,7 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 12.dp)
-                                .background(Color(0x14FFFFFF), RoundedCornerShape(14.dp))
+                                .background(SEARCH_SURFACE_COLOR, RoundedCornerShape(14.dp))
                                 .border(1.dp, IsleColors.Stroke, RoundedCornerShape(14.dp))
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                         ) {
@@ -230,6 +247,7 @@ fun LibraryScreen(
 }
 
 @Composable
+@Suppress("LongMethod") // 声明式布局：卡片各层（底衬、预览、渐隐、文字、星标、描边）叠放顺序即阅读顺序
 private fun LibraryCard(
     effect: EffectInfo,
     isFavorite: Boolean,
@@ -244,8 +262,8 @@ private fun LibraryCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1.32f)
-            .background(Color(0xFF101218), shape)
+            .aspectRatio(LIBRARY_CARD_ASPECT_RATIO)
+            .background(LIBRARY_CARD_BACKGROUND, shape)
             .clickable(onClick = onClick),
     ) {
         // 精选灯效的渐变底衬：GIF 解码完成前不会闪出灰底，
@@ -269,7 +287,7 @@ private fun LibraryCard(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color(0x26000000), Color(0xE6040508)),
+                        listOf(Color.Transparent, LIBRARY_CARD_SCRIM_MID, LIBRARY_CARD_SCRIM_BOTTOM),
                     ),
                 ),
         )
@@ -290,7 +308,7 @@ private fun LibraryCard(
             if (subtitle != null) {
                 Text(
                     text = subtitle,
-                    color = Color(0xFFB4BCC9),
+                    color = LIBRARY_CARD_SUBTITLE_COLOR,
                     fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
