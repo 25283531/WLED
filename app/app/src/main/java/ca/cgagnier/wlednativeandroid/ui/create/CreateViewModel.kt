@@ -592,6 +592,14 @@ class CreateViewModel(
                     effect = IMAGE_EFFECT,
                     name = fileName,
                     effectSpeed = normalizedToChannel(graphicSpeedFraction(speed)),
+                    // 图文按预览排版投送，必须清掉上一灯效/预设遗留的段落方向标志，
+                    // 否则 rY 等会把画面上下颠倒（C01 实测）。固件 Image 元数据
+                    // 默认值只在 fxdef 时加载，App patch 不带 fxdef，故显式下发。
+                    isReversed = false,
+                    isMirrored = false,
+                    isReversedY = false,
+                    isMirroredY = false,
+                    isTransposed = false,
                 )
             }
         }

@@ -21,6 +21,12 @@ data class Segment(
     @SerialName("sel") val isSelected: Boolean? = null,
     @SerialName("rev") val isReversed: Boolean? = null,
     @SerialName("mi") val isMirrored: Boolean? = null,
+    /** 2D vertical reverse; left set by a previous effect it flips Image/GIF playback upside down. */
+    @SerialName("rY") val isReversedY: Boolean? = null,
+    /** 2D vertical mirror. */
+    @SerialName("mY") val isMirroredY: Boolean? = null,
+    /** 2D transpose (swap X/Y). */
+    @SerialName("tp") val isTransposed: Boolean? = null,
     /** Segment name. Doubles as the text shown by the 2D "Scrolling Text" effect. */
     @SerialName("n") val name: String? = null,
     /** Effect custom parameter 1 (0-255). Meaning depends on the effect. */

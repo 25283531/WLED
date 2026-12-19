@@ -3732,7 +3732,9 @@ void mode_image(void) {
   //   Serial.println(status);
   // }
 }
-static const char _data_FX_MODE_IMAGE[] PROGMEM = "Image@!,Blur,;;;12;sx=128,ix=0";
+// rev/mi/rY/mY=0: 与 Scrolling Text 一致，加载默认值时清段落方向标志，
+// 否则上一灯效遗留的 rY 会把图文上下颠倒。App patch 不带 fxdef 时靠 App 显式下发。
+static const char _data_FX_MODE_IMAGE[] PROGMEM = "Image@!,Blur,;;;12;sx=128,ix=0,rev=0,mi=0,rY=0,mY=0";
 
 
 /*

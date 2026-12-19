@@ -649,6 +649,12 @@ class DeviceHomeViewModel(
                                         effect = imageId,
                                         name = fileName,
                                         effectSpeed = speed,
+                                        // 同创作页投送：清段落方向标志，防图文上下颠倒
+                                        isReversed = false,
+                                        isMirrored = false,
+                                        isReversedY = false,
+                                        isMirroredY = false,
+                                        isTransposed = false,
                                     )
                                 }
                             }
