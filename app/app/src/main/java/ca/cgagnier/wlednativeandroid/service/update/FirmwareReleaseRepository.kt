@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -337,9 +338,14 @@ class FirmwareReleaseRepository(
         return parsed
     }
 
+    // 显式捕获序列化异常而非 runCatching：后者捕获 Throwable，
+    // 会把 OutOfMemoryError 等 Error 也包装成通道异常，掩盖严重故障。
     private fun parseAlistResponse(text: String): AlistResponse =
-        runCatching { json.decodeFromString<AlistResponse>(text) }
-            .getOrElse { throw FirmwareChannelException("AList response parse failed", it) }
+        try {
+            json.decodeFromString<AlistResponse>(text)
+        } catch (e: SerializationException) {
+            throw FirmwareChannelException("AList response parse failed", e)
+        }
 
     private fun httpGetText(url: String): String {
         val request = Request.Builder().url(url).get().build()

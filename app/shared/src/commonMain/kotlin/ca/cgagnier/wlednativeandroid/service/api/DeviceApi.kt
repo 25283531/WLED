@@ -333,8 +333,15 @@ class KtorDeviceApi(
      */
     private suspend fun abortChunkedOtaBestEffort() {
         withContext(NonCancellable) {
-            withTimeoutOrNull(OTA_ABORT_TIMEOUT_MS) {
-                runCatching { postOtaControl("ota/abort") }
+            try {
+                withTimeoutOrNull(OTA_ABORT_TIMEOUT_MS) {
+                    postOtaControl("ota/abort")
+                }
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // best-effort：只吞普通异常（网络边界宽捕获），Error 原样上抛；
+                // 超时由 withTimeoutOrNull 自行收尾为 null，不进这里。
+                // abort 失败仍有固件 60 秒会话清理兜底。
+                logger.w(e) { "chunked OTA abort failed (best-effort)" }
             }
         }
     }

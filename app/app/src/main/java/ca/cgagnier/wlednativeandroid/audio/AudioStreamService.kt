@@ -266,6 +266,10 @@ class AudioStreamService : Service() {
     private fun onReadFailure(session: Session, state: CaptureState): Boolean {
         if (++state.readFailures >= MAX_READ_FAILURES) {
             mainHandler.post {
+                // 身份隔离：旧会话迟到的失败回调不能停掉已启动的新会话
+                // （含同传输类型），与 markReachable/markUnreachable 一致；
+                // 会话已被用户停止（session 为空）时也不再报采集丢失。
+                if (this.session !== session) return@post
                 failAndStop(
                     AudioStreamState.Failed.Failure.CAPTURE_LOST,
                     session.transport.type,

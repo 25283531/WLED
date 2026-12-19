@@ -1,7 +1,7 @@
 [versions]
 # App version - Update these when releasing (underscores used instead of dashes for IzzyOnDroid's yq parser)
-app_versionCode = "183"
-app_versionName = "8.1.0-test76"
+app_versionCode = "184"
+app_versionName = "8.1.0-test77"
 
 agp = "9.5.0"
 activityCompose = "1.13.0"
