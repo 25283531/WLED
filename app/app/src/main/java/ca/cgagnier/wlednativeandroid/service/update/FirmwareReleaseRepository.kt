@@ -340,12 +340,11 @@ class FirmwareReleaseRepository(
 
     // 显式捕获序列化异常而非 runCatching：后者捕获 Throwable，
     // 会把 OutOfMemoryError 等 Error 也包装成通道异常，掩盖严重故障。
-    private fun parseAlistResponse(text: String): AlistResponse =
-        try {
-            json.decodeFromString<AlistResponse>(text)
-        } catch (e: SerializationException) {
-            throw FirmwareChannelException("AList response parse failed", e)
-        }
+    private fun parseAlistResponse(text: String): AlistResponse = try {
+        json.decodeFromString<AlistResponse>(text)
+    } catch (e: SerializationException) {
+        throw FirmwareChannelException("AList response parse failed", e)
+    }
 
     private fun httpGetText(url: String): String {
         val request = Request.Builder().url(url).get().build()

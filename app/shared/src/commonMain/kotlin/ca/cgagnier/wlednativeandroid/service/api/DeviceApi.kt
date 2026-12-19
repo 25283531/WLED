@@ -337,6 +337,10 @@ class KtorDeviceApi(
                 withTimeoutOrNull(OTA_ABORT_TIMEOUT_MS) {
                     postOtaControl("ota/abort")
                 }
+            } catch (e: CancellationException) {
+                // 显式取消信号不吞：NonCancellable 只屏蔽调用方取消传播，
+                // HTTP 客户端仍可能主动抛 CancellationException，须原样上抛。
+                throw e
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
                 // best-effort：只吞普通异常（网络边界宽捕获），Error 原样上抛；
                 // 超时由 withTimeoutOrNull 自行收尾为 null，不进这里。
