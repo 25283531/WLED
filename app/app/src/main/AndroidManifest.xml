@@ -31,6 +31,8 @@
     <!-- APP 自更新：允许拉起系统安装器安装下载好的 APK -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- usesCleartextTraffic 保留：仅用于局域网设备（灯具无 TLS，AP 4.3.2.1／局域网 IP 走 HTTP）；
+         公网请求（如固件更新服务器）必须走 HTTPS，不得依赖此开关发公网明文。 -->
     <application
         android:name=".DevicesApplication"
         android:allowBackup="true"

@@ -93,6 +93,21 @@ bool otaDeferredCleanupPending();
 
 #if defined(ARDUINO_ARCH_ESP32) && !defined(WLED_DISABLE_OTA)
 /**
+ * OTA size/heap budget (product builds; keep in sync with
+ * platformio_override.ini partition comments):
+ *   G01 (ESP32-C3, 4 MB flash): app partition 1.5 MiB,
+ *     usable image <= 1.5 MiB - 4 KB (sector reserve/alignment)
+ *   C01 (ESP32-S3, 16 MB flash): app partition 3 MiB,
+ *     usable image <= 3 MiB - 4 KB
+ *   Chunked upload: <= 16 KB raw body per request, acked per chunk
+ *   Validation window: first 768 B (256 B metadata offset +
+ *     512 B search range) buffered before Update.begin()
+ *   Request heap budget: ~12 KB, AsyncTCP queue depth 6 --
+ *     larger in-flight bodies starve the single-core C3
+ *   During OTA on G01: WebSocket clients are closed
+ *     (ws.closeAll) and the strip/usermods are parked; the app
+ *     reconnects after reboot or after a failed update resumes
+ *
  * Chunked OTA protocol (flow-controlled alternative to one giant
  * multipart POST, which repeatedly stalls on ESP32-C3):
  *   POST /ota/begin?size=<total bytes>

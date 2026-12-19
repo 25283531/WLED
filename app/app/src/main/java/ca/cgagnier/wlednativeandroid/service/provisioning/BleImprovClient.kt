@@ -15,7 +15,10 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -98,6 +101,15 @@ class BleImprovClient(context: Context) {
     private var writingCommand = false
     private var writingDescriptor = false
     private var ready = false
+
+    // 配网特征要求加密链路（READ_ENC/WRITE_ENC）：未 bond 时先
+    // createBond，等 BOND_BONDED 广播再 discoverServices。
+    // bondReceiver 只在会话期间注册，disconnectLocked 注销；
+    // awaitingBond 区分“正在等配对”与普通断开，discoveryStarted
+    // 防 bond 广播与连接回调重复触发服务发现。
+    private var bondReceiver: BroadcastReceiver? = null
+    private var awaitingBond = false
+    private var discoveryStarted = false
 
     private val commandQueue = ArrayDeque<ByteArray>()
     private val descriptorQueue = ArrayDeque<BluetoothGattDescriptor>()
@@ -189,6 +201,7 @@ class BleImprovClient(context: Context) {
             sessionActive = false
             return
         }
+        registerBondReceiverLocked()
         mainHandler.postDelayed(connectionTimeout, CONNECTION_TIMEOUT_MS)
     }
 
@@ -260,6 +273,9 @@ class BleImprovClient(context: Context) {
         stopScanLocked()
         sessionActive = false
         ready = false
+        awaitingBond = false
+        discoveryStarted = false
+        unregisterBondReceiverLocked()
         writingCommand = false
         writingDescriptor = false
         networkRetries = 0
@@ -442,11 +458,9 @@ class BleImprovClient(context: Context) {
             onGattCallback(activeGatt) {
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                     // 不在此取消 connectionTimeout：连上只是第一步，
-                    // 服务发现/描述符订阅/MTU 协商任一卡住都靠它兜底，
+                    // 配对/服务发现/描述符订阅/MTU 协商任一卡住都靠它兜底，
                     // 直到 initializeSession 真正 ready 才摘除。
-                    if (!activeGatt.discoverServices()) {
-                        failSession("The lamp does not expose Bluetooth services")
-                    }
+                    startBondingOrDiscoverLocked(activeGatt)
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED ||
                     status != BluetoothGatt.GATT_SUCCESS
                 ) {
@@ -537,6 +551,98 @@ class BleImprovClient(context: Context) {
         ) {
             onGattCallback(activeGatt) { handleNotification(value) }
         }
+    }
+
+    /**
+     * 已 bond 直接发现服务；未 bond 先配对（Just Works，无 MITM，
+     * 系统弹配对确认框），等 BOND_BONDED 广播再发现。调用方须持 lock。
+     * 已 bond 但链路未加密时，访问加密特征会由系统用存量 LTK
+     * 自动加密，不需要在这里显式发起。
+     */
+    private fun startBondingOrDiscoverLocked(activeGatt: BluetoothGatt) {
+        when (runCatching { activeGatt.device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE)) {
+            BluetoothDevice.BOND_BONDED -> discoverServicesLocked(activeGatt)
+            BluetoothDevice.BOND_BONDING -> awaitingBond = true
+            else -> {
+                awaitingBond = true
+                val started = runCatching { activeGatt.device.createBond() }.getOrDefault(false)
+                if (!started) {
+                    // createBond 返回 false 也可能是状态刚翻转：
+                    // 复查一次再判失败，避免误杀已配对/配对中的会话。
+                    when (runCatching { activeGatt.device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE)) {
+                        BluetoothDevice.BOND_BONDED -> {
+                            awaitingBond = false
+                            discoverServicesLocked(activeGatt)
+                        }
+                        BluetoothDevice.BOND_BONDING -> Unit // 继续等广播
+                        else -> failSession("Bluetooth pairing with the lamp failed")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun discoverServicesLocked(activeGatt: BluetoothGatt) {
+        if (discoveryStarted) return
+        discoveryStarted = true
+        if (!activeGatt.discoverServices()) {
+            failSession("The lamp does not expose Bluetooth services")
+        }
+    }
+
+    /** 调用方须持 lock；重复注册前先注销旧的，防接收器泄漏。 */
+    private fun registerBondReceiverLocked() {
+        unregisterBondReceiverLocked()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
+                val device = bondDeviceFrom(intent) ?: return
+                val bondState = intent.getIntExtra(
+                    BluetoothDevice.EXTRA_BOND_STATE,
+                    BluetoothDevice.BOND_NONE,
+                )
+                synchronized(lock) {
+                    val activeGatt = gatt ?: return@synchronized
+                    // 只认当前会话这台灯的配对结果；旧会话/其它设备
+                    // 的广播不能推进或误杀本会话。failSession 后
+                    // sessionActive 已清，迟到广播同样被挡。
+                    if (!sessionActive || !awaitingBond) return@synchronized
+                    if (device.address != activeGatt.device.address) return@synchronized
+                    when (bondState) {
+                        BluetoothDevice.BOND_BONDED -> {
+                            awaitingBond = false
+                            discoverServicesLocked(activeGatt)
+                        }
+                        BluetoothDevice.BOND_NONE ->
+                            failSession("Bluetooth pairing with the lamp failed")
+                        else -> Unit // BOND_BONDING：继续等
+                    }
+                }
+            }
+        }
+        bondReceiver = receiver
+        // 系统广播：NOT_EXPORTED 挡其它应用伪造，系统仍可投递。
+        ContextCompat.registerReceiver(
+            appContext,
+            receiver,
+            IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    private fun bondDeviceFrom(intent: Intent): BluetoothDevice? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+        }
+
+    /** 调用方须持 lock。 */
+    private fun unregisterBondReceiverLocked() {
+        val receiver = bondReceiver ?: return
+        bondReceiver = null
+        runCatching { appContext.unregisterReceiver(receiver) }
     }
 
     private fun writeNextDescriptor() {
@@ -725,7 +831,10 @@ class BleImprovClient(context: Context) {
         )
 
         private const val SCAN_TIMEOUT_MS = 12_000L
-        private const val CONNECTION_TIMEOUT_MS = 15_000L
+        // 60 s：未 bond 时系统配对确认框等用户点按，15 s 会在
+        // 用户确认前就把会话超时杀掉；ready 后即摘除，不影响
+        // 已 bond 设备的正常连接速度。
+        private const val CONNECTION_TIMEOUT_MS = 60_000L
         private const val PROVISION_TIMEOUT_MS = 45_000L
         private const val POLL_INTERVAL_MS = 1_500L
         private const val NETWORK_RETRY_MS = 1_500L

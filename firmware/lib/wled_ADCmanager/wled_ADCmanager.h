@@ -73,11 +73,19 @@ private:
   bool _releaseSessionLocked(); // mutex held: end driver + free ctx/session; false = kept for retry
   void _drainToCache();
   bool _oneshotRead(adc_channel_t ch, int* outRaw);
-  bool _initCali();
+  int _analogReadLocked(uint8_t pin); // mutex held; analogReadMilliVolts must not nest analogRead()
+  bool _initCali();                   // mutex held
+  void _deleteCaliLocked();           // mutex held (or no mutex): delete only the created scheme
+  // Which calibration scheme _cali was created with: the curve- and
+  // line-fitting delete functions are not interchangeable, and a
+  // chip may support both -- deleting via both (or the wrong one)
+  // is a double/wrong free.
+  enum class CalibScheme : uint8_t { None, CurveFitting, LineFitting };
 
   struct ContinuousCtx;          // forward declaration
   SemaphoreHandle_t _mutex;
-  adc_cali_handle_t _cali;
+  adc_cali_handle_t _cali;              // mutex-guarded
+  CalibScheme       _caliScheme = CalibScheme::None; // mutex-guarded
   ContinuousCtx*    _ctx;        // nullptr when no session exists (mutex-guarded)
   std::atomic<AdcState> _state{AdcState::EMPTY};
   std::atomic<bool> _hasSession{false};
