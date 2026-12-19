@@ -618,10 +618,10 @@ style:
     maxJumpCount: 1
   MagicNumber:
     active: true
-    # 数据定义文件：生成目录（Effect/PaletteCatalog）、固件参数/精选配方表、频谱/三频配色模板表、
+    # 数据定义文件：生成目录（Effect/PaletteCatalog）、固件参数/精选配方表、频谱/三频配色模板表、FFT 频段/粉噪表、
     # 图标坐标、编号迁移映射。这些文件只放数据、数字本身就是数据，抽常量只会让数据表不可读；
     # 逻辑文件（FrequencyPixels/TriBreath/PaletteTemplates/EffectRecipe 等）不在豁免内。
-    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**', '**/androidHostTest/**', '**/screenshotTest/**', '**/*.kts', '**/ui/effects/EffectCatalog.kt', '**/ui/effects/PaletteCatalog.kt', '**/ui/effects/EffectParams.kt', '**/ui/effects/EffectIdRenumber.kt', '**/ui/effects/CuratedEffects.kt', '**/ui/effects/FrequencyPixelPalettes.kt', '**/ui/effects/TriBreathPalettes.kt', '**/ui/isle/Glyph.kt']
+    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**', '**/androidHostTest/**', '**/screenshotTest/**', '**/*.kts', '**/ui/effects/EffectCatalog.kt', '**/ui/effects/PaletteCatalog.kt', '**/ui/effects/EffectParams.kt', '**/ui/effects/EffectIdRenumberData.kt', '**/ui/effects/CuratedEffects.kt', '**/ui/effects/FrequencyPixelPalettes.kt', '**/ui/effects/TriBreathPalettes.kt', '**/ui/isle/Glyph.kt', '**/audio/FftBandTables.kt']
     ignoreNumbers:
       - '-1'
       - '0'
@@ -632,7 +632,7 @@ style:
     ignorePropertyDeclaration: false
     ignoreLocalVariableDeclaration: false
     ignoreConstantDeclaration: true
-    ignoreCompanionObjectPropertyDeclaration: true
+    ignoreCompanionObjectPropertyDeclaration: false
     ignoreAnnotation: false
     ignoreNamedArgument: true
     ignoreEnums: true

@@ -85,7 +85,7 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
     private val twoOverWindow = 2f / windowSize
 
     /** 频段映射用到的最大 bin；更高的 bin 不参与 GEQ，跳过其 sqrt。 */
-    private val maxBandBin = BANDS.maxOf { it.to }
+    private val maxBandBin = FftBands.maxOf { it.to }
 
     private val geq = ByteArray(BAND_COUNT)
 
@@ -195,7 +195,7 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
         var loudestMag = 0f
         var pinkPeak = 0f
         for (band in 0 until BAND_COUNT) {
-            val spec = BANDS[band]
+            val spec = FftBands[band]
             val from = spec.from.coerceIn(1, maxBin - 1)
             val to = spec.to.coerceIn(from, maxBin - 1)
             var sum = 0f
@@ -211,7 +211,7 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
             }
             val avg = if (count > 0) sum / count else 0f
             bandAvg[band] = avg * spec.damping
-            val pink = bandAvg[band] * PINK[band]
+            val pink = bandAvg[band] * FftPink[band]
             if (pink > pinkPeak) pinkPeak = pink
         }
         return BandPeak(loudestBin = loudestBin, loudestMag = loudestMag, pinkPeak = pinkPeak)
@@ -236,7 +236,7 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
     private fun computeGeq(gain: Float): Float {
         var geqMax = 0f
         for (band in 0 until BAND_COUNT) {
-            val withPink = bandAvg[band] * gain * PINK[band]
+            val withPink = bandAvg[band] * gain * FftPink[band]
             val prev = fftAvg[band]
             val smoothed = if (withPink > prev) {
                 withPink * BAND_RISE_NEW + prev * BAND_RISE_OLD
@@ -324,8 +324,6 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
         }
     }
 
-    private data class BandSpec(val from: Int, val to: Int, val damping: Float)
-
     private companion object {
         const val TAG = "FftAnalyzer"
 
@@ -389,34 +387,8 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
         const val MAGNITUDE_SCALE = 6_000f
         const val MAX_MAJOR_PEAK_HZ = 11_025f
         const val SILENCE_FLOOR = 1e-6f
-
-        /**
-         * 固件同款 bin 映射（非带通路径，对应 ES7210 I2S）：bin 宽度 43.07Hz，
-         * [from, to] 闭区间取平均，再乘 damping。与 `audio_reactive.cpp` L536-553 一致。
-         */
-        val BANDS = arrayOf(
-            BandSpec(1, 2, 1.00f), // 43 - 86   sub-bass
-            BandSpec(2, 3, 1.00f), // 86 - 129  bass
-            BandSpec(3, 5, 1.00f), // 129 - 216 bass
-            BandSpec(5, 7, 1.00f), // 216 - 301 bass + mid
-            BandSpec(7, 10, 1.00f), // 301 - 430 mid
-            BandSpec(10, 13, 1.00f), // 430 - 560 mid
-            BandSpec(13, 19, 1.00f), // 560 - 818 mid
-            BandSpec(19, 26, 1.00f), // 818 - 1120 mid (1kHz 居中)
-            BandSpec(26, 33, 1.00f), // 1120 - 1421 mid
-            BandSpec(33, 44, 1.00f), // 1421 - 1895 mid
-            BandSpec(44, 56, 1.00f), // 1895 - 2412 mid + high-mid
-            BandSpec(56, 70, 1.00f), // 2412 - 3015 high-mid
-            BandSpec(70, 86, 1.00f), // 3015 - 3704 high-mid
-            BandSpec(86, 104, 1.00f), // 3704 - 4479 high-mid
-            BandSpec(104, 165, 0.88f), // 4479 - 7106 high-mid + high (轻微阻尼)
-            BandSpec(165, 215, 0.70f), // 7106 - 9259 high (阻尼，避开混叠段)
-        )
-
-        /** 粉噪归一化表，逐字对齐固件 `fftResultPink`。 */
-        val PINK = floatArrayOf(
-            1.70f, 1.71f, 1.73f, 1.78f, 1.68f, 1.56f, 1.55f, 1.63f,
-            1.79f, 1.62f, 1.80f, 2.06f, 2.47f, 3.35f, 6.83f, 9.55f,
-        )
     }
 }
+
+/** FFT 频段定义：bin 闭区间 [from, to] 与阻尼系数，数据表见 [FftBands]。 */
+internal data class BandSpec(val from: Int, val to: Int, val damping: Float)
