@@ -627,12 +627,15 @@ class BleImprovClient(context: Context) {
             }
         }
         bondReceiver = receiver
-        // 系统广播：NOT_EXPORTED 挡其它应用伪造，系统仍可投递。
+        // ACTION_BOND_STATE_CHANGED 由蓝牙系统组件发出，该组件不在
+        // system UID 下，NOT_EXPORTED 会把广播过滤掉导致等不到
+        // BOND_BONDED 直到超时，必须 EXPORTED。该广播是受保护广播，
+        // 普通应用无法伪造发送；接收侧另有会话/地址双重校验。
         ContextCompat.registerReceiver(
             appContext,
             receiver,
             IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            ContextCompat.RECEIVER_EXPORTED,
         )
     }
 
