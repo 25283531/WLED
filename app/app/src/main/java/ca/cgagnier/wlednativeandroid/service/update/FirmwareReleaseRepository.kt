@@ -15,6 +15,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -200,11 +201,13 @@ class FirmwareReleaseRepository(
     ): File {
         val expectedSha = validatedExpectedSha(request)
         val remotePath = "/firmware/${request.remoteFile.trimStart('/')}"
-        val rawUrl = resolveRawUrl(remotePath)
         request.dest.parentFile?.mkdirs()
         val digest = MessageDigest.getInstance("SHA-256")
 
         try {
+            // 换直链也在 try 内：断网等失败统一删残文件并以通道异常上抛，
+            // 不让原生 IOException 逃到调用方（App 更新侧只认通道异常）。
+            val rawUrl = resolveRawUrl(remotePath)
             val written = streamArtifactToFile(request, rawUrl, digest, onProgress)
             verifyDownload(request, written, digest, expectedSha)
             onProgress(written, written)
@@ -308,11 +311,18 @@ class FirmwareReleaseRepository(
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .header("Accept", "application/json")
             .build()
-        val text = httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw FirmwareChannelException("AList API HTTP ${response.code}")
+        // 断网/DNS/TLS/超时抛原生 IOException，必须包装成通道异常：
+        // 调用方（App/固件更新）只按 FirmwareChannelException 分类失败，
+        // 原生 IOException 逃逸会让 App 更新下载崩溃、固件侧误报写入失败。
+        val text = try {
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw FirmwareChannelException("AList API HTTP ${response.code}")
+                }
+                response.body.string()
             }
-            response.body.string()
+        } catch (e: IOException) {
+            throw FirmwareChannelException("AList API request failed: ${e.message}", e)
         }
         val parsed = parseAlistResponse(text)
         if (parsed.code != HTTP_OK) {
