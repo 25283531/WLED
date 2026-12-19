@@ -111,6 +111,14 @@ class BleImprovClient(context: Context) {
     private var awaitingBond = false
     private var discoveryStarted = false
 
+    // 已 bond 不等于当前链路已加密：发现服务后先读一次 state
+    // 特征（READ_ENC），逼系统用存量 LTK 完成透明重加密，读成功
+    // 才订阅 CCCD。否则 CCCD 订阅可能落在加密协商完成之前，
+    // 固件侧会暂缓通知甚至超时断开。pendingNotifyCharacteristics
+    // 暂存待订阅特征，awaitingEncryptionRead 区分这次读与其它读。
+    private var pendingNotifyCharacteristics: List<BluetoothGattCharacteristic> = emptyList()
+    private var awaitingEncryptionRead = false
+
     private val commandQueue = ArrayDeque<ByteArray>()
     private val descriptorQueue = ArrayDeque<BluetoothGattDescriptor>()
 
@@ -275,6 +283,8 @@ class BleImprovClient(context: Context) {
         ready = false
         awaitingBond = false
         discoveryStarted = false
+        pendingNotifyCharacteristics = emptyList()
+        awaitingEncryptionRead = false
         unregisterBondReceiverLocked()
         writingCommand = false
         writingDescriptor = false
@@ -494,11 +504,58 @@ class BleImprovClient(context: Context) {
                 return
             }
             commandCharacteristic = command
-            for (characteristic in notifyCharacteristics) {
+            // 先读 state（READ_ENC）触发已 bond 链路的透明重加密，
+            // 读成功（onCharacteristicRead）再订阅三个 CCCD；
+            // 直接订阅可能抢在加密完成之前。
+            pendingNotifyCharacteristics = notifyCharacteristics
+            awaitingEncryptionRead = true
+            if (!activeGatt.readCharacteristic(notifyCharacteristics.first())) {
+                awaitingEncryptionRead = false
+                failSession("Bluetooth pairing with the lamp failed")
+            }
+        }
+
+        // API 33+ 的读回调（带 value）；与旧重载共用同一处理，
+        // awaitingEncryptionRead 保证只推进一次。
+        override fun onCharacteristicRead(
+            activeGatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+            status: Int,
+        ) {
+            onGattCallback(activeGatt) { onEncryptionReadLocked(activeGatt, status) }
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onCharacteristicRead(
+            activeGatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int,
+        ) {
+            onGattCallback(activeGatt) { onEncryptionReadLocked(activeGatt, status) }
+        }
+
+        private fun onEncryptionReadLocked(activeGatt: BluetoothGatt, status: Int) {
+            if (!awaitingEncryptionRead) return
+            awaitingEncryptionRead = false
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                // 单边丢 bond（手机或灯一侧删了配对）时读加密特征
+                // 会失败；不做隐藏 API 的 removeBond，给明确提示
+                // 让用户在系统蓝牙设置里取消配对后重试。
+                failSession(
+                    "Bluetooth pairing with the lamp failed. " +
+                        "If you paired before, forget the lamp in system " +
+                        "Bluetooth settings and retry",
+                )
+                return
+            }
+            // 链路已加密，现在才订阅通知。
+            for (characteristic in pendingNotifyCharacteristics) {
                 activeGatt.setCharacteristicNotification(characteristic, true)
                 val descriptor = characteristic.getDescriptor(CLIENT_CONFIG_UUID)
                 if (descriptor != null) descriptorQueue.addLast(descriptor)
             }
+            pendingNotifyCharacteristics = emptyList()
             writeNextDescriptor()
         }
 
@@ -556,8 +613,9 @@ class BleImprovClient(context: Context) {
     /**
      * 已 bond 直接发现服务；未 bond 先配对（Just Works，无 MITM，
      * 系统弹配对确认框），等 BOND_BONDED 广播再发现。调用方须持 lock。
-     * 已 bond 但链路未加密时，访问加密特征会由系统用存量 LTK
-     * 自动加密，不需要在这里显式发起。
+     * 已 bond 但链路未加密时，靠发现服务后先读 state 特征
+     * （READ_ENC）显式触发系统用存量 LTK 透明重加密，读成功
+     * 才订阅 CCCD，见 onServicesDiscoveredLocked。
      */
     private fun startBondingOrDiscoverLocked(activeGatt: BluetoothGatt) {
         when (runCatching { activeGatt.device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE)) {
