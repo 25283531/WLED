@@ -40,77 +40,30 @@ data class CuratedEffect(
  *
  * 反查失败（固件改名或删了该效果）时该条会被跳过并打日志，不会让整个 App 崩掉。
  */
+internal data class CuratedEffectSpec(
+    val effectName: String,
+    val paletteName: String,
+    val speed: Int,
+    val intensity: Int,
+    val title: String,
+    val tagline: String,
+    val gradient: List<Int>,
+)
+
 object CuratedEffects {
 
-    /**
-     * 配方声明。用固件的**英文名**指定灯效与调色板，运行时反查 id。
-     */
-    private data class Spec(
-        val effectName: String,
-        val paletteName: String,
-        val speed: Int,
-        val intensity: Int,
-        val title: String,
-        val tagline: String,
-        val gradient: List<Int>,
-    )
-
-    private val specs = listOf(
-        // ── 幻彩极光 ──────────────────────────────────────────────
-        Spec(
-            effectName = "Polar Lights",
-            paletteName = "Aurora",
-            speed = 95,
-            intensity = 150,
-            title = "极地漫游",
-            tagline = "Arctic Tour",
-            gradient = listOf(0x1DE9B6, 0x651FFF),
-        ),
-
-        // 光屿的招牌灯效：固件自带的「极光之舞」（按英文名反查，槽位变化自动跟随）。
-        // 调色板给 Aurora 只是因为它自带完整渐变、不依赖调色板，留一个不冲突的默认值。
-        Spec(
-            effectName = "极光之舞",
-            paletteName = "Aurora",
-            speed = 115,
-            intensity = 140,
-            title = "极光之舞",
-            tagline = "Aurora Dance",
-            gradient = listOf(0x00F5FF, 0xAF28FF),
-        ),
-
-        // ── 动态字幕 ──────────────────────────────────────────────
-        Spec(
-            effectName = "Scrolling Text",
-            paletteName = "Default",
-            speed = 120,
-            intensity = 128,
-            title = "极客弹幕",
-            tagline = "Scrolling Text",
-            gradient = listOf(0x00E676, 0x00B0FF),
-        ),
-
-        // ── 温馨慢节奏 ────────────────────────────────────────────
-        Spec(
-            effectName = "Breathe",
-            paletteName = "Color 1",
-            speed = 45,
-            intensity = 60,
-            title = "暖阳呼吸",
-            tagline = "Warm Breath",
-            gradient = listOf(0xFF8A65, 0x4E342E),
-        ),
-    )
+    /** 速度/强度参数上限（固件 `seg.sx`/`seg.ix` 为 0..255）。 */
+    private const val PARAMETER_MAX = 255
 
     /** 解析后的配方表。id 反查失败的条目会被剔除。 */
-    val all: List<CuratedEffect> = specs.mapNotNull { it.resolve() }
+    val all: List<CuratedEffect> = CuratedEffectSpecs.mapNotNull { it.resolve() }
 
     private val byEffectId: Map<Int, CuratedEffect> = all.associateBy { it.effectId }
 
     /** 按灯效 id 找配方；没有收录则返回 null（调用方按 [EffectCatalog] 默认观感处理）。 */
     fun find(effectId: Int): CuratedEffect? = byEffectId[effectId]
 
-    private fun Spec.resolve(): CuratedEffect? {
+    private fun CuratedEffectSpec.resolve(): CuratedEffect? {
         val effect = EffectCatalog.byName(effectName)
         if (effect == null) {
             // 用 println 而不是 android.util.Log：这个 object 的初始化会发生在
@@ -126,8 +79,8 @@ object CuratedEffects {
         return CuratedEffect(
             effectId = effect.id,
             paletteId = palette.id,
-            speed = speed.coerceIn(0, 255),
-            intensity = intensity.coerceIn(0, 255),
+            speed = speed.coerceIn(0, PARAMETER_MAX),
+            intensity = intensity.coerceIn(0, PARAMETER_MAX),
             title = title,
             tagline = tagline,
             gradient = gradient,

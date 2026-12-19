@@ -9,7 +9,7 @@ package ca.cgagnier.wlednativeandroid.audio
  * 固件同款 bin 映射（非带通路径，对应 ES7210 I2S）：bin 宽度 43.07Hz，
  * [BandSpec.from, BandSpec.to] 闭区间取平均，再乘 damping。与 `audio_reactive.cpp` L536-553 一致。
  */
-internal val FftBands = arrayOf(
+internal val FftBands: List<BandSpec> = listOf(
     BandSpec(1, 2, 1.00f), // 43 - 86   sub-bass
     BandSpec(2, 3, 1.00f), // 86 - 129  bass
     BandSpec(3, 5, 1.00f), // 129 - 216 bass
@@ -29,7 +29,7 @@ internal val FftBands = arrayOf(
 )
 
 /** 粉噪归一化表，逐字对齐固件 `fftResultPink`。 */
-internal val FftPink = floatArrayOf(
+internal val FftPink: List<Float> = listOf(
     1.70f, 1.71f, 1.73f, 1.78f, 1.68f, 1.56f, 1.55f, 1.63f,
     1.79f, 1.62f, 1.80f, 2.06f, 2.47f, 3.35f, 6.83f, 9.55f,
 )
