@@ -38,6 +38,7 @@ import ca.cgagnier.wlednativeandroid.ui.effects.buildPaletteFileJson
 import ca.cgagnier.wlednativeandroid.ui.effects.packRgb
 import ca.cgagnier.wlednativeandroid.ui.effects.unpackRgb
 import ca.cgagnier.wlednativeandroid.ui.isle.SelectedDeviceStore
+import ca.cgagnier.wlednativeandroid.util.CHANNEL_MAX
 import ca.cgagnier.wlednativeandroid.util.normalizedToBrightnessChannel
 import ca.cgagnier.wlednativeandroid.util.normalizedToChannel
 import co.touchlab.kermit.Logger
