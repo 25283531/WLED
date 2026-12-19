@@ -562,7 +562,9 @@ class BleImprovClient(context: Context) {
     private fun startBondingOrDiscoverLocked(activeGatt: BluetoothGatt) {
         when (runCatching { activeGatt.device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE)) {
             BluetoothDevice.BOND_BONDED -> discoverServicesLocked(activeGatt)
+
             BluetoothDevice.BOND_BONDING -> awaitingBond = true
+
             else -> {
                 awaitingBond = true
                 val started = runCatching { activeGatt.device.createBond() }.getOrDefault(false)
@@ -574,7 +576,9 @@ class BleImprovClient(context: Context) {
                             awaitingBond = false
                             discoverServicesLocked(activeGatt)
                         }
+
                         BluetoothDevice.BOND_BONDING -> Unit // 继续等广播
+
                         else -> failSession("Bluetooth pairing with the lamp failed")
                     }
                 }
@@ -613,8 +617,10 @@ class BleImprovClient(context: Context) {
                             awaitingBond = false
                             discoverServicesLocked(activeGatt)
                         }
+
                         BluetoothDevice.BOND_NONE ->
                             failSession("Bluetooth pairing with the lamp failed")
+
                         else -> Unit // BOND_BONDING：继续等
                     }
                 }
