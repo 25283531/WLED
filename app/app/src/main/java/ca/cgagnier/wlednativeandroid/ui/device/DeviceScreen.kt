@@ -2,12 +2,13 @@ package ca.cgagnier.wlednativeandroid.ui.device
 
 import android.graphics.BitmapFactory
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,17 +25,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,10 +69,10 @@ import ca.cgagnier.wlednativeandroid.ui.effects.CuratedEffects
 import ca.cgagnier.wlednativeandroid.ui.effects.EffectCatalog
 import ca.cgagnier.wlednativeandroid.ui.effects.EffectInfo
 import ca.cgagnier.wlednativeandroid.ui.effects.EffectMood
+import ca.cgagnier.wlednativeandroid.ui.effects.EffectParams
 import ca.cgagnier.wlednativeandroid.ui.effects.EffectTuningPolicy
 import ca.cgagnier.wlednativeandroid.ui.effects.EffectTuningPolicy.SOLID_PALETTE_ID
 import ca.cgagnier.wlednativeandroid.ui.effects.FourColorPalette
-import ca.cgagnier.wlednativeandroid.ui.effects.EffectParams
 import ca.cgagnier.wlednativeandroid.ui.effects.FrequencyPixels
 import ca.cgagnier.wlednativeandroid.ui.effects.PaletteCatalog
 import ca.cgagnier.wlednativeandroid.ui.effects.PaletteInfo
@@ -82,6 +82,7 @@ import ca.cgagnier.wlednativeandroid.ui.effects.SpectrumLamp
 import ca.cgagnier.wlednativeandroid.ui.effects.StageLight
 import ca.cgagnier.wlednativeandroid.ui.effects.TriBreath
 import ca.cgagnier.wlednativeandroid.ui.effects.TriColorPalette
+import ca.cgagnier.wlednativeandroid.ui.homeScreen.deviceAdd.DeviceAdd
 import ca.cgagnier.wlednativeandroid.ui.isle.ColorPickerSheet
 import ca.cgagnier.wlednativeandroid.ui.isle.EffectArtwork
 import ca.cgagnier.wlednativeandroid.ui.isle.GlassCard
@@ -98,16 +99,15 @@ import ca.cgagnier.wlednativeandroid.ui.isle.device.DeviceAppearance
 import ca.cgagnier.wlednativeandroid.ui.isle.hsvToPacked
 import ca.cgagnier.wlednativeandroid.ui.isle.packedRgb
 import ca.cgagnier.wlednativeandroid.ui.isle.packedToColor
-import ca.cgagnier.wlednativeandroid.ui.homeScreen.deviceAdd.DeviceAdd
 import ca.cgagnier.wlednativeandroid.util.CHANNEL_MAX
 import ca.cgagnier.wlednativeandroid.util.brightnessChannelToNormalized
 import ca.cgagnier.wlednativeandroid.util.channelToNormalized
 import ca.cgagnier.wlednativeandroid.util.normalizedToBrightnessChannel
 import ca.cgagnier.wlednativeandroid.util.normalizedToChannel
 import ca.cgagnier.wlednativeandroid.util.normalizedToPercent
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
+import kotlin.math.roundToInt
 
 private val NIGHTLIGHT_OPTIONS = listOf(5, 10, 15, 30, 60, 120)
 
@@ -271,6 +271,7 @@ fun DeviceScreen(
             val message = when (event) {
                 is PaletteTemplateEvent.Applied ->
                     context.getString(R.string.isle_palette_template_applied, event.name)
+
                 PaletteTemplateEvent.Failed ->
                     context.getString(R.string.isle_palette_template_failed)
             }
@@ -731,7 +732,16 @@ private fun HeaderRow(
                 Box(
                     modifier = Modifier
                         .size(7.dp)
-                        .background(if (device?.isOnline == true) IsleColors.Online else IsleColors.TextMuted, CircleShape),
+                        .background(
+                            if (device?.isOnline ==
+                                true
+                            ) {
+                                IsleColors.Online
+                            } else {
+                                IsleColors.TextMuted
+                            },
+                            CircleShape,
+                        ),
                 )
                 Spacer(Modifier.width(7.dp))
                 Text(
@@ -803,8 +813,11 @@ private fun MiniAction(glyph: Glyph, label: String, active: Boolean, onClick: ()
             modifier = Modifier
                 .size(width = 40.dp, height = 30.dp)
                 .background(
-                    if (active) Brush.linearGradient(listOf(Color(0x3D5FE3E4), Color(0x3D8C7BFF)))
-                    else Brush.linearGradient(listOf(Color(0x14FFFFFF), Color(0x0AFFFFFF))),
+                    if (active) {
+                        Brush.linearGradient(listOf(Color(0x3D5FE3E4), Color(0x3D8C7BFF)))
+                    } else {
+                        Brush.linearGradient(listOf(Color(0x14FFFFFF), Color(0x0AFFFFFF)))
+                    },
                     RoundedCornerShape(999.dp),
                 )
                 .border(1.dp, if (active) Color(0x805FE3E4) else IsleColors.Stroke, RoundedCornerShape(999.dp))
@@ -926,32 +939,36 @@ private fun EffectTuning(
     var localIntensity by remember(intensity, sliderScale) {
         mutableFloatStateOf(EffectTuningPolicy.channelToSlider(effectId, intensity))
     }
-    val intensityLabelText = EffectParams.label(effectId, 1).ifEmpty { stringResource(
-        when (intensityLabel) {
-            EffectTuningPolicy.IntensityLabel.WIDTH -> R.string.isle_effect_intensity_width
-            EffectTuningPolicy.IntensityLabel.STROBE_COUNT -> R.string.isle_effect_intensity_strobe_count
-            EffectTuningPolicy.IntensityLabel.FIREWORK_RATE -> R.string.isle_effect_intensity_firework_rate
-            EffectTuningPolicy.IntensityLabel.SOFTNESS -> R.string.isle_effect_intensity_softness
-            EffectTuningPolicy.IntensityLabel.DOT_COUNT -> R.string.isle_effect_intensity_dot_count
-            EffectTuningPolicy.IntensityLabel.TEXT_Y_OFFSET -> R.string.isle_effect_intensity_text_y
-            EffectTuningPolicy.IntensityLabel.SMOOTHNESS -> R.string.isle_effect_intensity_smoothness
-            EffectTuningPolicy.IntensityLabel.FRAGMENTS -> R.string.isle_effect_intensity_fragments
-            EffectTuningPolicy.IntensityLabel.HUE_SHIFT -> R.string.isle_effect_intensity_hue_shift
-            EffectTuningPolicy.IntensityLabel.BALL_COUNT -> R.string.isle_effect_intensity_ball_count
-            EffectTuningPolicy.IntensityLabel.DEFAULT -> R.string.isle_effect_intensity
-        },
-    ) }
+    val intensityLabelText = EffectParams.label(effectId, 1).ifEmpty {
+        stringResource(
+            when (intensityLabel) {
+                EffectTuningPolicy.IntensityLabel.WIDTH -> R.string.isle_effect_intensity_width
+                EffectTuningPolicy.IntensityLabel.STROBE_COUNT -> R.string.isle_effect_intensity_strobe_count
+                EffectTuningPolicy.IntensityLabel.FIREWORK_RATE -> R.string.isle_effect_intensity_firework_rate
+                EffectTuningPolicy.IntensityLabel.SOFTNESS -> R.string.isle_effect_intensity_softness
+                EffectTuningPolicy.IntensityLabel.DOT_COUNT -> R.string.isle_effect_intensity_dot_count
+                EffectTuningPolicy.IntensityLabel.TEXT_Y_OFFSET -> R.string.isle_effect_intensity_text_y
+                EffectTuningPolicy.IntensityLabel.SMOOTHNESS -> R.string.isle_effect_intensity_smoothness
+                EffectTuningPolicy.IntensityLabel.FRAGMENTS -> R.string.isle_effect_intensity_fragments
+                EffectTuningPolicy.IntensityLabel.HUE_SHIFT -> R.string.isle_effect_intensity_hue_shift
+                EffectTuningPolicy.IntensityLabel.BALL_COUNT -> R.string.isle_effect_intensity_ball_count
+                EffectTuningPolicy.IntensityLabel.DEFAULT -> R.string.isle_effect_intensity
+            },
+        )
+    }
     val paramSpeedLabel = EffectParams.label(effectId, 0)
     val paramIntensityLabel = EffectParams.label(effectId, 1)
-    val speedLabelText = paramSpeedLabel.ifEmpty { stringResource(
-        when (EffectTuningPolicy.speedLabel(effectId)) {
-            EffectTuningPolicy.SpeedLabel.BLINK_RATE -> R.string.isle_effect_speed_blink_rate
-            EffectTuningPolicy.SpeedLabel.SCROLL_SPEED -> R.string.isle_effect_speed_scroll
-            EffectTuningPolicy.SpeedLabel.DURATION_MIN -> R.string.isle_effect_speed_duration
-            EffectTuningPolicy.SpeedLabel.SPAWN_CHANCE -> R.string.isle_effect_speed_chance
-            EffectTuningPolicy.SpeedLabel.DEFAULT -> R.string.isle_effect_speed
-        },
-    ) }
+    val speedLabelText = paramSpeedLabel.ifEmpty {
+        stringResource(
+            when (EffectTuningPolicy.speedLabel(effectId)) {
+                EffectTuningPolicy.SpeedLabel.BLINK_RATE -> R.string.isle_effect_speed_blink_rate
+                EffectTuningPolicy.SpeedLabel.SCROLL_SPEED -> R.string.isle_effect_speed_scroll
+                EffectTuningPolicy.SpeedLabel.DURATION_MIN -> R.string.isle_effect_speed_duration
+                EffectTuningPolicy.SpeedLabel.SPAWN_CHANCE -> R.string.isle_effect_speed_chance
+                EffectTuningPolicy.SpeedLabel.DEFAULT -> R.string.isle_effect_speed
+            },
+        )
+    }
     // 焰火的颜色只由「颜色槽派生」的 2–5 号调色板生效，其余模板下改色块不会有任何效果。
     val showColorRow = !hideColorRow && (!colorsOnlyViaPalette || palette in 2..5)
 
@@ -971,29 +988,41 @@ private fun EffectTuning(
             Text(
                 text = when {
                     expanded -> stringResource(R.string.isle_effect_tuning_collapse)
+
                     frequencyMode -> stringResource(R.string.isle_freq_tuning_summary)
+
                     triBreathMode -> stringResource(R.string.isle_triband_tuning_summary)
+
                     spectrumLampMode -> stringResource(R.string.isle_spectrum_tuning_summary)
+
                     sonicMode -> stringResource(R.string.isle_sonic_tuning_summary, sonicMask.countOneBits())
+
                     stageMode -> stringResource(R.string.isle_stage_tuning_summary, stageMask.countOneBits())
+
                     audioSpiralMode -> stringResource(R.string.isle_spiral_tuning_summary)
+
                     slidersHidden -> stringResource(R.string.isle_color_tuning_summary)
+
                     blinkMode -> stringResource(
                         R.string.isle_blink_tuning_summary,
                         normalizedToPercent(localSpeed),
                         normalizedToPercent(localIntensity),
                     )
+
                     hideSpeed && hideIntensity -> stringResource(R.string.isle_color_only_summary)
+
                     hideSpeed -> stringResource(
                         R.string.isle_effect_tuning_summary_custom_single,
                         intensityLabelText,
                         normalizedToPercent(localIntensity),
                     )
+
                     hideIntensity -> stringResource(
                         R.string.isle_effect_tuning_summary_custom_single,
                         speedLabelText,
                         normalizedToPercent(localSpeed),
                     )
+
                     else -> stringResource(
                         R.string.isle_effect_tuning_summary_both,
                         speedLabelText,
@@ -1138,8 +1167,10 @@ private fun EffectTuning(
                             if (label.isNotEmpty()) {
                                 var local by remember(effectId, index, customValues.getOrElse(index) { 0 }) {
                                     mutableFloatStateOf(
-                                        (customValues.getOrElse(index) { 0 }.toFloat() /
-                                            if (index == 2) 31f else 255f).coerceIn(0f, 1f),
+                                        (
+                                            customValues.getOrElse(index) { 0 }.toFloat() /
+                                                if (index == 2) 31f else 255f
+                                            ).coerceIn(0f, 1f),
                                     )
                                 }
                                 TuningSlider(
@@ -1320,6 +1351,7 @@ private fun PalettePicker(
     }
     val current = when {
         showSolid && selected == SOLID_PALETTE_ID -> solid
+
         else -> palettes.firstOrNull { it.id == selected }
             ?: templatePalettes.firstOrNull { it.second.id == selected }?.second
     }
@@ -1418,11 +1450,7 @@ private fun PalettePicker(
 }
 
 @Composable
-private fun PaletteSwatch(
-    palette: PaletteInfo,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
+private fun PaletteSwatch(palette: PaletteInfo, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(8.dp)
     Box(
         modifier = Modifier
@@ -1434,7 +1462,7 @@ private fun PaletteSwatch(
                     Brush.horizontalGradient(palette.colors.map { Color(0xFF000000.toInt() or it) })
                 } else {
                     Brush.horizontalGradient(listOf(IsleColors.SurfaceHigh, IsleColors.Surface))
-                }
+                },
             )
             .border(
                 width = if (selected) 1.8.dp else 1.dp,
@@ -1446,11 +1474,7 @@ private fun PaletteSwatch(
 }
 
 @Composable
-private fun FrequencyColorEditor(
-    colors: List<Int>,
-    onEdit: (Int) -> Unit,
-    onPalette: (FourColorPalette) -> Unit,
-) {
+private fun FrequencyColorEditor(colors: List<Int>, onEdit: (Int) -> Unit, onPalette: (FourColorPalette) -> Unit) {
     val matched = remember(colors) { FrequencyPixels.matchPalette(colors) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1616,10 +1640,7 @@ private fun TriBandColorEditor(
  * 中间的填充带颜色由音频实时决定，不需要用户配置。
  */
 @Composable
-private fun SpiralColorEditor(
-    colors: List<Int>,
-    onEdit: (Int) -> Unit,
-) {
+private fun SpiralColorEditor(colors: List<Int>, onEdit: (Int) -> Unit) {
     val labels = intArrayOf(R.string.isle_spiral_chain_a, R.string.isle_spiral_chain_b)
     Text(
         text = stringResource(R.string.isle_spiral_colors),
@@ -1661,11 +1682,7 @@ private fun SpiralColorEditor(
 }
 
 @Composable
-private fun TriColorPaletteSwatch(
-    palette: TriColorPalette,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
+private fun TriColorPaletteSwatch(palette: TriColorPalette, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(7.dp)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1805,11 +1822,7 @@ private fun BandColorEditor(
 }
 
 @Composable
-private fun FrequencyPaletteSwatch(
-    palette: FourColorPalette,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
+private fun FrequencyPaletteSwatch(palette: FourColorPalette, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(7.dp)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1843,12 +1856,7 @@ private fun FrequencyPaletteSwatch(
 }
 
 @Composable
-private fun TuningSlider(
-    label: String,
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    onCommit: () -> Unit,
-) {
+private fun TuningSlider(label: String, value: Float, onValueChange: (Float) -> Unit, onCommit: () -> Unit) {
     Column(modifier = Modifier.padding(bottom = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -1918,15 +1926,22 @@ private fun MoodTile(
                 .fillMaxWidth()
                 .height(56.dp)
                 .background(
-                    if (selected) Brush.linearGradient(listOf(Color(0x335FE3E4), Color(0x338C7BFF)))
-                    else Brush.linearGradient(listOf(Color(0x0FFFFFFF), Color(0x08FFFFFF))),
+                    if (selected) {
+                        Brush.linearGradient(listOf(Color(0x335FE3E4), Color(0x338C7BFF)))
+                    } else {
+                        Brush.linearGradient(listOf(Color(0x0FFFFFFF), Color(0x08FFFFFF)))
+                    },
                     RoundedCornerShape(18.dp),
                 )
                 .border(
                     width = if (selected) 1.4.dp else 1.dp,
-                    brush = if (selected) Brush.linearGradient(IsleColors.Accent) else Brush.linearGradient(
-                        listOf(IsleColors.Stroke, IsleColors.Stroke),
-                    ),
+                    brush = if (selected) {
+                        Brush.linearGradient(IsleColors.Accent)
+                    } else {
+                        Brush.linearGradient(
+                            listOf(IsleColors.Stroke, IsleColors.Stroke),
+                        )
+                    },
                     shape = RoundedCornerShape(18.dp),
                 )
                 .clickable(onClick = onClick),
@@ -1983,8 +1998,7 @@ private fun rememberNightlightRemaining(seconds: Long?): Long? {
 }
 
 /** `90` -> `1:30`。 */
-private fun formatCountdown(seconds: Long): String =
-    "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+private fun formatCountdown(seconds: Long): String = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 
 @Composable
 private fun QuickGrid(
@@ -2010,6 +2024,7 @@ private fun QuickGrid(
                             onToggleFavorite = { onToggleFavorite(card.effect) },
                             modifier = Modifier.weight(1f),
                         )
+
                         // 「动态字幕」下展示用户自己收藏的自定义图文，点击即上传并播放。
                         is QuickCardItem.GraphicCard -> QuickGraphicCard(
                             graphic = card.graphic,

@@ -21,10 +21,10 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.content.OutgoingContent
-import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.writeFully
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -203,8 +203,7 @@ class KtorDeviceApi(
     }
 
     @Throws(Exception::class)
-    override suspend fun postJson(state: JsonPost): ApiResponse<State> =
-        retryDeviceWrite { postJsonOnce(state) }
+    override suspend fun postJson(state: JsonPost): ApiResponse<State> = retryDeviceWrite { postJsonOnce(state) }
 
     private suspend fun postJsonOnce(state: JsonPost): ApiResponse<State> {
         val response = httpClient.post(normalizeUrl("json/state")) {
@@ -318,6 +317,7 @@ class KtorDeviceApi(
                                 errorBody = "offset mismatch: device has $written bytes, sent up to $end",
                             )
                         }
+
                         // 本片范围内且与当前偏移不同：按设备实际偏移
                         // 重新同步（落后补发、部分写入后从断点续发）。
                         written != null && written in 0..end && written != offset -> {
@@ -325,6 +325,7 @@ class KtorDeviceApi(
                             acked = true
                             break
                         }
+
                         // 其余情况重试本片：报告无进展（written == offset）、
                         // 成功 ack 缺 written（固件正常 ack 恒带偏移，
                         // 缺失不能默认本片已写完；重试靠设备端重复片
@@ -373,8 +374,8 @@ class KtorDeviceApi(
 
     private fun parseOtaWritten(text: String): Int? =
         Regex("""written=(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull()
-        // Offset-mismatch errors embed the device offset in prose instead.
-        ?: Regex("""device has (\d+) bytes""").find(text)?.groupValues?.get(1)?.toIntOrNull()
+            // Offset-mismatch errors embed the device offset in prose instead.
+            ?: Regex("""device has (\d+) bytes""").find(text)?.groupValues?.get(1)?.toIntOrNull()
 
     @Throws(Exception::class)
     override suspend fun uploadFile(fileData: ByteArray, fileName: String): ApiResponse<String> =
@@ -544,6 +545,7 @@ val defaultJson = Json {
  *
  * @param defaultHttpClient The HttpClient instance to use for underlying HTTP transport.
  */
+
 /** Fresh client for first contact (platform actual): the shared pool
  * can hold dead connections to the same IP from before a device
  * reboot, and a manual-IP probe then hangs on a dead socket until
@@ -570,25 +572,22 @@ class DeviceApiFactory(private val defaultHttpClient: HttpClient) {
     private val freshTimeoutClients = mutableMapOf<Long, HttpClient>()
     private var closed = false
 
-    private fun withTimeout(
-        client: HttpClient,
-        timeoutMillis: Long,
-        cache: MutableMap<Long, HttpClient>,
-    ): HttpClient = synchronized(cacheLock) {
-        // After close() the factory is shutting down. Refuse loudly
-        // instead of silently handing back the parent without the
-        // requested timeout configuration.
-        check(!closed) { "DeviceApiFactory is closed" }
-        cache.getOrPut(timeoutMillis) {
-            client.config {
-                install(HttpTimeout) {
-                    requestTimeoutMillis = timeoutMillis
-                    connectTimeoutMillis = timeoutMillis
-                    socketTimeoutMillis = timeoutMillis
+    private fun withTimeout(client: HttpClient, timeoutMillis: Long, cache: MutableMap<Long, HttpClient>): HttpClient =
+        synchronized(cacheLock) {
+            // After close() the factory is shutting down. Refuse loudly
+            // instead of silently handing back the parent without the
+            // requested timeout configuration.
+            check(!closed) { "DeviceApiFactory is closed" }
+            cache.getOrPut(timeoutMillis) {
+                client.config {
+                    install(HttpTimeout) {
+                        requestTimeoutMillis = timeoutMillis
+                        connectTimeoutMillis = timeoutMillis
+                        socketTimeoutMillis = timeoutMillis
+                    }
                 }
             }
         }
-    }
 
     /** Close every cached timeout child. Idempotent; parent stays open. */
     fun close() {

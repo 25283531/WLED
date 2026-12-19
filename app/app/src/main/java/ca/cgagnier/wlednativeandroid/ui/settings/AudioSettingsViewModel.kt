@@ -114,8 +114,11 @@ class AudioSettingsViewModel(
             val configIssue = when {
                 configResponse?.code == HTTP_UNAUTHORIZED || configResponse?.code == HTTP_FORBIDDEN ->
                     AudioConfigIssue.PinLocked
+
                 config == null && info == null -> AudioConfigIssue.Unreachable
+
                 config?.um?.audioReactive == null -> AudioConfigIssue.Incomplete
+
                 else -> null
             }
             val sync = config?.um?.audioReactive?.sync
@@ -152,8 +155,10 @@ class AudioSettingsViewModel(
             // 麦克风模式（test41 回归）。当前设备优先，其余在线设备逐台写，
             // 每台按自己机型写麦克风类型，失败逐台提示。
             val online = connectionManager.allDevicesWithState.value.filter { it.isOnline }
-            val targets = (online.filter { it.device.address == address } +
-                online.filter { it.device.address != address })
+            val targets = (
+                online.filter { it.device.address == address } +
+                    online.filter { it.device.address != address }
+                )
                 .distinctBy { it.device.macAddress }
                 .ifEmpty { emptyList() }
             val failures = mutableListOf<String>()

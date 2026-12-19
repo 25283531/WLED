@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,14 +17,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -186,7 +186,7 @@ fun LibraryScreen(
                                     R.string.isle_favorite_empty
                                 } else {
                                     R.string.isle_search_empty
-                                }
+                                },
                             ),
                             color = IsleColors.TextMuted,
                             fontSize = 13.sp,
@@ -313,8 +313,11 @@ private fun LibraryCard(
                 .matchParentSize()
                 .border(
                     width = if (isActive) 2.dp else 1.dp,
-                    brush = if (isActive) Brush.linearGradient(IsleColors.Accent)
-                    else Brush.linearGradient(listOf(IsleColors.Stroke, IsleColors.Stroke)),
+                    brush = if (isActive) {
+                        Brush.linearGradient(IsleColors.Accent)
+                    } else {
+                        Brush.linearGradient(listOf(IsleColors.Stroke, IsleColors.Stroke))
+                    },
                     shape = shape,
                 ),
         )

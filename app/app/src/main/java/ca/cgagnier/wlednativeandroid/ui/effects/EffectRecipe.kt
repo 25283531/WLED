@@ -22,11 +22,7 @@ import ca.cgagnier.wlednativeandroid.model.wledapi.Segment
  * 抽成函数是为了让首页快捷卡片和灯效库点卡片走同一套逻辑 —— 两处以前各写各的，
  * 很容易出现「首页能恢复参数、灯效库不能」这种不一致。
  */
-fun buildEffectSegment(
-    segment: Segment,
-    effectId: Int,
-    favorite: FavoriteEffect? = null,
-): Segment {
+fun buildEffectSegment(segment: Segment, effectId: Int, favorite: FavoriteEffect? = null): Segment {
     var result = segment.copy(effect = effectId)
     val stageLightId = StageLight.effectId
     // 舞台灯的频段掩码与配色存放在 c1 / col[0..2]，同一效果内的手动调整必须保留；
@@ -39,8 +35,12 @@ fun buildEffectSegment(
             effectSpeed = effect.defaultSpeed,
             effectIntensity = effect.defaultIntensity,
             palette = PaletteCatalog.byName(effect.defaultPalette)?.id ?: result.palette,
-            colors = if (isStageLight) result.colors else effect.defaultColors.map { rgb ->
-                listOf((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
+            colors = if (isStageLight) {
+                result.colors
+            } else {
+                effect.defaultColors.map { rgb ->
+                    listOf((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
+                }
             },
         )
     }

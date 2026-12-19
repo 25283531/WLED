@@ -2,7 +2,6 @@ package ca.cgagnier.wlednativeandroid.ui.create
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Color as AndroidColor
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ca.cgagnier.wlednativeandroid.model.FavoriteEffect
@@ -33,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import android.graphics.Color as AndroidColor
 
 /** 创作工坊的三个分段：色轮调色 / 自定义图文 / 多色模板。 */
 enum class CreateMode { COLOR, PIXEL, TEMPLATE }
@@ -48,9 +48,8 @@ data class CreateStatus(val message: String, val isError: Boolean)
  * 38 一度是 Image，槽位对齐后变成 Aurora（极光），表现是「上传的图案显示成极光」，
  * 而且不报错、很难联想到是 id 漂移。改成按名反查，槽位变更自动跟随。
  */
-private fun requireEffectId(name: String): Int =
-    EffectCatalog.byName(name)?.id
-        ?: error("固件灯效目录缺少「$name」，请重新运行 tools/gen_effect_catalog.py")
+private fun requireEffectId(name: String): Int = EffectCatalog.byName(name)?.id
+    ?: error("固件灯效目录缺少「$name」，请重新运行 tools/gen_effect_catalog.py")
 
 private val IMAGE_EFFECT = requireEffectId("Image")
 
@@ -67,8 +66,13 @@ private const val FAVORITE_NAME_MAX_LENGTH = 12
 
 /** 自定义图文里文字/时间层可选的文字颜色。 */
 val GRAPHIC_COLORS: List<Int> = listOf(
-    0xFFFFFF, 0x5FE3E4, 0x8C7BFF,
-    0xFF7AD0, 0x3EE08F, 0xFFC46B, 0xFF5A5A,
+    0xFFFFFF,
+    0x5FE3E4,
+    0x8C7BFF,
+    0xFF7AD0,
+    0x3EE08F,
+    0xFFC46B,
+    0xFF5A5A,
 )
 
 /** 自定义文字里可一键插入的常用表情（App 侧栅格化，不依赖固件字库）。 */
@@ -163,6 +167,7 @@ class CreateViewModel(
     val grid: StateFlow<List<Int>> = _grid.asStateFlow()
 
     private val _frameCount = MutableStateFlow(1)
+
     /** 发送时会生成的 GIF 帧数，>1 表示内容超宽、会上跑马灯。 */
     val frameCount: StateFlow<Int> = _frameCount.asStateFlow()
 
@@ -258,6 +263,7 @@ class CreateViewModel(
                 startYPercent = 35,
                 stopYPercent = 65,
             )
+
             GraphicLayerType.TIME -> GraphicLayer(
                 id = nextLayerId++,
                 type = type,
@@ -266,6 +272,7 @@ class CreateViewModel(
                 startYPercent = 10,
                 stopYPercent = 35,
             )
+
             GraphicLayerType.IMAGE -> GraphicLayer(
                 id = nextLayerId++,
                 type = type,
@@ -464,22 +471,26 @@ class CreateViewModel(
                             // 切换效果也在单台兜底内：sendSegmentPatch 抛
                             // 异常不能让 awaitAll 抛、其余灯结果丢失，
                             // 记为本台「切换效果失败」。
-                            val applied = if (!uploaded) false else try {
-                                deviceConnectionManager.sendSegmentPatch(
-                                    target.device.macAddress,
-                                ) {
-                                    it.copy(
-                                        effect = IMAGE_EFFECT,
-                                        name = fileName,
-                                        effectSpeed = normalizedToChannel(
-                                            graphicSpeedFraction(speed),
-                                        ),
-                                    )
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
+                            val applied = if (!uploaded) {
                                 false
+                            } else {
+                                try {
+                                    deviceConnectionManager.sendSegmentPatch(
+                                        target.device.macAddress,
+                                    ) {
+                                        it.copy(
+                                            effect = IMAGE_EFFECT,
+                                            name = fileName,
+                                            effectSpeed = normalizedToChannel(
+                                                graphicSpeedFraction(speed),
+                                            ),
+                                        )
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
+                                    false
+                                }
                             }
                             val done = completed.incrementAndGet()
                             _status.value = CreateStatus(
@@ -489,7 +500,9 @@ class CreateViewModel(
                             when {
                                 !uploaded ->
                                     "$name：${uploadErrorMessage(outcome.exceptionOrNull())}"
+
                                 !applied -> "$name：图片已上传，但切换效果失败"
+
                                 else -> null
                             }
                         }
@@ -504,8 +517,10 @@ class CreateViewModel(
                         },
                         isError = false,
                     )
+
                     failures.size == targets.size ->
                         CreateStatus(failures.joinToString("；"), isError = true)
+
                     else -> CreateStatus(
                         "已投送 ${targets.size - failures.size}/${targets.size} 台，" +
                             "失败：${failures.joinToString("；")}",
@@ -647,8 +662,7 @@ class CreateViewModel(
         return bitmap
     }
 
-    private fun currentSegment(device: DeviceWithState): Segment? =
-        device.stateInfo?.state?.segment?.firstOrNull()
+    private fun currentSegment(device: DeviceWithState): Segment? = device.stateInfo?.state?.segment?.firstOrNull()
 
     private fun applySaturation(packed: Int): List<Int> {
         val hsv = FloatArray(3)
@@ -701,10 +715,14 @@ private fun uploadErrorMessage(error: Throwable?): String {
     val detail = error?.message.orEmpty()
     val friendly = when {
         detail.contains("reset", ignoreCase = true) -> "投送失败：设备连接被重置，请稍后重试"
+
         detail.contains("timeout", ignoreCase = true) ||
             detail.contains("timed out", ignoreCase = true) -> "投送失败：等待设备响应超时，请稍后重试"
+
         detail.contains("refused", ignoreCase = true) -> "投送失败：设备拒绝连接，请确认设备在线"
+
         detail.isBlank() -> "上传失败：设备可能关闭了文件上传"
+
         else -> "投送失败，请确认设备在线后重试"
     }
     return if (detail.isBlank()) friendly else "$friendly（$detail）"

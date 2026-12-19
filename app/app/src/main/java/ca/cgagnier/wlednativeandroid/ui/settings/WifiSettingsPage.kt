@@ -324,12 +324,7 @@ private fun NoticeCard(title: String, body: String, tint: Color) {
 }
 
 @Composable
-private fun NetworkRow(
-    network: ScannedNetwork,
-    isCurrent: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
+private fun NetworkRow(network: ScannedNetwork, isCurrent: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val ssid = network.ssid.orEmpty()
     val details = listOfNotNull(
         network.channel?.let { stringResource(R.string.isle_wifi_channel, it) },

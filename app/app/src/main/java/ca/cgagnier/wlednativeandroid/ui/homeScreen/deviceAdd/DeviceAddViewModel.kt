@@ -39,7 +39,8 @@ class DeviceAddViewModel(
     private val addressValidator: AddressValidator,
     private val deviceFirstContactService: DeviceFirstContactService,
     private val bleClient: BleImprovClient,
-) : ViewModel(), BleImprovClient.Listener {
+) : ViewModel(),
+    BleImprovClient.Listener {
 
     var state by mutableStateOf(DeviceAddState())
         private set
@@ -185,6 +186,7 @@ class DeviceAddViewModel(
                     }
                     state = state.copy(step = DeviceAddStep.ManualForm(addressError = errorResId))
                 }
+
                 is AddressValidationResult.Valid -> findDevice(validationResult.sanitizedAddress)
             }
         }
@@ -219,6 +221,7 @@ class DeviceAddViewModel(
                 step = DeviceAddStep.Provisioning(ProvisioningPhase.WaitingForWifi),
                 errorRes = null,
             )
+
             0x04 -> this.state = this.state.copy(
                 step = DeviceAddStep.Provisioning(ProvisioningPhase.FindingAddress),
             )
@@ -324,16 +327,21 @@ class DeviceAddViewModel(
 
     private fun addDeviceErrorRes(e: Exception?): Int = when (e) {
         is DeviceFirstContactException.HttpError -> R.string.add_device_error_http
+
         is DeviceFirstContactException.MissingMacAddress -> R.string.add_device_error_no_mac
+
         is DeviceFirstContactException.RequestFailed -> {
             val msg = (e.cause?.message ?: e.message ?: "").lowercase()
             when {
                 "timeout" in msg || "timed out" in msg -> R.string.add_device_error_timeout
+
                 "refused" in msg || "unreachable" in msg || "failed to connect" in msg ->
                     R.string.add_device_error_unreachable
+
                 else -> R.string.add_device_error
             }
         }
+
         else -> R.string.add_device_error
     }
 

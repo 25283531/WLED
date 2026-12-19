@@ -68,7 +68,10 @@ class LibraryViewModel(
     val query: StateFlow<String> = _query.asStateFlow()
 
     val visibleEffects: StateFlow<List<EffectInfo>> = combine(_filter, _query, favoriteIds) {
-            filter, query, favoriteIds ->
+            filter,
+            query,
+            favoriteIds,
+        ->
         filterEffects(EffectCatalog.visible, filter, query, favoriteIds)
     }.stateIn(
         scope = viewModelScope,
@@ -92,11 +95,7 @@ class LibraryViewModel(
      *
      * 与首页快捷卡片走同一套逻辑，所以两处点出来的观感一致。
      */
-    fun applyEffect(
-        device: DeviceWithState,
-        effectId: Int,
-        onResult: (Boolean) -> Unit = {},
-    ) {
+    fun applyEffect(device: DeviceWithState, effectId: Int, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             val favorite = favoriteEffectDao.findByEffectId(effectId)
             val macs = targets(device)
@@ -126,14 +125,15 @@ class LibraryViewModel(
      *
      * 同步开关存在 [SelectedDeviceStore] 里，是设备级偏好 —— 首页和灯效库读的是同一个值。
      */
-    private fun targets(device: DeviceWithState): List<String> =
-        if (selectedDeviceStore.syncEnabled.value) {
-            // 当前设备即使暂时离线也要包含（sendState 会触发重连）
-            (listOf(device.device.macAddress) +
-                devices.value.filter { it.isOnline }.map { it.device.macAddress }).distinct()
-        } else {
-            listOf(device.device.macAddress)
-        }
+    private fun targets(device: DeviceWithState): List<String> = if (selectedDeviceStore.syncEnabled.value) {
+        // 当前设备即使暂时离线也要包含（sendState 会触发重连）
+        (
+            listOf(device.device.macAddress) +
+                devices.value.filter { it.isOnline }.map { it.device.macAddress }
+            ).distinct()
+    } else {
+        listOf(device.device.macAddress)
+    }
 
     fun toggleFavorite(device: DeviceWithState, effect: EffectInfo) {
         viewModelScope.launch {
@@ -158,6 +158,5 @@ class LibraryViewModel(
         }
     }
 
-    private fun currentSegment(device: DeviceWithState): Segment? =
-        device.stateInfo?.state?.segment?.firstOrNull()
+    private fun currentSegment(device: DeviceWithState): Segment? = device.stateInfo?.state?.segment?.firstOrNull()
 }

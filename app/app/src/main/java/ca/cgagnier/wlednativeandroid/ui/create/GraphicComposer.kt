@@ -131,8 +131,7 @@ object GraphicComposer {
 
     /** 文字里可用的函数占位符，投送时替换成当前时间。 */
     fun resolveText(raw: String, now: Date = Date()): String {
-        fun fmt(pattern: String): String =
-            SimpleDateFormat(pattern, Locale.getDefault()).format(now)
+        fun fmt(pattern: String): String = SimpleDateFormat(pattern, Locale.getDefault()).format(now)
         val braces = raw
             .replace("{time}", fmt("HH:mm"))
             .replace("{date}", fmt("yyyy-MM-dd"))
@@ -156,8 +155,7 @@ object GraphicComposer {
 
     private fun replaceHashTokens(raw: String, now: Date): String {
         if ('#' !in raw) return raw
-        fun fmt(pattern: String): String =
-            SimpleDateFormat(pattern, Locale.getDefault()).format(now)
+        fun fmt(pattern: String): String = SimpleDateFormat(pattern, Locale.getDefault()).format(now)
         val out = StringBuilder()
         var i = 0
         while (i < raw.length) {
@@ -225,8 +223,11 @@ object GraphicComposer {
         val imagePaints = if (hasImage) layers.map { buildPaint(it, imageHeight, imageCell) } else emptyList()
 
         val scrollCounts = layers.mapIndexed { index, layer ->
-            if (layer.type == GraphicLayerType.IMAGE) 1
-            else scrollFrameCount(layer, textPaints[index], cols, rows, now, 1)
+            if (layer.type == GraphicLayerType.IMAGE) {
+                1
+            } else {
+                scrollFrameCount(layer, textPaints[index], cols, rows, now, 1)
+            }
         }
         val frameCount = frameCountOf(context, layers, scrollCounts)
 
@@ -272,7 +273,12 @@ object GraphicComposer {
             // 2) 灯珠色块作为底，再按 1× 叠文字层
             ledBitmap.setPixels(
                 IntArray(cols * rows) { 0xFF000000.toInt() or (base[it] and 0xFFFFFF) },
-                0, cols, 0, 0, cols, rows,
+                0,
+                cols,
+                0,
+                0,
+                cols,
+                rows,
             )
             val ledCanvas = Canvas(ledBitmap)
             layers.forEachIndexed { index, layer ->
@@ -323,11 +329,7 @@ object GraphicComposer {
         return applyTrail(frames, options.trailPercent)
     }
 
-    private fun frameCountOf(
-        context: Context,
-        layers: List<GraphicLayer>,
-        scrollCounts: List<Int>,
-    ): Int {
+    private fun frameCountOf(context: Context, layers: List<GraphicLayer>, scrollCounts: List<Int>): Int {
         val animFrames = layers.filter { it.type == GraphicLayerType.IMAGE }
             .maxOfOrNull { gifFrameCount(context, it.imageUri) } ?: 1
         return max(animFrames, scrollCounts.maxOrNull() ?: 1).coerceIn(1, MAX_FRAMES)
@@ -340,13 +342,7 @@ object GraphicComposer {
      * （最多 [MAX_FRAMES] 帧、含 8× 超采样图片层）在主线程渲染一遍，
      * 再渲染预览帧，是创作页卡顿的主因。
      */
-    fun frameCount(
-        context: Context,
-        cols: Int,
-        rows: Int,
-        layers: List<GraphicLayer>,
-        now: Date = Date(),
-    ): Int {
+    fun frameCount(context: Context, cols: Int, rows: Int, layers: List<GraphicLayer>, now: Date = Date()): Int {
         if (cols <= 0 || rows <= 0) return 1
         val scrollCounts = layers.map { layer ->
             if (layer.type == GraphicLayerType.IMAGE) {
@@ -409,7 +405,12 @@ object GraphicComposer {
         val ledBitmap = Bitmap.createBitmap(cols, rows, Bitmap.Config.ARGB_8888)
         ledBitmap.setPixels(
             IntArray(cols * rows) { 0xFF000000.toInt() or (base[it] and 0xFFFFFF) },
-            0, cols, 0, 0, cols, rows,
+            0,
+            cols,
+            0,
+            0,
+            cols,
+            rows,
         )
         val ledCanvas = Canvas(ledBitmap)
         layers.forEachIndexed { index, layer ->

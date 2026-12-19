@@ -84,12 +84,7 @@ private data class DeviceModelAppearance(
 )
 
 /** 归一化矩形（相对整张灯体图）。 */
-private data class LampRect(
-    val left: Float,
-    val top: Float,
-    val right: Float,
-    val bottom: Float,
-) {
+private data class LampRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     val width: Float get() = right - left
     val height: Float get() = bottom - top
 }
@@ -334,8 +329,7 @@ private fun blurArgb(bitmap: Bitmap, src: IntArray, scratch: IntArray) {
     bitmap.setPixels(src, 0, width, 0, 0, width, height)
 }
 
-private fun packArgb(red: Int, green: Int, blue: Int): Int =
-    (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
+private fun packArgb(red: Int, green: Int, blue: Int): Int = (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
 
 /** 无预览图的灯效：用调色板颜色做缓慢流动的光团，保证发光区始终是活的。 */
 @Composable

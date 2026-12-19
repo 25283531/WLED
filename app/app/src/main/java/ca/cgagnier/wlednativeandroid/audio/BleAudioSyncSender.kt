@@ -165,6 +165,7 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
                     activeScanCallback = null
                     false
                 }
+
                 !running || !scanning -> {
                     // 启动后复核：期间已被 stop（或同步 onScanFailed）
                     // 则立即停掉刚启动的扫描并作废本轮代次。
@@ -174,6 +175,7 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
                     runCatching { scanner.stopScan(callback) }
                     null
                 }
+
                 else -> true
             }
         }
@@ -400,8 +402,7 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
         }
     }
 
-    private fun isCurrent(connection: BluetoothGatt): Boolean =
-        synchronized(gattLock) { gatt === connection }
+    private fun isCurrent(connection: BluetoothGatt): Boolean = synchronized(gattLock) { gatt === connection }
 
     private fun resetIfCurrent(connection: BluetoothGatt) {
         // 身份判断与摘除同一临界区：旧写法先查后摘，中间装上的
@@ -443,9 +444,8 @@ class BleAudioSyncSender(context: Context) : AudioTransport {
             .build()
 
         /** 蓝牙音频需要 Android 10+ 与 BLE 硬件（C01/G01 固件均已编入）。 */
-        fun isSupported(context: Context): Boolean =
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
+        fun isSupported(context: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
 
         /**
          * 扫描/连接所需权限：

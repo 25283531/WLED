@@ -31,17 +31,9 @@ import java.util.UUID
 private const val TAG = "BleImprovClient"
 private val logger = Logger.withTag(TAG)
 
-data class BleProvisioningDevice(
-    val address: String,
-    val name: String,
-    val rssi: Int,
-)
+data class BleProvisioningDevice(val address: String, val name: String, val rssi: Int)
 
-data class ProvisioningWifiNetwork(
-    val ssid: String,
-    val rssi: Int,
-    val secure: Boolean,
-)
+data class ProvisioningWifiNetwork(val ssid: String, val rssi: Int, val secure: Boolean)
 
 /**
  * Native Android Improv Wi-Fi client used by the "Add device" flow.
@@ -471,11 +463,7 @@ class BleImprovClient(context: Context) {
             writeNextDescriptor()
         }
 
-        override fun onDescriptorWrite(
-            activeGatt: BluetoothGatt,
-            descriptor: BluetoothGattDescriptor,
-            status: Int,
-        ) {
+        override fun onDescriptorWrite(activeGatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             onGattCallback(activeGatt) {
                 writingDescriptor = false
                 mainHandler.removeCallbacks(writeTimeoutRunnable)
@@ -510,10 +498,7 @@ class BleImprovClient(context: Context) {
             onGattCallback(activeGatt) { completeCommandWrite(status) }
         }
 
-        override fun onCharacteristicChanged(
-            activeGatt: BluetoothGatt,
-            characteristic: BluetoothGattCharacteristic,
-        ) {
+        override fun onCharacteristicChanged(activeGatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             onGattCallback(activeGatt) {
                 @Suppress("DEPRECATION")
                 handleNotification(characteristic.value)
@@ -603,7 +588,9 @@ class BleImprovClient(context: Context) {
 
         when (packetType) {
             PACKET_CURRENT_STATE -> if (payload.isNotEmpty()) handleState(payload[0].toInt() and 0xFF)
+
             PACKET_RPC_RESULT -> handleRpcResult(payload)
+
             PACKET_ERROR_STATE -> if (payload.isNotEmpty()) {
                 val error = payload[0].toInt() and 0xFF
                 if (error != 0) postListener { it.onError("The lamp reported provisioning error $error") }
@@ -628,9 +615,11 @@ class BleImprovClient(context: Context) {
                     scheduleNetworkRetry()
                 }
             }
+
             CMD_GET_CURRENT_STATE -> if (data.isNotEmpty()) {
                 handleState(data[0].toInt() and 0xFF)
             }
+
             CMD_GET_IP -> {
                 if (data.size < 4) return
                 val ip = "${data[0].toInt() and 0xFF}.${data[1].toInt() and 0xFF}." +
@@ -722,6 +711,7 @@ class BleImprovClient(context: Context) {
         private const val STATE_PROVISIONING = 0x03
         private const val STATE_PROVISIONED = 0x04
         private const val AUTH_OPEN = 0x01
+
         // Lamp-side Wi-Fi scans under AP+BLE coexistence can take
         // tens of seconds; 40 retries at 1.5 s give a 60 s window
         // before the UI reports a timeout instead of spinning.

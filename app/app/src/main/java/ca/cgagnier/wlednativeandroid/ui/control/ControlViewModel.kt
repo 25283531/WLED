@@ -32,9 +32,7 @@ private const val COLOR_SLOT_COUNT = 3
  * 所有指令都走 WebSocket 状态推送（[DeviceConnectionManager.sendState] /
  * [DeviceConnectionManager.sendSegmentPatch]），因此不需要 HTTP 往返，界面也能立即反映结果。
  */
-class ControlViewModel(
-    private val deviceConnectionManager: DeviceConnectionManager,
-) : ViewModel() {
+class ControlViewModel(private val deviceConnectionManager: DeviceConnectionManager) : ViewModel() {
 
     val devices: StateFlow<List<DeviceWithState>> = deviceConnectionManager.allDevicesWithState
 
@@ -146,12 +144,13 @@ class ControlViewModel(
     private fun targets(device: DeviceWithState): List<String> = if (_syncEnabled.value) {
         // 当前设备即使暂时离线也要包含：sendState 会触发重连，
         // 旧写法只取在线设备，当前灯离线时指令被静默丢弃。
-        (listOf(device.device.macAddress) +
-            devices.value.filter { it.isOnline }.map { it.device.macAddress }).distinct()
+        (
+            listOf(device.device.macAddress) +
+                devices.value.filter { it.isOnline }.map { it.device.macAddress }
+            ).distinct()
     } else {
         listOf(device.device.macAddress)
     }
 
-    private fun currentSegment(device: DeviceWithState): Segment? =
-        device.stateInfo?.state?.segment?.firstOrNull()
+    private fun currentSegment(device: DeviceWithState): Segment? = device.stateInfo?.state?.segment?.firstOrNull()
 }

@@ -26,16 +26,14 @@ const val CHANNEL_PERCENT_MAX = 100
  * @param normalized 归一化比例，超出 0..1 会被钳位
  * @return 四舍五入后的通道值
  */
-fun normalizedToChannel(normalized: Float): Int =
-    (normalized.coerceIn(0f, 1f) * CHANNEL_MAX).roundToInt()
+fun normalizedToChannel(normalized: Float): Int = (normalized.coerceIn(0f, 1f) * CHANNEL_MAX).roundToInt()
 
 /**
  * 通道值（0..255）→ 比例（0..1）。
  *
  * @param channel 通道值，超出 0..255 会被钳位
  */
-fun channelToNormalized(channel: Int): Float =
-    channel.coerceIn(0, CHANNEL_MAX) / CHANNEL_MAX.toFloat()
+fun channelToNormalized(channel: Int): Float = channel.coerceIn(0, CHANNEL_MAX) / CHANNEL_MAX.toFloat()
 
 /**
  * 通道值（0..255）→ 百分比（0..100）。
@@ -58,8 +56,7 @@ fun percentToChannel(percent: Float): Int =
  *
  * @param normalized 归一化比例，超出 0..1 会被钳位
  */
-fun normalizedToPercent(normalized: Float): Int =
-    (normalized.coerceIn(0f, 1f) * CHANNEL_PERCENT_MAX).roundToInt()
+fun normalizedToPercent(normalized: Float): Int = (normalized.coerceIn(0f, 1f) * CHANNEL_PERCENT_MAX).roundToInt()
 
 /**
  * 亮度感知曲线指数。

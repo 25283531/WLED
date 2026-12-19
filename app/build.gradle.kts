@@ -44,7 +44,12 @@ subprojects {
         kotlin {
             target("**/*.kt")
             // Exclude build folders to save performance
-            targetExclude("**/build/**/*.kt")
+            targetExclude(
+                "**/build/**/*.kt",
+                // 生成的数据目录（tools/gen_*_catalog.py 输出），一行一条数据，格式化会把数据表撑爆且下次生成即还原
+                "**/ui/effects/EffectCatalog.kt",
+                "**/ui/effects/PaletteCatalog.kt",
+            )
             ktlint().editorConfigOverride(
                 mapOf(
                     "ktlint_standard_value-argument-comment" to "disabled",

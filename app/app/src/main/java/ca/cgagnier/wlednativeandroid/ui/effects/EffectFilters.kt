@@ -53,8 +53,7 @@ fun packRgb(red: Int, green: Int, blue: Int): Int =
     (red.coerceIn(0, 255) shl 16) or (green.coerceIn(0, 255) shl 8) or blue.coerceIn(0, 255)
 
 /** `0xRRGGBB` 拆回 WLED `col` 需要的 `[r, g, b]`。 */
-fun Int.unpackRgb(): List<Int> =
-    listOf((this shr 16) and 0xFF, (this shr 8) and 0xFF, this and 0xFF)
+fun Int.unpackRgb(): List<Int> = listOf((this shr 16) and 0xFF, (this shr 8) and 0xFF, this and 0xFF)
 
 /** 该段落当前是否正在使用 [effectId]。 */
 fun Segment.isUsingEffect(effectId: Int): Boolean = effect == effectId

@@ -17,11 +17,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -106,12 +106,11 @@ data class FirmwareUpdateState(
 }
 
 /** 已传输 / 总量 → 百分比；总量未知时返回 0。 */
-internal fun transferPercent(transferredBytes: Long, totalBytes: Long): Int =
-    if (totalBytes > 0) {
-        ((transferredBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
-    } else {
-        0
-    }
+internal fun transferPercent(transferredBytes: Long, totalBytes: Long): Int = if (totalBytes > 0) {
+    ((transferredBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+} else {
+    0
+}
 
 /**
  * 设备上报的 info 是否已是目标版本。
@@ -454,10 +453,9 @@ class FirmwareUpdateViewModel(
     }
 
     /** 同一 MAC 在连接管理器里的最新记录（重启后 IP 变化时地址以它为准）。 */
-    private fun latestDevice(device: DeviceWithState): DeviceWithState =
-        connectionManager?.allDevicesWithState?.value
-            ?.firstOrNull { it.device.macAddress == device.device.macAddress }
-            ?: device
+    private fun latestDevice(device: DeviceWithState): DeviceWithState = connectionManager?.allDevicesWithState?.value
+        ?.firstOrNull { it.device.macAddress == device.device.macAddress }
+        ?: device
 
     /**
      * 单次短超时查询设备是否已运行目标版本（vid 与版本串任一命中）。
@@ -534,37 +532,35 @@ class FirmwareUpdateViewModel(
      * 旧实现串行「请求（最长 5 秒）+ 间隔 3 秒」，且超时只累计间隔不计请求耗时，
      * 实际最长能等约 320 秒，灯亮了界面还长时间停在第 3 步。
      */
-    private suspend fun waitForDeviceOnRelease(
-        device: DeviceWithState,
-        release: FirmwareRelease,
-    ): Boolean = coroutineScope {
-        val found = CompletableDeferred<Boolean>()
-        val websocketWatcher = launch {
-            connectionManager?.allDevicesWithState?.collect { devices ->
-                val current = devices.firstOrNull { it.device.macAddress == device.device.macAddress }
-                val info = current?.takeIf { it.isOnline }?.stateInfo?.info
-                if (info != null && isReleaseInfo(info, release, device.device.macAddress)) {
-                    found.complete(true)
-                }
-            }
-        }
-        val prober = launch {
-            while (true) {
-                launch {
-                    if (isDeviceOnRelease(latestDevice(device), release)) {
+    private suspend fun waitForDeviceOnRelease(device: DeviceWithState, release: FirmwareRelease): Boolean =
+        coroutineScope {
+            val found = CompletableDeferred<Boolean>()
+            val websocketWatcher = launch {
+                connectionManager?.allDevicesWithState?.collect { devices ->
+                    val current = devices.firstOrNull { it.device.macAddress == device.device.macAddress }
+                    val info = current?.takeIf { it.isOnline }?.stateInfo?.info
+                    if (info != null && isReleaseInfo(info, release, device.device.macAddress)) {
                         found.complete(true)
                     }
                 }
-                kotlinx.coroutines.delay(RESTART_POLL_INTERVAL_MS)
+            }
+            val prober = launch {
+                while (true) {
+                    launch {
+                        if (isDeviceOnRelease(latestDevice(device), release)) {
+                            found.complete(true)
+                        }
+                    }
+                    kotlinx.coroutines.delay(RESTART_POLL_INTERVAL_MS)
+                }
+            }
+            try {
+                withTimeoutOrNull(RESTART_WAIT_TIMEOUT_MS) { found.await() } ?: false
+            } finally {
+                websocketWatcher.cancel()
+                prober.cancel()
             }
         }
-        try {
-            withTimeoutOrNull(RESTART_WAIT_TIMEOUT_MS) { found.await() } ?: false
-        } finally {
-            websocketWatcher.cancel()
-            prober.cancel()
-        }
-    }
 
     fun dismissError() {
         if (_state.value.phase == FirmwareUpdatePhase.Failed) {

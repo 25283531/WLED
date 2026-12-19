@@ -43,14 +43,12 @@ data class AudioFrame(
  *  5. sqrt 感知缩放（对应固件 `FFTScalingMode = 3`）。
  *  6. 上升快 / 回落慢平滑 + 限幅（对应固件 limiter 默认开启）。
  */
+
 /**
  * 非线程安全：内部窗口/AGC 状态无锁，只能由单一采集线程调用
  * （[AudioStreamService] 的 captureLoop 每会话独占一个实例）。
  */
-class FftAnalyzer(
-    private val sampleRate: Int,
-    private val windowSize: Int = DEFAULT_WINDOW_SIZE,
-) {
+class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEFAULT_WINDOW_SIZE) {
 
     init {
         require(windowSize > 1 && windowSize and (windowSize - 1) == 0) {
@@ -89,6 +87,7 @@ class FftAnalyzer(
     private val maxBandBin = BANDS.maxOf { it.to }
 
     private val geq = ByteArray(BAND_COUNT)
+
     /** 平滑后的段值（粉噪后、缩放前），对应固件 `fftAvg`。 */
     private val fftAvg = FloatArray(BAND_COUNT)
 
@@ -98,6 +97,7 @@ class FftAnalyzer(
 
     // region AGC 状态
     private var agcGain = 1f
+
     /** 跟踪各段「幅度 × 粉噪」的峰值（AGC 的目标量）。 */
     private var smoothedPinkPeak = 0f
     // endregion
@@ -216,7 +216,10 @@ class FftAnalyzer(
             debugFrame++
             if (debugFrame % DEBUG_INTERVAL == 0) {
                 val sb = StringBuilder()
-                for (b in 0 until BAND_COUNT) { sb.append(geq[b].toInt().and(0xFF)); if (b < 15) sb.append(',') }
+                for (b in 0 until BAND_COUNT) {
+                    sb.append(geq[b].toInt().and(0xFF))
+                    if (b < 15) sb.append(',')
+                }
                 Log.d(
                     TAG,
                     "gain=%.2f pinkPeak=%.3f rawPeak=%.4f level=%d max=%d geq=[%s]"
@@ -291,6 +294,7 @@ class FftAnalyzer(
 
     private companion object {
         const val TAG = "FftAnalyzer"
+
         // 生产默认关：开启时每 20 帧在采集线程拼字符串打日志
         const val DEBUG = false
         const val DEBUG_INTERVAL = 20
@@ -321,14 +325,14 @@ class FftAnalyzer(
         const val BAND_FALL_OLD = 0.78f
 
         // AGC
-        const val TARGET_PINK_PEAK = 0.72f   // 粉噪后峰值目标 → sqrt*OUT_SCALE ≈ 205
+        const val TARGET_PINK_PEAK = 0.72f // 粉噪后峰值目标 → sqrt*OUT_SCALE ≈ 205
         const val OUT_SCALE = 242f
         const val SQRT_FLOOR = 0.0001f
-        const val NOISE_PEAK = 0.004f        // 约 -48dBFS，低于此不抬增益
+        const val NOISE_PEAK = 0.004f // 约 -48dBFS，低于此不抬增益
         const val PEAK_RISE = 0.6f
         const val PEAK_FALL = 0.18f
-        const val AGC_ATTACK = 0.35f         // 过响时快速降增益，防削波
-        const val AGC_RELEASE = 0.06f        // 过轻时缓慢抬增益，防抽吸
+        const val AGC_ATTACK = 0.35f // 过响时快速降增益，防削波
+        const val AGC_RELEASE = 0.06f // 过轻时缓慢抬增益，防抽吸
         const val MIN_GAIN = 0.5f
         const val MAX_GAIN = 14f
 
@@ -341,22 +345,22 @@ class FftAnalyzer(
          * [from, to] 闭区间取平均，再乘 damping。与 `audio_reactive.cpp` L536-553 一致。
          */
         val BANDS = arrayOf(
-            BandSpec(1, 2, 1.00f),    // 43 - 86   sub-bass
-            BandSpec(2, 3, 1.00f),    // 86 - 129  bass
-            BandSpec(3, 5, 1.00f),    // 129 - 216 bass
-            BandSpec(5, 7, 1.00f),    // 216 - 301 bass + mid
-            BandSpec(7, 10, 1.00f),   // 301 - 430 mid
-            BandSpec(10, 13, 1.00f),  // 430 - 560 mid
-            BandSpec(13, 19, 1.00f),  // 560 - 818 mid
-            BandSpec(19, 26, 1.00f),  // 818 - 1120 mid (1kHz 居中)
-            BandSpec(26, 33, 1.00f),  // 1120 - 1421 mid
-            BandSpec(33, 44, 1.00f),  // 1421 - 1895 mid
-            BandSpec(44, 56, 1.00f),  // 1895 - 2412 mid + high-mid
-            BandSpec(56, 70, 1.00f),  // 2412 - 3015 high-mid
-            BandSpec(70, 86, 1.00f),  // 3015 - 3704 high-mid
+            BandSpec(1, 2, 1.00f), // 43 - 86   sub-bass
+            BandSpec(2, 3, 1.00f), // 86 - 129  bass
+            BandSpec(3, 5, 1.00f), // 129 - 216 bass
+            BandSpec(5, 7, 1.00f), // 216 - 301 bass + mid
+            BandSpec(7, 10, 1.00f), // 301 - 430 mid
+            BandSpec(10, 13, 1.00f), // 430 - 560 mid
+            BandSpec(13, 19, 1.00f), // 560 - 818 mid
+            BandSpec(19, 26, 1.00f), // 818 - 1120 mid (1kHz 居中)
+            BandSpec(26, 33, 1.00f), // 1120 - 1421 mid
+            BandSpec(33, 44, 1.00f), // 1421 - 1895 mid
+            BandSpec(44, 56, 1.00f), // 1895 - 2412 mid + high-mid
+            BandSpec(56, 70, 1.00f), // 2412 - 3015 high-mid
+            BandSpec(70, 86, 1.00f), // 3015 - 3704 high-mid
             BandSpec(86, 104, 1.00f), // 3704 - 4479 high-mid
-            BandSpec(104, 165, 0.88f),// 4479 - 7106 high-mid + high (轻微阻尼)
-            BandSpec(165, 215, 0.70f),// 7106 - 9259 high (阻尼，避开混叠段)
+            BandSpec(104, 165, 0.88f), // 4479 - 7106 high-mid + high (轻微阻尼)
+            BandSpec(165, 215, 0.70f), // 7106 - 9259 high (阻尼，避开混叠段)
         )
 
         /** 粉噪归一化表，逐字对齐固件 `fftResultPink`。 */

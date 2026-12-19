@@ -4,13 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ca.cgagnier.wlednativeandroid.model.FavoriteEffect
 import ca.cgagnier.wlednativeandroid.model.wledapi.AlexaConfig
-import ca.cgagnier.wlednativeandroid.model.wledapi.HueConfig
-import ca.cgagnier.wlednativeandroid.model.wledapi.InterfacesConfig
-import ca.cgagnier.wlednativeandroid.model.wledapi.JsonPost
 import ca.cgagnier.wlednativeandroid.model.wledapi.ApConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.AudioGainConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.AudioReactiveConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.HueConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.IdentityConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.InterfacesConfig
+import ca.cgagnier.wlednativeandroid.model.wledapi.JsonPost
 import ca.cgagnier.wlednativeandroid.model.wledapi.MqttConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.NetworkConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.NtpConfig
@@ -20,13 +20,13 @@ import ca.cgagnier.wlednativeandroid.model.wledapi.TimersConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.UserModsConfig
 import ca.cgagnier.wlednativeandroid.model.wledapi.WledConfig
 import ca.cgagnier.wlednativeandroid.service.api.DeviceApiFactory
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * 设置页「智能生态」里 MQTT / Philips Hue 的配置。
@@ -247,7 +247,6 @@ class EcosystemSettingsViewModel(
         }
     }
 
-
     fun updateAlexaEnabled(enabled: Boolean) {
         _uiState.update { it.copy(alexaEnabled = enabled, alexaSaveResult = null) }
     }
@@ -432,7 +431,10 @@ class EcosystemSettingsViewModel(
      * 回调在主线程触发，bytes 为 null 表示失败。
      */
     fun exportBackup(onResult: (ByteArray?) -> Unit) {
-        val address = _uiState.value.address ?: run { onResult(null); return }
+        val address = _uiState.value.address ?: run {
+            onResult(null)
+            return
+        }
         if (_uiState.value.maintenanceBusy) return
         _uiState.update { it.copy(maintenanceBusy = true, maintenanceResult = null) }
         viewModelScope.launch {
@@ -581,9 +583,7 @@ class EcosystemSettingsViewModel(
         }
     }
 
-    private suspend fun deviceInfo(
-        address: String,
-    ): ca.cgagnier.wlednativeandroid.model.wledapi.Info? = runCatching {
+    private suspend fun deviceInfo(address: String): ca.cgagnier.wlednativeandroid.model.wledapi.Info? = runCatching {
         deviceApiFactory.create(address, 5L).getInfo().body
     }.getOrNull()
 
@@ -613,9 +613,13 @@ class EcosystemSettingsViewModel(
             val c = text[i]
             when {
                 escaped -> escaped = false
+
                 c == '\\' && inString -> escaped = true
+
                 c == '"' -> inString = !inString
+
                 !inString && c == '{' -> depth++
+
                 !inString && c == '}' -> {
                     depth--
                     if (depth == 0) return text.substring(start, i + 1)
@@ -704,8 +708,7 @@ class EcosystemSettingsViewModel(
         return params.joinToString("&")
     }
 
-    private fun Int.toHexColor(): String =
-        (this and 0xFFFFFF).toString(16).uppercase().padStart(6, '0')
+    private fun Int.toHexColor(): String = (this and 0xFFFFFF).toString(16).uppercase().padStart(6, '0')
 
     private fun formatSeconds(interval100ms: Int): String {
         val seconds = interval100ms / 10.0
@@ -725,8 +728,7 @@ class EcosystemSettingsViewModel(
         return octets
     }
 
-    private fun List<Int>.toIpText(): String? =
-        if (size == 4 && all { it in 0..255 }) joinToString(".") else null
+    private fun List<Int>.toIpText(): String? = if (size == 4 && all { it in 0..255 }) joinToString(".") else null
 
     private companion object {
         /** 1–9 号预设会同时暴露给 Alexa 语音，超出部分暂不同步。 */

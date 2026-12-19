@@ -9,9 +9,7 @@ import kotlinx.serialization.Serializable
  * 扫描。所以调用方需要轮询，直到列表非空。
  */
 @Serializable
-data class NetworkScan(
-    val networks: List<ScannedNetwork>? = null,
-)
+data class NetworkScan(val networks: List<ScannedNetwork>? = null)
 
 @Serializable
 data class ScannedNetwork(

@@ -11,10 +11,7 @@ import kotlin.math.abs
  * 只用于 App 侧：选中模板时把 3 个频段颜色写进设备 `col[0..2]`，
  * 不依赖固件调色板编号。
  */
-data class TriColorPalette(
-    @StringRes val nameRes: Int,
-    val colors: List<Int>,
-)
+data class TriColorPalette(@StringRes val nameRes: Int, val colors: List<Int>)
 
 /**
  * 三频呼吸的频段配色约定。

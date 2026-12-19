@@ -37,11 +37,7 @@ private const val PREVIEW_ASSET_DIR = "effect_previews"
  * @param assetName `assets/effect_previews/<assetName>.webp` 的文件名（不含扩展名）；null 时显示占位块。
  */
 @Composable
-fun EffectPreviewGif(
-    assetName: String?,
-    modifier: Modifier = Modifier,
-    contentDescription: String? = null,
-) {
+fun EffectPreviewGif(assetName: String?, modifier: Modifier = Modifier, contentDescription: String? = null) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(12.dp)
     val drawable = remember(assetName) { assetName?.let { loadPreviewDrawable(context, it) } }

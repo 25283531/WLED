@@ -33,16 +33,10 @@ private val logger = Logger.withTag(TAG)
 sealed interface AudioStreamState {
     data object Idle : AudioStreamState
 
-    data class Active(
-        val transport: AudioTransportType,
-        val deviceUnreachable: Boolean = false,
-    ) : AudioStreamState
+    data class Active(val transport: AudioTransportType, val deviceUnreachable: Boolean = false) : AudioStreamState
 
-    data class Failed(
-        val failure: Failure,
-        val transport: AudioTransportType? = null,
-        val host: String? = null,
-    ) : AudioStreamState {
+    data class Failed(val failure: Failure, val transport: AudioTransportType? = null, val host: String? = null) :
+        AudioStreamState {
         enum class Failure {
             /** 没有拿到投屏授权（Android 14 每次会话都要重新授权）。 */
             PERMISSION,
@@ -449,28 +443,22 @@ class AudioStreamService : Service() {
         pendingIntentFlags(),
     )
 
-    private fun pendingIntentFlags(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        } else {
-            PendingIntent.FLAG_UPDATE_CURRENT
-        }
+    private fun pendingIntentFlags(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    } else {
+        PendingIntent.FLAG_UPDATE_CURRENT
+    }
 
     @Suppress("DEPRECATION")
-    private fun resultData(intent: Intent): Intent? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-        } else {
-            intent.getParcelableExtra(EXTRA_RESULT_DATA)
-        }
+    private fun resultData(intent: Intent): Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+    } else {
+        intent.getParcelableExtra(EXTRA_RESULT_DATA)
+    }
 
     // endregion
 
-    private class Session(
-        val host: String,
-        val transport: AudioTransport,
-        val source: AudioCaptureSource,
-    ) {
+    private class Session(val host: String, val transport: AudioTransport, val source: AudioCaptureSource) {
         @Volatile
         var running = true
 
@@ -504,13 +492,7 @@ class AudioStreamService : Service() {
         private const val CAPTURE_JOIN_TIMEOUT_MS = 500L
 
         /** 用户点「开始发送」后启动；结果码与数据来自 `createScreenCaptureIntent()`。 */
-        fun start(
-            context: Context,
-            host: String,
-            resultCode: Int,
-            data: Intent,
-            transport: AudioTransportType,
-        ) {
+        fun start(context: Context, host: String, resultCode: Int, data: Intent, transport: AudioTransportType) {
             val intent = Intent(context, AudioStreamService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_HOST, host)

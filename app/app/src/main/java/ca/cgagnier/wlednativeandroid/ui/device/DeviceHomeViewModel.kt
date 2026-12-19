@@ -125,10 +125,7 @@ private const val COLOR_SLOT_COUNT = 3
  * 普通灯效带 [FavoriteEffect] 快照；「动态字幕」下则是本地收藏的自定义图文。
  */
 sealed interface QuickCardItem {
-    data class EffectCard(
-        val effect: EffectInfo,
-        val favorite: FavoriteEffect?,
-    ) : QuickCardItem
+    data class EffectCard(val effect: EffectInfo, val favorite: FavoriteEffect?) : QuickCardItem
 
     data class GraphicCard(val graphic: CustomGraphicFavorite) : QuickCardItem
 }
@@ -316,8 +313,11 @@ class DeviceHomeViewModel(
                 }
             }
             _paletteEvents.emit(
-                if (applied.any { it }) PaletteTemplateEvent.Applied(template.name)
-                else PaletteTemplateEvent.Failed,
+                if (applied.any { it }) {
+                    PaletteTemplateEvent.Applied(template.name)
+                } else {
+                    PaletteTemplateEvent.Failed
+                },
             )
         }
     }
@@ -533,11 +533,7 @@ class DeviceHomeViewModel(
      * [favorite] 非空时是这张卡片的收藏记录，会**连同收藏时存下的速度、强度、
      * 调色板与三色一起恢复** —— 否则收藏就只是个书签，调不出收藏当时的观感。
      */
-    fun applyEffect(
-        device: DeviceWithState,
-        effectId: Int,
-        favorite: FavoriteEffect? = null,
-    ) {
+    fun applyEffect(device: DeviceWithState, effectId: Int, favorite: FavoriteEffect? = null) {
         _sleepLightSelected.value = false
         broadcast(device) { mac ->
             deviceConnectionManager.sendSegmentPatch(mac) { segment ->
@@ -759,25 +755,27 @@ class DeviceHomeViewModel(
                 }.awaitAll()
             }
             _nightlightEvents.emit(
-                if (delivered.isEmpty() || delivered.any { !it }) NightlightEvent.Failed
-                else NightlightEvent.Cancelled,
+                if (delivered.isEmpty() || delivered.any { !it }) {
+                    NightlightEvent.Failed
+                } else {
+                    NightlightEvent.Cancelled
+                },
             )
         }
     }
 
-    private suspend fun sendNightlight(mac: String, minutes: Int): Boolean =
-        deviceConnectionManager.sendState(
-            mac,
-            State(
-                nightlight = Nightlight(
-                    isOn = true,
-                    duration = minutes,
-                    fade = true,
-                    mode = NIGHTLIGHT_MODE_FADE,
-                    targetBrightness = NIGHTLIGHT_TARGET_BRIGHTNESS_OFF,
-                ),
+    private suspend fun sendNightlight(mac: String, minutes: Int): Boolean = deviceConnectionManager.sendState(
+        mac,
+        State(
+            nightlight = Nightlight(
+                isOn = true,
+                duration = minutes,
+                fade = true,
+                mode = NIGHTLIGHT_MODE_FADE,
+                targetBrightness = NIGHTLIGHT_TARGET_BRIGHTNESS_OFF,
             ),
-        )
+        ),
+    )
 
     /** 单台下发兜底：异常记为失败，取消必须重抛。 */
     private suspend fun runCatchingNonCancellation(block: suspend () -> Boolean): Boolean = try {
@@ -800,18 +798,18 @@ class DeviceHomeViewModel(
         }
     }
 
-    private fun targets(device: DeviceWithState): List<String> =
-        if (selectedDeviceStore.syncEnabled.value) {
-            // 当前设备即使暂时离线也要包含（sendState 会触发重连），
-            // 旧写法只取在线设备会静默丢弃给当前灯的指令。
-            (listOf(device.device.macAddress) +
-                devices.value.filter { it.isOnline }.map { it.device.macAddress }).distinct()
-        } else {
-            listOf(device.device.macAddress)
-        }
+    private fun targets(device: DeviceWithState): List<String> = if (selectedDeviceStore.syncEnabled.value) {
+        // 当前设备即使暂时离线也要包含（sendState 会触发重连），
+        // 旧写法只取在线设备会静默丢弃给当前灯的指令。
+        (
+            listOf(device.device.macAddress) +
+                devices.value.filter { it.isOnline }.map { it.device.macAddress }
+            ).distinct()
+    } else {
+        listOf(device.device.macAddress)
+    }
 
-    private fun currentSegment(device: DeviceWithState): Segment? =
-        device.stateInfo?.state?.segment?.firstOrNull()
+    private fun currentSegment(device: DeviceWithState): Segment? = device.stateInfo?.state?.segment?.firstOrNull()
 
     /**
      * 首页 2×2 快捷卡片：先放该律动模式下已收藏的，不够四张再用该模式下最常用的补齐。

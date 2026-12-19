@@ -25,6 +25,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,7 +33,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -532,11 +532,7 @@ class DeviceConnectionManager(
      * updateVersionTag 保留最新值（本帧的 tag 检查完成后再写）。
      * repositoryId 需挂起解析，不在此处理，由调用方解析后单独合并。
      */
-    private fun updateInMemoryState(
-        mac: String,
-        updatedDevice: Device,
-        stateInfo: DeviceStateInfo,
-    ) {
+    private fun updateInMemoryState(mac: String, updatedDevice: Device, stateInfo: DeviceStateInfo) {
         updateDevice(mac) { item ->
             val mergedDevice = item.device.copy(
                 originalName = updatedDevice.originalName,
@@ -759,13 +755,10 @@ class DeviceConnectionManager(
      *
      * Returns false when the device state is not known yet or the send failed.
      */
-    suspend fun sendSegmentPatch(
-        macAddress: String,
-        segmentId: Int = 0,
-        transform: (Segment) -> Segment,
-    ): Boolean = withDeviceSendMutex(macAddress) { session ->
-        sendSegmentPatchLocked(macAddress, session, segmentId, transform)
-    }
+    suspend fun sendSegmentPatch(macAddress: String, segmentId: Int = 0, transform: (Segment) -> Segment): Boolean =
+        withDeviceSendMutex(macAddress) { session ->
+            sendSegmentPatchLocked(macAddress, session, segmentId, transform)
+        }
 
     /**
      * 在该 MAC 的常驻 sendMutex 内执行 [block]（见 [sendMutexes]）。
@@ -778,10 +771,7 @@ class DeviceConnectionManager(
      * 只查「MAC 是否仍登记」不够——执行期间删除重加后按 MAC 重读
      * connection，会把删除前排队的旧指令发到新 Session 上。
      */
-    private suspend fun withDeviceSendMutex(
-        macAddress: String,
-        block: suspend (DeviceSession) -> Boolean,
-    ): Boolean {
+    private suspend fun withDeviceSendMutex(macAddress: String, block: suspend (DeviceSession) -> Boolean): Boolean {
         val mutex = synchronized(lock) { sendMutexes.getOrPut(macAddress) { Mutex() } }
         return mutex.withLock {
             val session = synchronized(lock) { sessions[macAddress] } ?: return@withLock false

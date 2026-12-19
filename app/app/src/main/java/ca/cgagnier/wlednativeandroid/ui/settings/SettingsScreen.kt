@@ -70,6 +70,7 @@ import ca.cgagnier.wlednativeandroid.R
 import ca.cgagnier.wlednativeandroid.audio.AudioStreamService
 import ca.cgagnier.wlednativeandroid.audio.AudioTransportType
 import ca.cgagnier.wlednativeandroid.audio.BleAudioSyncSender
+import ca.cgagnier.wlednativeandroid.model.wledapi.TimerEntry
 import ca.cgagnier.wlednativeandroid.ui.device.BootEffectEvent
 import ca.cgagnier.wlednativeandroid.ui.device.DeviceHomeViewModel
 import ca.cgagnier.wlednativeandroid.ui.effects.EffectCatalog
@@ -80,7 +81,6 @@ import ca.cgagnier.wlednativeandroid.ui.isle.Glyph
 import ca.cgagnier.wlednativeandroid.ui.isle.GlyphIcon
 import ca.cgagnier.wlednativeandroid.ui.isle.IsleBackdrop
 import ca.cgagnier.wlednativeandroid.ui.isle.IsleColors
-import ca.cgagnier.wlednativeandroid.model.wledapi.TimerEntry
 import ca.cgagnier.wlednativeandroid.util.AppLanguage
 import ca.cgagnier.wlednativeandroid.util.AppLanguageManager
 import org.koin.androidx.compose.koinViewModel
@@ -306,6 +306,7 @@ fun SettingsScreen(
                     }
                 }
             }
+
             DeviceAudioSource.PLAYBACK -> {
                 pendingTransport = AudioTransportType.UDP
                 val required = mutableListOf<String>()
@@ -317,6 +318,7 @@ fun SettingsScreen(
                     audioPermissionLauncher.launch(required.toTypedArray())
                 }
             }
+
             DeviceAudioSource.DEVICE, null -> Unit
         }
     }
@@ -339,7 +341,6 @@ fun SettingsScreen(
             runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         }
     }
-
 
     // 配置备份：系统文件选择器保存/打开备份包；本地固件同理
     val backupCreateLauncher = rememberLauncherForActivityResult(
@@ -396,8 +397,10 @@ fun SettingsScreen(
                     text = when {
                         ecosystemState.maintenanceRestarting ->
                             stringResource(R.string.isle_fw_restarting)
+
                         progress != null ->
                             stringResource(R.string.isle_fw_installing_progress, progress)
+
                         else -> stringResource(R.string.isle_fw_installing)
                     },
                 )
@@ -524,13 +527,16 @@ fun SettingsScreen(
                     value = when {
                         ecosystemState.presetSyncing ->
                             stringResource(R.string.isle_preset_sync_running)
+
                         ecosystemState.presetSyncFailed ->
                             stringResource(R.string.isle_preset_sync_failed)
+
                         ecosystemState.presetSyncCount != null ->
                             stringResource(
                                 R.string.isle_preset_sync_count,
                                 ecosystemState.presetSyncCount ?: 0,
                             )
+
                         else -> stringResource(R.string.isle_preset_sync_hint)
                     },
                     onClick = {
@@ -541,11 +547,13 @@ fun SettingsScreen(
                                 R.string.isle_preset_sync_failed,
                                 Toast.LENGTH_SHORT,
                             ).show()
+
                             favorites.isEmpty() -> Toast.makeText(
                                 context,
                                 R.string.isle_preset_sync_empty,
                                 Toast.LENGTH_SHORT,
                             ).show()
+
                             else -> ecosystemViewModel.syncFavoritePresets(address, favorites)
                         }
                     },
@@ -875,7 +883,6 @@ private fun saveBootEffectName(context: Context, macAddress: String, name: Strin
 private fun bootEffectName(context: Context, macAddress: String): String? =
     context.getSharedPreferences(BOOT_EFFECT_PREFS, Context.MODE_PRIVATE)
         .getString(macAddress, null)
-
 
 @Composable
 private fun DeviceSummaryCard(
@@ -1763,8 +1770,12 @@ private fun TimerEntryRow(timer: TimerEntry, onChange: (TimerEntry) -> Unit, onD
         Row(modifier = Modifier.padding(top = 6.dp)) {
             // dow bit0=周日 … bit6=周六
             val dayLabels = listOf(
-                R.string.isle_day_sun, R.string.isle_day_mon, R.string.isle_day_tue,
-                R.string.isle_day_wed, R.string.isle_day_thu, R.string.isle_day_fri,
+                R.string.isle_day_sun,
+                R.string.isle_day_mon,
+                R.string.isle_day_tue,
+                R.string.isle_day_wed,
+                R.string.isle_day_thu,
+                R.string.isle_day_fri,
                 R.string.isle_day_sat,
             )
             dayLabels.forEachIndexed { bit, labelRes ->

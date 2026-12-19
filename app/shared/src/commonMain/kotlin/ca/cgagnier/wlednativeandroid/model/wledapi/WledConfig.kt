@@ -51,9 +51,7 @@ data class ApConfig(
 
 /** `cfg.timers`：日程（时间控制预设/宏）。 */
 @Serializable
-data class TimersConfig(
-    val ins: List<TimerEntry>? = null,
-)
+data class TimersConfig(val ins: List<TimerEntry>? = null)
 
 @Serializable
 data class TimerEntry(
@@ -70,17 +68,10 @@ data class TimerEntry(
 )
 
 @Serializable
-data class TimerDate(
-    val mon: Int? = null,
-    val day: Int? = null,
-)
+data class TimerDate(val mon: Int? = null, val day: Int? = null)
 
 @Serializable
-data class WifiEntry(
-    val ssid: String? = null,
-    val psk: String? = null,
-    val bssid: String? = null,
-)
+data class WifiEntry(val ssid: String? = null, val psk: String? = null, val bssid: String? = null)
 
 @Serializable
 data class BootConfig(
@@ -120,27 +111,16 @@ data class AudioReactiveConfig(
 
 /** 音频反应灵敏度：`cfg.um.AudioReactive.config.gain/squelch`，均为 0-255。 */
 @Serializable
-data class AudioGainConfig(
-    val gain: Int? = null,
-    val squelch: Int? = null,
-)
+data class AudioGainConfig(val gain: Int? = null, val squelch: Int? = null)
 
 @Serializable
-data class AnalogMicConfig(
-    val pin: Int? = null,
-)
+data class AnalogMicConfig(val pin: Int? = null)
 
 @Serializable
-data class DigitalMicConfig(
-    val type: Int? = null,
-    val pin: List<Int>? = null,
-)
+data class DigitalMicConfig(val type: Int? = null, val pin: List<Int>? = null)
 
 @Serializable
-data class AudioSyncConfig(
-    val port: Int? = null,
-    val mode: Int? = null,
-) {
+data class AudioSyncConfig(val port: Int? = null, val mode: Int? = null) {
     val isReceiveMode: Boolean
         get() = (mode ?: 0).and(RECEIVE_MODE_BIT) != 0
 

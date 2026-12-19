@@ -1,9 +1,9 @@
 package ca.cgagnier.wlednativeandroid.util
 
-import java.io.ByteArrayInputStream
-import javax.imageio.ImageIO
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayInputStream
+import javax.imageio.ImageIO
 
 /**
  * 用 JDK 自带的 GIF 解码器反解回来比对像素 —— 只有解出来的图与输入完全一致，

@@ -46,9 +46,6 @@ data class Leds(
  * `Segment::maxWidth` / `Segment::maxHeight`).
  */
 @Serializable
-data class Matrix(
-    @SerialName("w") val width: Int = 0,
-    @SerialName("h") val height: Int = 0,
-) {
+data class Matrix(@SerialName("w") val width: Int = 0, @SerialName("h") val height: Int = 0) {
     val isValid: Boolean get() = width > 0 && height > 0
 }

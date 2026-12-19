@@ -63,10 +63,8 @@ data class AppUpdateState(
  * 复用固件通道的 manifest.json（app 节点），下载 APK → 校验 sha256 →
  * 交给系统安装器完成安装。整个过程不跳转浏览器，也不需要用户手动找安装包。
  */
-class AppUpdateViewModel(
-    private val repository: FirmwareReleaseRepository,
-    private val appContext: Context,
-) : ViewModel() {
+class AppUpdateViewModel(private val repository: FirmwareReleaseRepository, private val appContext: Context) :
+    ViewModel() {
 
     private val _state = MutableStateFlow(AppUpdateState())
     val state = _state.asStateFlow()

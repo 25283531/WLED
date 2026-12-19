@@ -52,9 +52,8 @@ object AppLanguageManager {
      * 此时 `applicationContext` 为 null。所以这里必须容忍 null 并回退到传入的 context，
      * 否则启动即 NPE（历史 bug）。
      */
-    private fun prefs(context: Context) =
-        (context.applicationContext ?: context)
-            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = (context.applicationContext ?: context)
+        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** 用户显式选择的语言；null 表示跟随系统。 */
     fun preferredLanguage(context: Context): AppLanguage? =

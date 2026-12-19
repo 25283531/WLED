@@ -69,6 +69,5 @@ object SpectrumLamp {
     }
 
     /** 颜色与某个模板完全一致时返回该模板，用于模板选择器的高亮。 */
-    fun matchPalette(colors: List<Int>): TriColorPalette? =
-        palettes.firstOrNull { it.colors == colors }
+    fun matchPalette(colors: List<Int>): TriColorPalette? = palettes.firstOrNull { it.colors == colors }
 }

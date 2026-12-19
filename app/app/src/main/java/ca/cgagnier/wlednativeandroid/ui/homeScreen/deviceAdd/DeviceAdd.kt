@@ -82,9 +82,12 @@ fun DeviceAdd(
     val requestBluetoothScan = {
         when {
             !BleImprovClient.isSupported(context) -> viewModel.onBluetoothUnavailable()
+
             BleImprovClient.requiredPermissions(context).isNotEmpty() ->
                 permissionLauncher.launch(BleImprovClient.requiredPermissions(context))
+
             !BleImprovClient.isEnabled(context) -> viewModel.onBluetoothOff()
+
             else -> viewModel.startBluetoothScan()
         }
     }
@@ -147,16 +150,19 @@ fun DeviceAdd(
                         onTurnOnBluetooth = requestEnableBluetooth,
                         onDismissRequest = dismissRequest,
                     )
+
                     is DeviceAddStep.WifiSetup -> WifiSetupStep(
                         state = state,
                         viewModel = viewModel,
                         lampName = step.lampName,
                         onBackToBluetoothScan = requestBluetoothScan,
                     )
+
                     is DeviceAddStep.Provisioning -> ProvisioningStep(
                         phase = step.phase,
                         onDismissRequest = dismissRequest,
                     )
+
                     is DeviceAddStep.ManualForm -> ManualAddressStep(
                         state = state,
                         step = step,
@@ -164,6 +170,7 @@ fun DeviceAdd(
                         onBackToBluetoothScan = requestBluetoothScan,
                         onDismissRequest = dismissRequest,
                     )
+
                     DeviceAddStep.Adding -> {
                         LoadingStep(
                             text = stringResource(R.string.add_adding_device, state.address),
@@ -183,6 +190,7 @@ fun DeviceAdd(
                             Text(stringResource(R.string.cancel))
                         }
                     }
+
                     is DeviceAddStep.Success -> SuccessStep(
                         step = step,
                         onDismissRequest = dismissRequest,
@@ -372,11 +380,7 @@ private fun WifiSetupStep(
 }
 
 @Composable
-private fun WifiNetworkRow(
-    network: ProvisioningWifiNetwork,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
+private fun WifiNetworkRow(network: ProvisioningWifiNetwork, selected: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -406,10 +410,7 @@ private fun WifiNetworkRow(
 }
 
 @Composable
-private fun ProvisioningStep(
-    phase: ProvisioningPhase,
-    onDismissRequest: () -> Unit,
-) {
+private fun ProvisioningStep(phase: ProvisioningPhase, onDismissRequest: () -> Unit) {
     val text = stringResource(
         when (phase) {
             ProvisioningPhase.ConnectingLamp -> R.string.ble_connecting_lamp

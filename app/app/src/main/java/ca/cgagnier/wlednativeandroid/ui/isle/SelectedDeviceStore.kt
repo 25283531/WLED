@@ -23,9 +23,7 @@ import kotlinx.coroutines.launch
  * 开关本身**持久化**在 [UserPreferences] 里：它是用户主动设置的状态，
  * App 重启后仍然生效才符合直觉（否则每次开 App 都要重开一遍）。
  */
-class SelectedDeviceStore(
-    private val userPreferencesRepository: UserPreferencesRepository,
-) {
+class SelectedDeviceStore(private val userPreferencesRepository: UserPreferencesRepository) {
 
     // Koin single 没有 ViewModel 的生命周期，用一个自带 Job 的 scope 收尾。
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

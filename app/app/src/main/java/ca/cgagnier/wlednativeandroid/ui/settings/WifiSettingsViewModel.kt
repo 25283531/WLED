@@ -29,9 +29,7 @@ private const val SCAN_INTERVAL_MS = 1_500L
  *
  * 固件扫描是异步的（扫描中返回空列表），所以要轮询；一旦拿到结果就停，避免反复触发扫描。
  */
-class WifiSettingsViewModel(
-    private val deviceApiFactory: DeviceApiFactory,
-) : ViewModel() {
+class WifiSettingsViewModel(private val deviceApiFactory: DeviceApiFactory) : ViewModel() {
 
     data class UiState(
         val currentSsid: String? = null,

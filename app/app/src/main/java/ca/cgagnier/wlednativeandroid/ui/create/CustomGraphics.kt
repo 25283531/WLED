@@ -66,9 +66,7 @@ data class CustomGraphicFavorite(
 )
 
 @Serializable
-private data class CustomGraphicDocument(
-    val graphics: List<CustomGraphicFavorite> = emptyList(),
-)
+private data class CustomGraphicDocument(val graphics: List<CustomGraphicFavorite> = emptyList())
 
 /**
  * 自定义图文收藏仓库。

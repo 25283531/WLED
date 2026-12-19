@@ -76,12 +76,18 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, width: Float) {
     when (glyph) {
         Glyph.Devices -> {
             drawRoundRect(
-                color, Offset(3.4f, 2.6f), Size(6.8f, 18.8f),
-                CornerRadius(2.4f), style = stroke,
+                color,
+                Offset(3.4f, 2.6f),
+                Size(6.8f, 18.8f),
+                CornerRadius(2.4f),
+                style = stroke,
             )
             drawRoundRect(
-                color, Offset(13.0f, 6.4f), Size(6.6f, 15f),
-                CornerRadius(2.2f), style = stroke,
+                color,
+                Offset(13.0f, 6.4f),
+                Size(6.6f, 15f),
+                CornerRadius(2.2f),
+                style = stroke,
             )
         }
 
@@ -108,8 +114,11 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, width: Float) {
 
         Glyph.Library -> {
             drawRoundRect(
-                color, Offset(3.2f, 4.4f), Size(17.6f, 15.6f),
-                CornerRadius(3.4f), style = stroke,
+                color,
+                Offset(3.2f, 4.4f),
+                Size(17.6f, 15.6f),
+                CornerRadius(3.4f),
+                style = stroke,
             )
             drawCircle(color, radius = 1.5f, center = Offset(8.6f, 9.6f), style = stroke)
             val mountain = Path().apply {
@@ -261,8 +270,11 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, width: Float) {
 
         Glyph.Mic -> {
             drawRoundRect(
-                color, Offset(9f, 2.6f), Size(6f, 10.4f),
-                CornerRadius(3f), style = stroke,
+                color,
+                Offset(9f, 2.6f),
+                Size(6f, 10.4f),
+                CornerRadius(3f),
+                style = stroke,
             )
             drawArc(
                 color = color,
@@ -278,12 +290,18 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, width: Float) {
 
         Glyph.Chip -> {
             drawRoundRect(
-                color, Offset(6.2f, 6.2f), Size(11.6f, 11.6f),
-                CornerRadius(2.6f), style = stroke,
+                color,
+                Offset(6.2f, 6.2f),
+                Size(11.6f, 11.6f),
+                CornerRadius(2.6f),
+                style = stroke,
             )
             drawRoundRect(
-                color, Offset(9.6f, 9.6f), Size(4.8f, 4.8f),
-                CornerRadius(1.2f), style = stroke,
+                color,
+                Offset(9.6f, 9.6f),
+                Size(4.8f, 4.8f),
+                CornerRadius(1.2f),
+                style = stroke,
             )
             for (offset in listOf(9.4f, 14.6f)) {
                 line(offset, 2.6f, offset, 6.2f)

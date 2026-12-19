@@ -372,11 +372,7 @@ private fun SyncCard(enabled: Boolean, onlineCount: Int, onToggle: (Boolean) -> 
 }
 
 @Composable
-private fun NightlightCard(
-    device: DeviceWithState,
-    onStart: (Int) -> Unit,
-    onCancel: () -> Unit,
-) {
+private fun NightlightCard(device: DeviceWithState, onStart: (Int) -> Unit, onCancel: () -> Unit) {
     val nightlight = device.stateInfo?.state?.nightlight
     val isActive = nightlight?.isOn == true
     var showDialog by remember { mutableStateOf(false) }
@@ -449,13 +445,7 @@ private fun NightlightCard(
  * 未拖动时跟随设备回报值，多端操作也能同步。
  */
 @Composable
-private fun SliderWithCommit(
-    value: Int,
-    max: Int,
-    enabled: Boolean,
-    label: String,
-    onCommit: (Int) -> Unit,
-) {
+private fun SliderWithCommit(value: Int, max: Int, enabled: Boolean, label: String, onCommit: (Int) -> Unit) {
     var sliderValue by remember(value, enabled) { mutableFloatStateOf(value.toFloat()) }
     var isDragging by remember { mutableStateOf(false) }
     LaunchedEffect(value) {

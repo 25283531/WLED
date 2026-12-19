@@ -66,10 +66,7 @@ object WledAudioSyncPacket {
  * `audio_reactive.cpp:1531`），所以**组播是主路径**；单播/广播只作为兜底。
  * UDP 没有回执，发送成功不代表设备收到，"设备不可达"只能由发送异常推断。
  */
-class WledAudioSyncSender(
-    private val host: String,
-    private val port: Int = DEFAULT_PORT,
-) : Closeable {
+class WledAudioSyncSender(private val host: String, private val port: Int = DEFAULT_PORT) : Closeable {
 
     private val socket = DatagramSocket().apply {
         broadcast = true

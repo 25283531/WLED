@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -610,12 +610,7 @@ private fun LabeledSlider(label: String, glyph: Glyph, value: Float, onChange: (
 }
 
 @Composable
-private fun ColorWheel(
-    primary: Int,
-    secondary: Int,
-    onPick: (Boolean, Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
+private fun ColorWheel(primary: Int, secondary: Int, onPick: (Boolean, Int) -> Unit, modifier: Modifier = Modifier) {
     var dragging by remember { mutableIntStateOf(-1) }
     val hues = remember { List(37) { index -> Color.hue(index / 36f) } }
 
@@ -645,10 +640,16 @@ private fun ColorWheel(
 
     Canvas(
         modifier = modifier.pointerInput(Unit) {
-            detectTapGestures { pos -> dragging = -1; pick(pos, size.toSize()) }
+            detectTapGestures { pos ->
+                dragging = -1
+                pick(pos, size.toSize())
+            }
         }.pointerInput(Unit) {
             detectDragGestures(
-                onDragStart = { pos -> dragging = -1; pick(pos, size.toSize()) },
+                onDragStart = { pos ->
+                    dragging = -1
+                    pick(pos, size.toSize())
+                },
                 onDragEnd = { dragging = -1 },
                 onDragCancel = { dragging = -1 },
             ) { change, _ -> pick(change.position, size.toSize()) }

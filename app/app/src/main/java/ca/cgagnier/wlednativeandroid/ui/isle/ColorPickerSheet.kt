@@ -41,15 +41,15 @@ import kotlin.math.roundToInt
 
 /** 产品预设色，取色弹层与色板共用。 */
 val PRESET_COLORS = listOf(
-    0xFFFFFF,         // 白
-    0x00F5FF,         // 亮青
-    0x1E78FF,         // 蔚蓝
-    0xAF28FF,         // 紫罗兰
-    0xFF4FA8,         // 洋红
-    0xFF8A3C,         // 橙
-    0x3CFF8A,         // 翠绿
-    0xFFE9D7,         // 暖白
-    0xFFB46B,         // 暖黄（约 2700K，睡眠夜灯的基准色）
+    0xFFFFFF, // 白
+    0x00F5FF, // 亮青
+    0x1E78FF, // 蔚蓝
+    0xAF28FF, // 紫罗兰
+    0xFF4FA8, // 洋红
+    0xFF8A3C, // 橙
+    0x3CFF8A, // 翠绿
+    0xFFE9D7, // 暖白
+    0xFFB46B, // 暖黄（约 2700K，睡眠夜灯的基准色）
 )
 
 /** `0xRRGGBB`（协议里的 `col[]` 分量）转 Compose 颜色。 */
@@ -63,14 +63,13 @@ fun packedToColor(packed: Int): Color = Color(
 fun packedRgb(color: Color): Int = color.toArgb() and 0xFFFFFF
 
 /** HSV（0..1）压成 `0xRRGGBB`。 */
-fun hsvToPacked(hue: Float, saturation: Float, brightness: Float): Int =
-    android.graphics.Color.HSVToColor(
-        floatArrayOf(
-            hue.coerceIn(0f, 1f) * 360f,
-            saturation.coerceIn(0f, 1f),
-            brightness.coerceIn(0f, 1f),
-        ),
-    ) and 0xFFFFFF
+fun hsvToPacked(hue: Float, saturation: Float, brightness: Float): Int = android.graphics.Color.HSVToColor(
+    floatArrayOf(
+        hue.coerceIn(0f, 1f) * 360f,
+        saturation.coerceIn(0f, 1f),
+        brightness.coerceIn(0f, 1f),
+    ),
+) and 0xFFFFFF
 
 /**
  * 任意取色弹层：HSV 三个滑条 + 产品预设色。
@@ -80,12 +79,7 @@ fun hsvToPacked(hue: Float, saturation: Float, brightness: Float): Int =
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ColorPickerSheet(
-    title: String,
-    initial: Int,
-    onDismiss: () -> Unit,
-    onPick: (Int) -> Unit,
-) {
+fun ColorPickerSheet(title: String, initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
     val hsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial, it) } }
     var hue by remember { mutableFloatStateOf(hsv[0] / 360f) }
     var saturation by remember { mutableFloatStateOf(hsv[1]) }
@@ -126,8 +120,13 @@ fun ColorPickerSheet(
                 value = hue,
                 track = Brush.horizontalGradient(
                     listOf(
-                        0xFFFF0000.toInt(), 0xFFFFFF00.toInt(), 0xFF00FF00.toInt(), 0xFF00FFFF.toInt(),
-                        0xFF0000FF.toInt(), 0xFFFF00FF.toInt(), 0xFFFF0000.toInt(),
+                        0xFFFF0000.toInt(),
+                        0xFFFFFF00.toInt(),
+                        0xFF00FF00.toInt(),
+                        0xFF00FFFF.toInt(),
+                        0xFF0000FF.toInt(),
+                        0xFFFF00FF.toInt(),
+                        0xFFFF0000.toInt(),
                     ).map { packedToColor(it) },
                 ),
                 onValueChange = { hue = it },

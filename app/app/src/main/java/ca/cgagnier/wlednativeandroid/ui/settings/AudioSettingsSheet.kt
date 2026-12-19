@@ -313,11 +313,13 @@ private fun statusText(source: DeviceAudioSource?, state: AudioStreamState): Str
     } else {
         stringResource(R.string.isle_audio_status_idle)
     }
+
     is AudioStreamState.Active -> when {
         state.deviceUnreachable -> stringResource(R.string.isle_audio_status_unreachable)
         state.transport == AudioTransportType.BLE -> stringResource(R.string.isle_audio_status_ble)
         else -> stringResource(R.string.isle_audio_status_passthrough)
     }
+
     is AudioStreamState.Failed -> stringResource(R.string.isle_audio_status_failed)
 }
 

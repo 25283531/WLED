@@ -11,10 +11,7 @@ import kotlin.math.abs
  * 只用于 App 侧：选中模板时把 4 个颜色写进设备，不依赖固件的调色板编号。
  * 这样既能让用户从「四色模板」里快速选一套配色，也能逐个调整每个频段的颜色。
  */
-data class FourColorPalette(
-    @StringRes val nameRes: Int,
-    val colors: List<Int>,
-)
+data class FourColorPalette(@StringRes val nameRes: Int, val colors: List<Int>)
 
 /**
  * 频谱像素的 4 频段配色约定。
@@ -101,8 +98,7 @@ object FrequencyPixels {
         return packRgb(red, green, blue)
     }
 
-    private fun toSevenBit(channel: Int): Int =
-        (channel.coerceIn(0, 255) * SEVEN_BIT_MAX + 127) / 255
+    private fun toSevenBit(channel: Int): Int = (channel.coerceIn(0, 255) * SEVEN_BIT_MAX + 127) / 255
 
     private fun fromSevenBit(channel: Int): Int = (channel shl 1) or (channel shr 6)
 

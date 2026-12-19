@@ -101,11 +101,7 @@ private data class AlistFileEntry(
 )
 
 @Serializable
-private data class AlistResponse(
-    val code: Int = 0,
-    val message: String? = null,
-    val data: AlistFileEntry? = null,
-)
+private data class AlistResponse(val code: Int = 0, val message: String? = null, val data: AlistFileEntry? = null)
 
 /**
  * AList 固件通道。

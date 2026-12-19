@@ -326,7 +326,8 @@ private fun DialogActions(
     ) {
         when (state.phase) {
             FirmwareUpdatePhase.Downloading, FirmwareUpdatePhase.Installing,
-            FirmwareUpdatePhase.Restarting -> Unit
+            FirmwareUpdatePhase.Restarting,
+            -> Unit
 
             FirmwareUpdatePhase.Available -> {
                 TextButton(onClick = onDismiss) {

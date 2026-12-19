@@ -55,8 +55,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.cgagnier.wlednativeandroid.R
-import ca.cgagnier.wlednativeandroid.ui.effects.EffectInfo
 import ca.cgagnier.wlednativeandroid.ui.components.EffectPreviewGif
+import ca.cgagnier.wlednativeandroid.ui.effects.EffectInfo
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -321,12 +321,7 @@ fun EffectArtwork(effect: EffectInfo, modifier: Modifier = Modifier) {
  * 静态图做不到这件事，而且换产品形态（不同长径比）也不用重新出图。
  */
 @Composable
-fun DeviceTube(
-    modifier: Modifier = Modifier,
-    colors: List<Color>,
-    isOn: Boolean,
-    brightness: Float,
-) {
+fun DeviceTube(modifier: Modifier = Modifier, colors: List<Color>, isOn: Boolean, brightness: Float) {
     val palette = if (colors.isEmpty()) listOf(IsleColors.Cyan, IsleColors.Violet, IsleColors.Pink) else colors
     val transition = rememberInfiniteTransition(label = "tube")
     val phase by transition.animateFloat(

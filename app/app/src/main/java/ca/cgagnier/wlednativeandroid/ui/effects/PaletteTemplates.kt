@@ -90,8 +90,7 @@ class PaletteTemplateStore(context: Context) {
         }
     }
 
-    fun slotFor(macAddress: String, templateId: String): Int? =
-        document.slots[macAddress]?.get(templateId)
+    fun slotFor(macAddress: String, templateId: String): Int? = document.slots[macAddress]?.get(templateId)
 
     /**
      * 取该模板在这台设备上的槽位；没有就追加一个新槽位并记住。

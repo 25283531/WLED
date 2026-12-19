@@ -34,8 +34,17 @@ object EffectTuningPolicy {
 
     /** 强度滑杆的语义因灯效而异，UI 据此换用更贴切的文案。 */
     enum class IntensityLabel {
-        DEFAULT, WIDTH, STROBE_COUNT, FIREWORK_RATE, SOFTNESS, DOT_COUNT, TEXT_Y_OFFSET,
-        SMOOTHNESS, FRAGMENTS, HUE_SHIFT, BALL_COUNT,
+        DEFAULT,
+        WIDTH,
+        STROBE_COUNT,
+        FIREWORK_RATE,
+        SOFTNESS,
+        DOT_COUNT,
+        TEXT_Y_OFFSET,
+        SMOOTHNESS,
+        FRAGMENTS,
+        HUE_SHIFT,
+        BALL_COUNT,
     }
 
     /** 速度滑杆的语义因灯效而异（闪烁节奏 / 滚动速度 / 日出时长 / 出现概率）。 */
@@ -44,32 +53,46 @@ object EffectTuningPolicy {
     private val solidId = EffectCatalog.byName("Solid")?.id
     private val blinkId = EffectCatalog.byName("Blink")?.id
     private val colorloopId = EffectCatalog.byName("Colorloop")?.id
+
     /** 音律溶液：完全由音频驱动，速度/强度不参与运算，只保留颜色。 */
     private val audioSolutionId = EffectCatalog.byName("Audio Solution")?.id
+
     /** 追逐：强度是追逐段的宽度（固件 `Width`）。 */
     private val chaseId = EffectCatalog.byName("Chase")?.id
+
     /** 疾速频闪：强度是每次循环的频闪次数（固件 `count`）。 */
     private val strobeMegaId = EffectCatalog.byName("Strobe Mega")?.id
+
     /** 乱序追闪：不读取调色板，也不读取强度。 */
     private val chaseFlashRndId = EffectCatalog.byName("Chase Flash Rnd")?.id
+
     /** 焰火：不读取速度；颜色只由调色板决定，仅 2-5 号颜色槽调色板读取颜色槽。 */
     private val fireworksId = EffectCatalog.byName("Fireworks")?.id
+
     /** 缤纷：强度是连续柔和度。 */
     private val colorfulId = EffectCatalog.byName("Colorful")?.id
+
     /** 绿野迷踪：固定白底绿点，强度=绿点数量，速度=闪烁速度。 */
     private val fairyId = EffectCatalog.byName("Fairy")?.id
+
     /** 色浪：默认与单色调色板只输出单色亮度波。 */
     private val colorwavesId = EffectCatalog.byName("Colorwaves")?.id
+
     /** 星爆焰火：主色槽不参与，星点颜色由调色板决定。 */
     private val starburstId = EffectCatalog.byName("Fireworks Starburst")?.id
+
     /** 动态字幕：强度是纵向位置。 */
     private val scrollTextId = EffectCatalog.byName("Scrolling Text")?.id
+
     /** 复制段落：色相偏移通道有效区间只有前 10%。 */
     private val copySegmentId = EffectCatalog.byName("Copy Segment")?.id
+
     /** 逐光者（原滚球）：强度是球的数量。 */
     private val rollingBallsId = EffectCatalog.byName("Rolling Balls")?.id
+
     /** 平行线（原铁道）：强度是往返过渡的平滑度。 */
     private val railwayId = EffectCatalog.byName("Railway")?.id
+
     /** 光影之舞（原日出）：速度是日出/日落时长（分钟）。 */
     private val sunriseId = EffectCatalog.byName("Sunrise")?.id
     private val rainbowPaletteId = PaletteCatalog.byName("Rainbow")?.id ?: 11
@@ -81,17 +104,15 @@ object EffectTuningPolicy {
     fun isColorloop(effectId: Int?): Boolean = effectId != null && effectId == colorloopId
 
     /** 纯色不读取速度；音律溶液只读音频；焰火只用强度控制喷发频率；复制段落完全不读取速度。 */
-    fun hidesSpeed(effectId: Int?): Boolean =
-        isSolid(effectId) ||
-            (effectId != null && effectId == audioSolutionId) ||
-            (effectId != null && effectId == fireworksId) ||
-            (effectId != null && effectId == copySegmentId)
+    fun hidesSpeed(effectId: Int?): Boolean = isSolid(effectId) ||
+        (effectId != null && effectId == audioSolutionId) ||
+        (effectId != null && effectId == fireworksId) ||
+        (effectId != null && effectId == copySegmentId)
 
     /** 纯色不读取强度；明灭的强度是点亮时长，保留可调；音律溶液只读音频；乱序追闪不使用强度。 */
-    fun hidesIntensity(effectId: Int?): Boolean =
-        isSolid(effectId) ||
-            (effectId != null && effectId == audioSolutionId) ||
-            (effectId != null && effectId == chaseFlashRndId)
+    fun hidesIntensity(effectId: Int?): Boolean = isSolid(effectId) ||
+        (effectId != null && effectId == audioSolutionId) ||
+        (effectId != null && effectId == chaseFlashRndId)
 
     /**
      * 纯色不需要调色板，颜色由上方色板决定。
@@ -99,26 +120,23 @@ object EffectTuningPolicy {
      * 乱序追闪的滚动像素用 `color_wheel()` 取色，调色板完全不参与运算，
      * 留着一个点了没反应的调色板只会误导，因此整个选择器都隐藏。
      */
-    fun hidesPalette(effectId: Int?): Boolean =
-        isSolid(effectId) ||
-            (effectId != null && effectId == chaseFlashRndId) ||
-            (effectId != null && effectId == fairyId)
+    fun hidesPalette(effectId: Int?): Boolean = isSolid(effectId) ||
+        (effectId != null && effectId == chaseFlashRndId) ||
+        (effectId != null && effectId == fairyId)
 
     /**
      * 绿野迷踪固定白色底 + 绿色光点；星爆焰火的星点颜色由调色板决定、背景取第二颜色槽，
      * 主色槽（色块行修改的就是它）不参与运算，隐藏以免误导。
      */
-    fun hidesColorRow(effectId: Int?): Boolean =
-        effectId != null && (effectId == fairyId || effectId == starburstId)
+    fun hidesColorRow(effectId: Int?): Boolean = effectId != null && (effectId == fairyId || effectId == starburstId)
 
     /**
      * 焰火等效果的颜色完全由调色板决定；只有固件 2-5 号「由颜色槽拼出」的
      * 动态调色板才会读取颜色槽，其余模板（含默认 Rainbow）下改颜色不会有任何效果，
      * UI 据此隐藏色块行。
      */
-    fun colorsOnlyViaPalette(effectId: Int?): Boolean =
-        effectId != null &&
-            (effectId == fireworksId || effectId == sunriseId || effectId == colorwavesId)
+    fun colorsOnlyViaPalette(effectId: Int?): Boolean = effectId != null &&
+        (effectId == fireworksId || effectId == sunriseId || effectId == colorwavesId)
 
     /** 强度滑杆文案。 */
     fun intensityLabel(effectId: Int?): IntensityLabel = when {
@@ -168,11 +186,9 @@ object EffectTuningPolicy {
      * 复制段落的色相偏移把滑杆 0..100% 直接映射到 0..255，实际 3% 时颜色已经偏移过度，
      * 因此把通道压缩到原来的 10%（原先 10% 的位置成为现在的 100%）。
      */
-    fun sliderScale(effectId: Int?): Float =
-        if (effectId != null && effectId == copySegmentId) 0.1f else 1f
+    fun sliderScale(effectId: Int?): Float = if (effectId != null && effectId == copySegmentId) 0.1f else 1f
 
-    fun isScrollingText(effectId: Int?): Boolean =
-        effectId != null && effectId == scrollTextId
+    fun isScrollingText(effectId: Int?): Boolean = effectId != null && effectId == scrollTextId
 
     /** 从通道值还原滑杆百分比（考虑缩放），用于滑杆初始化。 */
     fun channelToSlider(effectId: Int?, channel: Int): Float {
