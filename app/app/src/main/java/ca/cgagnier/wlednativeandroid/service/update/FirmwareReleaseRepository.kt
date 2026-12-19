@@ -218,9 +218,11 @@ class FirmwareReleaseRepository(
             // 已是通道语义的失败（HTTP/大小/校验和）：删残文件后原样上抛，
             // 不再二次包装，调用方靠类型区分 checksum 失败。
             deletePartialAndThrow(request, e)
-        } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             // 网络/文件边界：OkHttp、文件系统、进度回调抛什么不一，
             // 统一删残文件并包装成通道异常；保留宽捕获但留日志。
+            // 只收 Exception：OutOfMemoryError 等 Error 不伪装成
+            // 普通下载失败，原样上抛。
             // 注意顺序：Cancellation 与 FirmwareChannelException 已在上面分流。
             logger.e(e) { "${request.label} download failed" }
             deletePartialAndThrow(

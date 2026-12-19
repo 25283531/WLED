@@ -30,8 +30,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import okio.Buffer
 import okio.FileSystem
@@ -286,22 +288,55 @@ class KtorDeviceApi(
         skipValidation: Boolean,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)?,
     ): ApiResponse<String> {
-        val begin = postOtaControl(
-            "ota/begin?size=${fileData.size}" + if (skipValidation) "&skipValidation=1" else "",
-        )
-        if (!begin.isSuccessful) return begin
-        var offset = 0
-        while (offset < fileData.size) {
-            val end = minOf(offset + OTA_CHUNK_BYTES, fileData.size)
-            when (val outcome = uploadChunk(fileData, offset, end)) {
-                is ChunkOutcome.Acked -> offset = outcome.offset
-                is ChunkOutcome.Failed -> return outcome.response
+        // begin 成功才算会话建立：begin 被拒（忙/PIN/超限）时绝不能发
+        // abort，否则会误杀其他客户端正在进行的 OTA 会话。
+        var sessionEstablished = false
+        var completed = false
+        try {
+            val begin = postOtaControl(
+                "ota/begin?size=${fileData.size}" + if (skipValidation) "&skipValidation=1" else "",
+            )
+            if (!begin.isSuccessful) return begin
+            sessionEstablished = true
+            var offset = 0
+            while (offset < fileData.size) {
+                val end = minOf(offset + OTA_CHUNK_BYTES, fileData.size)
+                when (val outcome = uploadChunk(fileData, offset, end)) {
+                    is ChunkOutcome.Acked -> offset = outcome.offset
+                    is ChunkOutcome.Failed -> return outcome.response
+                }
+                onProgress?.invoke(offset.toLong(), fileData.size.toLong())
             }
-            onProgress?.invoke(offset.toLong(), fileData.size.toLong())
+            val finish = postOtaControl("ota/end")
+            if (finish.isSuccessful) {
+                // 先标记完成再回调进度：设备已写完并重启，
+                // 进度回调抛错也不能再发 abort。
+                completed = true
+                onProgress?.invoke(fileData.size.toLong(), fileData.size.toLong())
+            }
+            return finish
+        } finally {
+            // 取消/异常/失败返回都主动 abort，不等固件 60 秒超时清理
+            // （期间灯带停驻、BLE 抑制）。内层失败路径已 abort 过的
+            // 场景这里再发一次无妨：固件 otaChunkAbort 无会话时为
+            // 无操作。watcher 确认新版本后取消上传时设备已重启，
+            // abort 同样落到无会话状态。
+            if (sessionEstablished && !completed) abortChunkedOtaBestEffort()
         }
-        val finish = postOtaControl("ota/end")
-        if (finish.isSuccessful) onProgress?.invoke(fileData.size.toLong(), fileData.size.toLong())
-        return finish
+    }
+
+    /**
+     * 尽力而为地中止 chunked OTA 会话。取消路径下当前协程已取消，
+     * 必须切到 [NonCancellable] 才能真正发出请求；同时给 abort
+     * 请求加短超时上限，设备已失联/重启时不让它拖住取消收尾
+     * （OTA 客户端的请求超时长达 180 秒）。
+     */
+    private suspend fun abortChunkedOtaBestEffort() {
+        withContext(NonCancellable) {
+            withTimeoutOrNull(OTA_ABORT_TIMEOUT_MS) {
+                runCatching { postOtaControl("ota/abort") }
+            }
+        }
     }
 
     /** 一片的上传结果：设备确认的新偏移，或要直接返回给上层的失败响应。 */
@@ -580,6 +615,9 @@ class KtorDeviceApi(
         const val OTA_CHUNK_BYTES = 16 * 1024
         const val OTA_CHUNK_ATTEMPTS = 5
         const val OTA_CHUNK_RETRY_DELAY_MS = 1_000L
+
+        /** 取消收尾时 abort 请求的等待上限，超时即放弃（固件 60 秒兜底清理）。 */
+        const val OTA_ABORT_TIMEOUT_MS = 5_000L
 
         /** Legacy multipart pacing: 8 KB slices, ~500 KB/s ceiling. */
         const val OTA_PACE_SLICE_BYTES = 8 * 1024

@@ -286,25 +286,27 @@ class AudioStreamService : Service() {
             if (now - state.unreachableSinceMs >= UNREACHABLE_MS) {
                 logger.w { "device unreachable for ${UNREACHABLE_MS}ms" }
                 state.unreachableSinceMs = now
-                mainHandler.post { markUnreachable(session.transport.type) }
+                mainHandler.post { markUnreachable(session) }
             }
         } else if (state.unreachableSinceMs != 0L) {
             state.unreachableSinceMs = 0L
-            mainHandler.post { markReachable(session.transport.type) }
+            mainHandler.post { markReachable(session) }
         }
     }
 
-    private fun markUnreachable(transport: AudioTransportType) {
-        if (session?.transport?.type != transport) return
+    // 按会话身份而非传输类型校验：旧会话投递到主线程的迟到回调
+    // 不能覆盖同类型新会话的状态。
+    private fun markUnreachable(source: Session) {
+        if (session !== source) return
         if (_state.value is AudioStreamState.Active) {
-            _state.value = AudioStreamState.Active(transport, deviceUnreachable = true)
+            _state.value = AudioStreamState.Active(source.transport.type, deviceUnreachable = true)
         }
     }
 
-    private fun markReachable(transport: AudioTransportType) {
-        if (session?.transport?.type != transport) return
+    private fun markReachable(source: Session) {
+        if (session !== source) return
         if (_state.value is AudioStreamState.Active) {
-            _state.value = AudioStreamState.Active(transport, deviceUnreachable = false)
+            _state.value = AudioStreamState.Active(source.transport.type, deviceUnreachable = false)
         }
     }
 
