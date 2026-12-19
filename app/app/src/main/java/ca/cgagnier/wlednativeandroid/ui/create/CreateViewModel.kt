@@ -104,15 +104,34 @@ private const val PREVIEW_CELL_SCALE = 6
 /** 收藏名截断长度，过长的文字不适合显示在快捷卡片上。 */
 private const val FAVORITE_NAME_MAX_LENGTH = 12
 
+/** 创作工坊配色（`0xRRGGBB`）：图文可选色、模板候选与双锚点默认值共用同一套色。 */
+private const val COLOR_WHITE_RGB = 0xFFFFFF
+private const val COLOR_CYAN_RGB = 0x5FE3E4
+private const val COLOR_VIOLET_RGB = 0x8C7BFF
+private const val COLOR_PINK_RGB = 0xFF7AD0
+private const val COLOR_MINT_RGB = 0x3EE08F
+private const val COLOR_AMBER_RGB = 0xFFC46B
+private const val COLOR_CORAL_RGB = 0xFF5A5A
+
+/** 模板「添加颜色」候选里的琥珀色，与图文可选色的琥珀略有不同。 */
+private const val COLOR_TEMPLATE_AMBER_RGB = 0xFFB46B
+
+/** 色轮饱和度与速度滑杆的默认值（0..1）。 */
+private const val DEFAULT_SATURATION = 0.9f
+private const val DEFAULT_SPEED = 0.6f
+
+/** 收藏流无人订阅后保持活跃的时长（毫秒），避免频繁重查数据库。 */
+private const val FAVORITES_STOP_TIMEOUT_MS = 5_000L
+
 /** 自定义图文里文字/时间层可选的文字颜色。 */
 val GRAPHIC_COLORS: List<Int> = listOf(
-    0xFFFFFF,
-    0x5FE3E4,
-    0x8C7BFF,
-    0xFF7AD0,
-    0x3EE08F,
-    0xFFC46B,
-    0xFF5A5A,
+    COLOR_WHITE_RGB,
+    COLOR_CYAN_RGB,
+    COLOR_VIOLET_RGB,
+    COLOR_PINK_RGB,
+    COLOR_MINT_RGB,
+    COLOR_AMBER_RGB,
+    COLOR_CORAL_RGB,
 )
 
 /** 自定义文字里可一键插入的常用表情（App 侧栅格化，不依赖固件字库）。 */
@@ -125,7 +144,8 @@ val GRAPHIC_TOKENS: List<String> = listOf(
 )
 
 /** 多色模板「添加颜色」时的候选色，尽量不与已有色重复。 */
-private val TEMPLATE_ADD_COLORS = listOf(0xFFB46B, 0x3EE08F, 0xFF7AD0, 0xFFFFFF, 0x5FE3E4)
+private val TEMPLATE_ADD_COLORS =
+    listOf(COLOR_TEMPLATE_AMBER_RGB, COLOR_MINT_RGB, COLOR_PINK_RGB, COLOR_WHITE_RGB, COLOR_CYAN_RGB)
 
 /**
  * 创作工坊。
@@ -149,16 +169,16 @@ class CreateViewModel(
     private val _mode = MutableStateFlow(CreateMode.COLOR)
     val mode: StateFlow<CreateMode> = _mode.asStateFlow()
 
-    private val _primary = MutableStateFlow(0x5FE3E4)
+    private val _primary = MutableStateFlow(COLOR_CYAN_RGB)
     val primary: StateFlow<Int> = _primary.asStateFlow()
 
-    private val _secondary = MutableStateFlow(0x8C7BFF)
+    private val _secondary = MutableStateFlow(COLOR_VIOLET_RGB)
     val secondary: StateFlow<Int> = _secondary.asStateFlow()
 
-    private val _saturation = MutableStateFlow(0.9f)
+    private val _saturation = MutableStateFlow(DEFAULT_SATURATION)
     val saturation: StateFlow<Float> = _saturation.asStateFlow()
 
-    private val _speed = MutableStateFlow(0.6f)
+    private val _speed = MutableStateFlow(DEFAULT_SPEED)
     val speed: StateFlow<Float> = _speed.asStateFlow()
 
     /**
@@ -223,7 +243,7 @@ class CreateViewModel(
     val paletteTemplates: StateFlow<List<PaletteTemplate>> = paletteTemplateStore.templates
 
     /** 正在编辑的模板色标（`0xRRGGBB`），默认给出三色，用户可增减。 */
-    private val _templateColors = MutableStateFlow(listOf(0x5FE3E4, 0x8C7BFF, 0xFF7AD0))
+    private val _templateColors = MutableStateFlow(listOf(COLOR_CYAN_RGB, COLOR_VIOLET_RGB, COLOR_PINK_RGB))
     val templateColors: StateFlow<List<Int>> = _templateColors.asStateFlow()
 
     fun setTemplateColor(index: Int, packed: Int) {
@@ -255,7 +275,7 @@ class CreateViewModel(
     }
 
     val favorites: StateFlow<List<FavoriteEffect>> = favoriteEffectDao.observeAll()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(FAVORITES_STOP_TIMEOUT_MS), emptyList())
 
     fun selectMode(mode: CreateMode) {
         _mode.value = mode

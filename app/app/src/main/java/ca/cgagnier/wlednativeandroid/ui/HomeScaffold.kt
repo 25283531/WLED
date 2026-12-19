@@ -49,10 +49,12 @@ import ca.cgagnier.wlednativeandroid.ui.settings.SettingsScreen
 import org.koin.compose.koinInject
 
 /** Material 主色上的文字色：深青底上保证对比度。 */
-private val ON_PRIMARY_COLOR = Color(0xFF08202A)
+private const val ON_PRIMARY_ARGB = 0xFF08202A
+private val ON_PRIMARY_COLOR = Color(ON_PRIMARY_ARGB)
 
 /** 底部导航栏底色：近黑微透，与页面背景融为一体。 */
-private val BOTTOM_BAR_BACKGROUND = Color(0xF00A0B10)
+private const val BOTTOM_BAR_BACKGROUND_ARGB = 0xF00A0B10
+private val BOTTOM_BAR_BACKGROUND = Color(BOTTOM_BAR_BACKGROUND_ARGB)
 
 /** 选中光晕动画的可见阈值：低于此值不绘制，避免静止时留一层淡影。 */
 private const val GLOW_VISIBILITY_THRESHOLD = 0.01f

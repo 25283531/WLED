@@ -14,7 +14,9 @@ object AudioSpiral {
     const val CHAIN_COUNT = 2
 
     /** 固件未收到颜色时的回落色：暖橙 / 亮蓝。 */
-    val DEFAULT_COLORS = listOf(0xF56E0F, 0x1491FF)
+    private const val CHAIN_A_DEFAULT_RGB = 0xF56E0F
+    private const val CHAIN_B_DEFAULT_RGB = 0x1491FF
+    val DEFAULT_COLORS = listOf(CHAIN_A_DEFAULT_RGB, CHAIN_B_DEFAULT_RGB)
 
     /** 固件效果 id 由灯效目录推导，不在业务代码里写死。 */
     val effectId: Int? get() = EffectCatalog.byName(EFFECT_NAME)?.id
@@ -52,7 +54,10 @@ object SpectrumLamp {
     const val BAND_COUNT = 3
 
     /** 固件未收到颜色时的回落色：暖橙 / 薄荷 / 亮蓝。 */
-    val DEFAULT_COLORS = listOf(0xFF4020, 0x20FF80, 0x4060FF)
+    private const val LOW_BAND_DEFAULT_RGB = 0xFF4020
+    private const val MID_BAND_DEFAULT_RGB = 0x20FF80
+    private const val HIGH_BAND_DEFAULT_RGB = 0x4060FF
+    val DEFAULT_COLORS = listOf(LOW_BAND_DEFAULT_RGB, MID_BAND_DEFAULT_RGB, HIGH_BAND_DEFAULT_RGB)
 
     /** 三色模板沿用三频呼吸的模板表，避免维护第二套配色。 */
     val palettes: List<TriColorPalette> get() = TriBreath.palettes

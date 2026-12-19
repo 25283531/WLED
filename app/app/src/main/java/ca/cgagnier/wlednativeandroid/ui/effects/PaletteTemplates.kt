@@ -65,7 +65,7 @@ class PaletteTemplateStore(context: Context) {
 
     /** 保存一个新模板，返回带自动命名的结果；颜色数量必须在 [MIN_COLORS]..[MAX_COLORS]。 */
     fun add(colors: List<Int>): PaletteTemplate? {
-        val cleaned = colors.map { it and 0xFFFFFF }.take(MAX_COLORS)
+        val cleaned = colors.map { it and RGB_MASK }.take(MAX_COLORS)
         if (cleaned.size < MIN_COLORS) return null
         synchronized(this) {
             val template = PaletteTemplate(
@@ -144,11 +144,17 @@ const val CUSTOM_PALETTE_ID_BASE = 200
  * 色标按顺序等距分布在 0..255 上，固件会在相邻色标之间做线性渐变。
  */
 fun buildPaletteFileJson(colors: List<Int>): String {
-    val safe = colors.map { it and 0xFFFFFF }.take(PaletteTemplateStore.MAX_COLORS)
+    val safe = colors.map { it and RGB_MASK }.take(PaletteTemplateStore.MAX_COLORS)
     val last = (safe.size - 1).coerceAtLeast(1)
     val entries = safe.mapIndexed { index, color ->
-        val position = if (safe.size <= 1) 0 else index * 255 / last
+        val position = if (safe.size <= 1) 0 else index * PALETTE_POSITION_MAX / last
         String.format(Locale.US, "%d,\"%06X\"", position, color)
     }
     return "{\"palette\":[${entries.joinToString(",")}]}"
 }
+
+/** `0xRRGGBB` 颜色掩码，保存模板前剥掉可能带入的 alpha 通道。 */
+private const val RGB_MASK = 0xFFFFFF
+
+/** 固件调色板色标位置上限（0..255 等距分布）。 */
+private const val PALETTE_POSITION_MAX = 255

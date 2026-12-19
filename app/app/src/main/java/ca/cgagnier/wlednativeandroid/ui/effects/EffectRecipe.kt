@@ -38,9 +38,7 @@ fun buildEffectSegment(segment: Segment, effectId: Int, favorite: FavoriteEffect
             colors = if (isStageLight) {
                 result.colors
             } else {
-                effect.defaultColors.map { rgb ->
-                    listOf((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
-                }
+                effect.defaultColors.map { rgb -> rgb.unpackRgb() }
             },
         )
     }
@@ -49,7 +47,7 @@ fun buildEffectSegment(segment: Segment, effectId: Int, favorite: FavoriteEffect
             custom1 = StageLight.DEFAULT_MASK,
             custom2 = 0,
             custom3 = 0,
-            colors = List(StageLight.BAND_COUNT) { listOf(255, 255, 255) },
+            colors = List(StageLight.BAND_COUNT) { listOf(CHANNEL_MAX, CHANNEL_MAX, CHANNEL_MAX) },
         )
     }
     CuratedEffects.find(effectId)?.let { curated ->
@@ -63,3 +61,6 @@ fun buildEffectSegment(segment: Segment, effectId: Int, favorite: FavoriteEffect
     // 历史收藏里的旧参数不能把这个约束覆盖掉，否则又会出现「调了没反应」。
     return EffectTuningPolicy.adjust(result.restoreFrom(favorite), effectId)
 }
+
+/** 单通道最大值（8 位），白色光的每个分量。 */
+private const val CHANNEL_MAX = 255

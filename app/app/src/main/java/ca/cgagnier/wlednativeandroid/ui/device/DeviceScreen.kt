@@ -108,7 +108,20 @@ import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 import java.util.Locale
 
-private val NIGHTLIGHT_OPTIONS = listOf(5, 10, 15, 30, 60, 120)
+private const val NIGHTLIGHT_OPTION_5_MINUTES = 5
+private const val NIGHTLIGHT_OPTION_10_MINUTES = 10
+private const val NIGHTLIGHT_OPTION_15_MINUTES = 15
+private const val NIGHTLIGHT_OPTION_30_MINUTES = 30
+private const val NIGHTLIGHT_OPTION_60_MINUTES = 60
+private const val NIGHTLIGHT_OPTION_120_MINUTES = 120
+private val NIGHTLIGHT_OPTIONS = listOf(
+    NIGHTLIGHT_OPTION_5_MINUTES,
+    NIGHTLIGHT_OPTION_10_MINUTES,
+    NIGHTLIGHT_OPTION_15_MINUTES,
+    NIGHTLIGHT_OPTION_30_MINUTES,
+    NIGHTLIGHT_OPTION_60_MINUTES,
+    NIGHTLIGHT_OPTION_120_MINUTES,
+)
 
 /** 尚未在本设备分配过槽位的模板占位 id，不与任何固件调色板 id 冲突。 */
 private const val NO_TEMPLATE_SLOT = -1
@@ -120,7 +133,20 @@ private val COLOR_GRADIENT_PALETTE_ID = PaletteCatalog.byName("Color Gradient")?
 private val COLORS_ONLY_PALETTE_ID = PaletteCatalog.byName("Colors Only")?.id
 
 /** Random Cycle 由固件随机生成，给一组多色样例作为示意预览。 */
-private val RANDOM_CYCLE_PREVIEW = listOf(0xFF4D6D, 0xFFA53C, 0xF2E14B, 0x4CE0B3, 0x4D9BFF, 0xB44DFF)
+private const val RANDOM_CYCLE_PREVIEW_PINK_PACKED = 0xFF4D6D
+private const val RANDOM_CYCLE_PREVIEW_ORANGE_PACKED = 0xFFA53C
+private const val RANDOM_CYCLE_PREVIEW_YELLOW_PACKED = 0xF2E14B
+private const val RANDOM_CYCLE_PREVIEW_MINT_PACKED = 0x4CE0B3
+private const val RANDOM_CYCLE_PREVIEW_BLUE_PACKED = 0x4D9BFF
+private const val RANDOM_CYCLE_PREVIEW_PURPLE_PACKED = 0xB44DFF
+private val RANDOM_CYCLE_PREVIEW = listOf(
+    RANDOM_CYCLE_PREVIEW_PINK_PACKED,
+    RANDOM_CYCLE_PREVIEW_ORANGE_PACKED,
+    RANDOM_CYCLE_PREVIEW_YELLOW_PACKED,
+    RANDOM_CYCLE_PREVIEW_MINT_PACKED,
+    RANDOM_CYCLE_PREVIEW_BLUE_PACKED,
+    RANDOM_CYCLE_PREVIEW_PURPLE_PACKED,
+)
 
 /** 频谱像素的 4 个频段显示名，顺序与固件 FFT 分组一致（低 -> 高）。 */
 private val FREQUENCY_BAND_LABELS = intArrayOf(
@@ -175,28 +201,52 @@ private const val CUSTOM_PARAM_LABEL_OFFSET = 2
 private const val CHECK_PARAM_LABEL_OFFSET = 5
 
 /** 同步开关选中时滑块拇指色（青色轨道上的深色拇指）。 */
-private val SWITCH_CHECKED_THUMB_COLOR = Color(0xFF08121A)
+private const val SWITCH_CHECKED_THUMB_ARGB: Long = 0xFF08121A
+private val SWITCH_CHECKED_THUMB_COLOR = Color(SWITCH_CHECKED_THUMB_ARGB)
 
 /** 电源按钮开启时的图标色（发光底上的深色图标）。 */
-private val POWER_ICON_ACTIVE_TINT = Color(0xFF0A0C12)
+private const val POWER_ICON_ACTIVE_TINT_ARGB: Long = 0xFF0A0C12
+private val POWER_ICON_ACTIVE_TINT = Color(POWER_ICON_ACTIVE_TINT_ARGB)
 
 /** 顶部微缩胶囊选中态的青紫渐变底。 */
-private val MINI_ACTION_ACTIVE_GRADIENT = listOf(Color(0x3D5FE3E4), Color(0x3D8C7BFF))
+private const val MINI_ACTION_ACTIVE_GRADIENT_START_ARGB: Long = 0x3D5FE3E4
+private const val MINI_ACTION_ACTIVE_GRADIENT_END_ARGB: Long = 0x3D8C7BFF
+private val MINI_ACTION_ACTIVE_GRADIENT = listOf(
+    Color(MINI_ACTION_ACTIVE_GRADIENT_START_ARGB),
+    Color(MINI_ACTION_ACTIVE_GRADIENT_END_ARGB),
+)
 
 /** 顶部微缩胶囊未选中态的玻璃渐变底。 */
-private val MINI_ACTION_INACTIVE_GRADIENT = listOf(Color(0x14FFFFFF), Color(0x0AFFFFFF))
+private const val MINI_ACTION_INACTIVE_GRADIENT_START_ARGB: Long = 0x14FFFFFF
+private const val MINI_ACTION_INACTIVE_GRADIENT_END_ARGB: Long = 0x0AFFFFFF
+private val MINI_ACTION_INACTIVE_GRADIENT = listOf(
+    Color(MINI_ACTION_INACTIVE_GRADIENT_START_ARGB),
+    Color(MINI_ACTION_INACTIVE_GRADIENT_END_ARGB),
+)
 
 /** 顶部微缩胶囊选中态描边。 */
-private val MINI_ACTION_ACTIVE_BORDER = Color(0x805FE3E4)
+private const val MINI_ACTION_ACTIVE_BORDER_ARGB: Long = 0x805FE3E4
+private val MINI_ACTION_ACTIVE_BORDER = Color(MINI_ACTION_ACTIVE_BORDER_ARGB)
 
 /** 律动胶囊选中态的青紫渐变底。 */
-private val MOOD_TILE_SELECTED_GRADIENT = listOf(Color(0x335FE3E4), Color(0x338C7BFF))
+private const val MOOD_TILE_SELECTED_GRADIENT_START_ARGB: Long = 0x335FE3E4
+private const val MOOD_TILE_SELECTED_GRADIENT_END_ARGB: Long = 0x338C7BFF
+private val MOOD_TILE_SELECTED_GRADIENT = listOf(
+    Color(MOOD_TILE_SELECTED_GRADIENT_START_ARGB),
+    Color(MOOD_TILE_SELECTED_GRADIENT_END_ARGB),
+)
 
 /** 律动胶囊未选中态的玻璃渐变底。 */
-private val MOOD_TILE_UNSELECTED_GRADIENT = listOf(Color(0x0FFFFFFF), Color(0x08FFFFFF))
+private const val MOOD_TILE_UNSELECTED_GRADIENT_START_ARGB: Long = 0x0FFFFFFF
+private const val MOOD_TILE_UNSELECTED_GRADIENT_END_ARGB: Long = 0x08FFFFFF
+private val MOOD_TILE_UNSELECTED_GRADIENT = listOf(
+    Color(MOOD_TILE_UNSELECTED_GRADIENT_START_ARGB),
+    Color(MOOD_TILE_UNSELECTED_GRADIENT_END_ARGB),
+)
 
 /** 空态提示卡的玻璃底色。 */
-private val EMPTY_HINT_BACKGROUND = Color(0x0FFFFFFF)
+private const val EMPTY_HINT_BACKGROUND_ARGB: Long = 0x0FFFFFFF
+private val EMPTY_HINT_BACKGROUND = Color(EMPTY_HINT_BACKGROUND_ARGB)
 
 /** 夜灯倒计时的本地递减间隔。 */
 private const val COUNTDOWN_TICK_MS = 1_000L
@@ -208,16 +258,25 @@ private const val SECONDS_PER_MINUTE = 60L
 private const val QUICK_CARD_ASPECT_RATIO = 1.55f
 
 /** 快捷卡片底色：预览图加载前不闪灰。 */
-private val QUICK_CARD_BACKGROUND = Color(0xFF101218)
+private const val QUICK_CARD_BACKGROUND_ARGB: Long = 0xFF101218
+private val QUICK_CARD_BACKGROUND = Color(QUICK_CARD_BACKGROUND_ARGB)
 
 /** 快捷卡片底部渐隐，保证标题文字在任何灯效上可读。 */
-private val QUICK_CARD_SCRIM = listOf(Color.Transparent, Color(0x40000000), Color(0xD9030408))
+private const val QUICK_CARD_SCRIM_MID_ARGB: Long = 0x40000000
+private const val QUICK_CARD_SCRIM_BOTTOM_ARGB: Long = 0xD9030408
+private val QUICK_CARD_SCRIM = listOf(
+    Color.Transparent,
+    Color(QUICK_CARD_SCRIM_MID_ARGB),
+    Color(QUICK_CARD_SCRIM_BOTTOM_ARGB),
+)
 
 /** 快捷卡片副标题色。 */
-private val QUICK_CARD_SUBTITLE_COLOR = Color(0xFFB9C0CC)
+private const val QUICK_CARD_SUBTITLE_ARGB: Long = 0xFFB9C0CC
+private val QUICK_CARD_SUBTITLE_COLOR = Color(QUICK_CARD_SUBTITLE_ARGB)
 
 /** 底部弹层容器色。 */
-private val BOTTOM_SHEET_CONTAINER_COLOR = Color(0xFF12141A)
+private const val BOTTOM_SHEET_CONTAINER_ARGB: Long = 0xFF12141A
+private val BOTTOM_SHEET_CONTAINER_COLOR = Color(BOTTOM_SHEET_CONTAINER_ARGB)
 
 /** 打包 RGB 的十六进制展示，如 `#FFB46B`；固定 Locale 避免本地化数字。 */
 private fun packedHex(packed: Int): String = String.format(Locale.ROOT, "#%06X", packed and RGB_MASK)

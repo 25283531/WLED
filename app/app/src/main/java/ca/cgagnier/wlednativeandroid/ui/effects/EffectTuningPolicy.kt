@@ -32,6 +32,9 @@ object EffectTuningPolicy {
     /** 固件「默认」调色板 id（`Default`，取当前颜色槽 1，Colorwaves 下不随模板变化）。 */
     const val DEFAULT_PALETTE_ID = 0
 
+    /** 目录查不到 Rainbow 时的回落调色板 id（固件 Rainbow）。 */
+    private const val FALLBACK_RAINBOW_PALETTE_ID = 11
+
     /** 强度滑杆的语义因灯效而异，UI 据此换用更贴切的文案。 */
     enum class IntensityLabel {
         DEFAULT,
@@ -95,7 +98,7 @@ object EffectTuningPolicy {
 
     /** 光影之舞（原日出）：速度是日出/日落时长（分钟）。 */
     private val sunriseId = EffectCatalog.byName("Sunrise")?.id
-    private val rainbowPaletteId = PaletteCatalog.byName("Rainbow")?.id ?: 11
+    private val rainbowPaletteId = PaletteCatalog.byName("Rainbow")?.id ?: FALLBACK_RAINBOW_PALETTE_ID
 
     fun isSolid(effectId: Int?): Boolean = effectId != null && effectId == solidId
 

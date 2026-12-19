@@ -131,6 +131,10 @@ object GraphicComposer {
     /** 单次渲染最多生成的 GIF 帧数，避免长内容把内存吃满。 */
     private const val MAX_FRAMES = 96
 
+    /** 图片缓存 LinkedHashMap 的初始容量与负载因子（访问序 LRU）。 */
+    private const val IMAGE_CACHE_INITIAL_CAPACITY = 16
+    private const val IMAGE_CACHE_LOAD_FACTOR = 0.75f
+
     /**
      * 图片缓存：预览在后台线程、投送在 Dispatchers.Default 并发访问，
      * 旧写法裸 HashMap 并发读写可损坏结构；且全尺寸解码无上限、
@@ -138,8 +142,10 @@ object GraphicComposer {
      * 不 recycle，避免回收正在绘制的图），解码时降采样到上限内。
      */
     private val cacheLock = Any()
-    private val bitmapCache = LinkedHashMap<String, Bitmap?>(16, 0.75f, true)
-    private val movieCache = LinkedHashMap<String, Movie?>(16, 0.75f, true)
+    private val bitmapCache =
+        LinkedHashMap<String, Bitmap?>(IMAGE_CACHE_INITIAL_CAPACITY, IMAGE_CACHE_LOAD_FACTOR, true)
+    private val movieCache =
+        LinkedHashMap<String, Movie?>(IMAGE_CACHE_INITIAL_CAPACITY, IMAGE_CACHE_LOAD_FACTOR, true)
 
     private const val MAX_CACHED_IMAGES = 4
     private const val MAX_DECODE_DIMENSION = 1024

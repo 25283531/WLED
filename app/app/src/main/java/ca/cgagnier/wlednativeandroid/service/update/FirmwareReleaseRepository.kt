@@ -304,6 +304,10 @@ class FirmwareReleaseRepository(
             ?: throw FirmwareChannelException("AList did not return a raw_url for $path")
     }
 
+    /** 通道失败统一抛 [FirmwareChannelException]，消息与 cause 原样保留。 */
+    private fun failChannel(message: String, cause: Throwable? = null): Nothing =
+        throw FirmwareChannelException(message, cause)
+
     private fun fetchAlistEntry(path: String): AlistResponse {
         val payload = buildJsonObject { put("path", path) }.toString()
         val request = Request.Builder()
@@ -317,16 +321,16 @@ class FirmwareReleaseRepository(
         val text = try {
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw FirmwareChannelException("AList API HTTP ${response.code}")
+                    failChannel("AList API HTTP ${response.code}")
                 }
                 response.body.string()
             }
         } catch (e: IOException) {
-            throw FirmwareChannelException("AList API request failed: ${e.message}", e)
+            failChannel("AList API request failed: ${e.message}", e)
         }
         val parsed = parseAlistResponse(text)
         if (parsed.code != HTTP_OK) {
-            throw FirmwareChannelException("AList ${parsed.code}: ${parsed.message.orEmpty()}")
+            failChannel("AList ${parsed.code}: ${parsed.message.orEmpty()}")
         }
         return parsed
     }

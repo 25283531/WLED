@@ -18,7 +18,10 @@ object SonicPulse {
     const val DEFAULT_MASK = 0x01
 
     /** 固件未收到颜色时的回落色：蓝 / 青 / 青白，与固件 `kDefaultCol` 一致。 */
-    val DEFAULT_COLORS = listOf(0x2060FF, 0x00E5FF, 0x66FFFF)
+    private const val LOW_BAND_DEFAULT_RGB = 0x2060FF
+    private const val MID_BAND_DEFAULT_RGB = 0x00E5FF
+    private const val HIGH_BAND_DEFAULT_RGB = 0x66FFFF
+    val DEFAULT_COLORS = listOf(LOW_BAND_DEFAULT_RGB, MID_BAND_DEFAULT_RGB, HIGH_BAND_DEFAULT_RGB)
 
     /** 固件效果 id 由灯效目录推导，不在业务代码里写死。 */
     val effectId: Int? get() = EffectCatalog.byName(EFFECT_NAME)?.id

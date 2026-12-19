@@ -41,15 +41,15 @@ import kotlin.math.roundToInt
 
 /** 产品预设色，取色弹层与色板共用。 */
 val PRESET_COLORS = listOf(
-    0xFFFFFF, // 白
-    0x00F5FF, // 亮青
-    0x1E78FF, // 蔚蓝
-    0xAF28FF, // 紫罗兰
-    0xFF4FA8, // 洋红
-    0xFF8A3C, // 橙
-    0x3CFF8A, // 翠绿
-    0xFFE9D7, // 暖白
-    0xFFB46B, // 暖黄（约 2700K，睡眠夜灯的基准色）
+    PRESET_WHITE_RGB, // 白
+    PRESET_BRIGHT_CYAN_RGB, // 亮青
+    PRESET_AZURE_RGB, // 蔚蓝
+    PRESET_VIOLET_RGB, // 紫罗兰
+    PRESET_MAGENTA_RGB, // 洋红
+    PRESET_ORANGE_RGB, // 橙
+    PRESET_EMERALD_RGB, // 翠绿
+    PRESET_WARM_WHITE_RGB, // 暖白
+    PRESET_WARM_YELLOW_RGB, // 暖黄（约 2700K，睡眠夜灯的基准色）
 )
 
 /** `0xRRGGBB`（协议里的 `col[]` 分量）转 Compose 颜色。 */
@@ -226,3 +226,14 @@ private const val HSV_COMPONENT_COUNT = 3
 
 /** 初始亮度低于此值时按全亮打开，避免黑色的取色弹层无从下手。 */
 private const val MIN_VISIBLE_BRIGHTNESS = 0.05f
+
+/** 产品预设色的 `0xRRGGBB` 原始值（顺序与 [PRESET_COLORS] 一致）。 */
+private const val PRESET_WHITE_RGB = 0xFFFFFF
+private const val PRESET_BRIGHT_CYAN_RGB = 0x00F5FF
+private const val PRESET_AZURE_RGB = 0x1E78FF
+private const val PRESET_VIOLET_RGB = 0xAF28FF
+private const val PRESET_MAGENTA_RGB = 0xFF4FA8
+private const val PRESET_ORANGE_RGB = 0xFF8A3C
+private const val PRESET_EMERALD_RGB = 0x3CFF8A
+private const val PRESET_WARM_WHITE_RGB = 0xFFE9D7
+private const val PRESET_WARM_YELLOW_RGB = 0xFFB46B

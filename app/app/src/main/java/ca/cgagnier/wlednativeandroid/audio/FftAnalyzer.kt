@@ -60,7 +60,7 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
     // Hann 窗分母是 windowSize-1（首尾样本窗值为 0），单独命名避免误读成 /windowSize-1
     private val hannDenominator = windowSize - 1
     private val hann = FloatArray(windowSize) { index ->
-        (0.5 - 0.5 * cos(2.0 * PI * index / hannDenominator)).toFloat()
+        (HANN_COEFFICIENT - HANN_COEFFICIENT * cos(2.0 * PI * index / hannDenominator)).toFloat()
     }
     private val real = FloatArray(windowSize)
     private val imaginary = FloatArray(windowSize)
@@ -75,10 +75,10 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
      * 免去每帧约 windowSize·log2(windowSize)/2 次 cos/sin 调用。
      */
     private val twiddleCos = FloatArray(windowSize / 2) { k ->
-        cos(-2.0 * PI * k / windowSize).toFloat()
+        cos(NEGATIVE_TWO_PI * k / windowSize).toFloat()
     }
     private val twiddleSin = FloatArray(windowSize / 2) { k ->
-        kotlin.math.sin(-2.0 * PI * k / windowSize).toFloat()
+        kotlin.math.sin(NEGATIVE_TWO_PI * k / windowSize).toFloat()
     }
 
     /** 幅度归一化系数，按实际窗口大小（旧代码写死默认窗口，换窗口会错）。 */
@@ -332,6 +332,12 @@ class FftAnalyzer(private val sampleRate: Int, private val windowSize: Int = DEF
         // 生产默认关：开启时每 20 帧在采集线程拼字符串打日志
         const val DEBUG = false
         const val DEBUG_INTERVAL = 20
+
+        /** Hann 窗系数：`0.5 - 0.5 * cos(2π·index/(N-1))`。 */
+        const val HANN_COEFFICIENT = 0.5
+
+        /** 旋转因子角度系数 `-2π`，与原表达式 `-2.0 * PI` 逐位等值。 */
+        const val NEGATIVE_TWO_PI = -2.0 * PI
 
         const val DEFAULT_WINDOW_SIZE = 1024
         const val BAND_COUNT = 16

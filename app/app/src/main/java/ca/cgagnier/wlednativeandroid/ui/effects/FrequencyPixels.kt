@@ -1,7 +1,6 @@
 package ca.cgagnier.wlednativeandroid.ui.effects
 
 import androidx.annotation.StringRes
-import ca.cgagnier.wlednativeandroid.R
 import ca.cgagnier.wlednativeandroid.model.wledapi.Segment
 import kotlin.math.abs
 
@@ -26,36 +25,22 @@ object FrequencyPixels {
 
     private const val SEVEN_BIT_MAX = 127
     private const val MATCH_TOLERANCE = 3
+    private const val CHANNEL_MAX = 255
+    private const val CHANNEL_MASK = 0xFF
+    private const val RED_SHIFT = 16
+    private const val GREEN_SHIFT = 8
+    private const val BYTE_SHIFT = 8
+    private const val TWO_BYTE_SHIFT = 16
+    private const val BAND4_RED_SHIFT = 14
+    private const val BAND4_GREEN_SHIFT = 7
+    private const val SEVEN_BIT_MASK = 0x7F
+    private const val CUSTOM3_MASK = 0x1F
+    private const val SEVEN_BIT_EXPAND_SHIFT = 6
 
     /** 固件效果 id 由灯效目录推导，不在业务代码里写死。 */
     val effectId: Int? get() = EffectCatalog.byName(EFFECT_NAME)?.id
 
-    val palettes: List<FourColorPalette> = listOf(
-        FourColorPalette(
-            R.string.isle_freq_palette_aurora,
-            listOf(0x00F5FF, 0x1E78FF, 0xAF28FF, 0x3CFFB0),
-        ),
-        FourColorPalette(
-            R.string.isle_freq_palette_lava,
-            listOf(0xFF2D00, 0xFF7A00, 0xFFC300, 0xFFF2B0),
-        ),
-        FourColorPalette(
-            R.string.isle_freq_palette_ocean,
-            listOf(0x003C78, 0x0074B7, 0x00B4D8, 0x9BE7FF),
-        ),
-        FourColorPalette(
-            R.string.isle_freq_palette_neon,
-            listOf(0xFF2E88, 0xFFD400, 0x00F5A0, 0x8A5CFF),
-        ),
-        FourColorPalette(
-            R.string.isle_freq_palette_sunset,
-            listOf(0x3A0CA3, 0xF72585, 0xFF7B00, 0xFFD166),
-        ),
-        FourColorPalette(
-            R.string.isle_freq_palette_forest,
-            listOf(0x0B3D2E, 0x1F7A4D, 0x5FD068, 0xE2FFB3),
-        ),
-    )
+    val palettes: List<FourColorPalette> get() = FrequencyPixelPalettes
 
     /** 当前 segment 的 4 个频段颜色，顺序为低 -> 高。 */
     fun currentColors(segment: Segment?): List<Int> {
@@ -73,38 +58,43 @@ object FrequencyPixels {
         palette.colors.indices.all { i ->
             val expected = palette.colors[i]
             val actual = colors.getOrElse(i) { 0 }
-            channelNear(expected, actual, 16) &&
-                channelNear(expected, actual, 8) &&
+            channelNear(expected, actual, RED_SHIFT) &&
+                channelNear(expected, actual, GREEN_SHIFT) &&
                 channelNear(expected, actual, 0)
         }
     }
 
     /** 第 4 色打包成 `c1/c2/c3`，位序与固件 `mode_freqpixels()` 一致。 */
     fun packBand4(packedRgb: Int): Triple<Int, Int, Int> {
-        val value = (toSevenBit((packedRgb shr 16) and 0xFF) shl 14) or
-            (toSevenBit((packedRgb shr 8) and 0xFF) shl 7) or
-            toSevenBit(packedRgb and 0xFF)
-        return Triple(value and 0xFF, (value shr 8) and 0xFF, (value shr 16) and 0x1F)
+        val value = (toSevenBit((packedRgb shr RED_SHIFT) and CHANNEL_MASK) shl BAND4_RED_SHIFT) or
+            (toSevenBit((packedRgb shr GREEN_SHIFT) and CHANNEL_MASK) shl BAND4_GREEN_SHIFT) or
+            toSevenBit(packedRgb and CHANNEL_MASK)
+        return Triple(
+            value and CHANNEL_MASK,
+            (value shr BYTE_SHIFT) and CHANNEL_MASK,
+            (value shr TWO_BYTE_SHIFT) and CUSTOM3_MASK,
+        )
     }
 
     /** 从 `c1/c2/c3` 还原第 4 色。 */
     fun unpackBand4(custom1: Int?, custom2: Int?, custom3: Int?): Int {
         val value = (custom1 ?: 0) or
-            ((custom2 ?: 0) shl 8) or
-            (((custom3 ?: 0) and 0x1F) shl 16)
-        val red = fromSevenBit((value shr 14) and 0x7F)
-        val green = fromSevenBit((value shr 7) and 0x7F)
-        val blue = fromSevenBit(value and 0x7F)
+            ((custom2 ?: 0) shl BYTE_SHIFT) or
+            (((custom3 ?: 0) and CUSTOM3_MASK) shl TWO_BYTE_SHIFT)
+        val red = fromSevenBit((value shr BAND4_RED_SHIFT) and SEVEN_BIT_MASK)
+        val green = fromSevenBit((value shr BAND4_GREEN_SHIFT) and SEVEN_BIT_MASK)
+        val blue = fromSevenBit(value and SEVEN_BIT_MASK)
         return packRgb(red, green, blue)
     }
 
-    private fun toSevenBit(channel: Int): Int = (channel.coerceIn(0, 255) * SEVEN_BIT_MAX + 127) / 255
+    private fun toSevenBit(channel: Int): Int =
+        (channel.coerceIn(0, CHANNEL_MAX) * SEVEN_BIT_MAX + SEVEN_BIT_MAX) / CHANNEL_MAX
 
-    private fun fromSevenBit(channel: Int): Int = (channel shl 1) or (channel shr 6)
+    private fun fromSevenBit(channel: Int): Int = (channel shl 1) or (channel shr SEVEN_BIT_EXPAND_SHIFT)
 
     private fun channelNear(expected: Int, actual: Int, shift: Int): Boolean {
-        val expectedChannel = (expected shr shift) and 0xFF
-        val actualChannel = (actual shr shift) and 0xFF
+        val expectedChannel = (expected shr shift) and CHANNEL_MASK
+        val actualChannel = (actual shr shift) and CHANNEL_MASK
         return abs(expectedChannel - actualChannel) <= MATCH_TOLERANCE
     }
 }

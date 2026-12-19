@@ -28,7 +28,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 private const val PREVIEW_ASSET_DIR = "effect_previews"
 
 /** 预览占位底色：与光屿深空背景一致，动图加载前不闪灰。 */
-private val PREVIEW_BACKGROUND_COLOR = Color(0xFF07080B)
+private const val PREVIEW_BACKGROUND_ARGB = 0xFF07080B
+private val PREVIEW_BACKGROUND_COLOR = Color(PREVIEW_BACKGROUND_ARGB)
 
 /**
  * 灯效预览动图。

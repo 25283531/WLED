@@ -63,10 +63,12 @@ private const val BLUR_HEIGHT = 64
 private const val BLUR_RADIUS = 3
 
 /** 亚克力罩内的底色：灯灭或灯效偏暗时露出来的磨砂玻璃。 */
-private val ACRYLIC_GLASS = Color(0xFF16211C)
+private const val ACRYLIC_GLASS_ARGB = 0xFF16211C
+private val ACRYLIC_GLASS = Color(ACRYLIC_GLASS_ARGB)
 
 /** 磨砂罩的乳白泛光色。 */
-private val FROST_TINT = Color(0xFFE2F2E9)
+private const val FROST_TINT_ARGB = 0xFFE2F2E9
+private val FROST_TINT = Color(FROST_TINT_ARGB)
 
 /**
  * 一个硬件型号的外观素材。

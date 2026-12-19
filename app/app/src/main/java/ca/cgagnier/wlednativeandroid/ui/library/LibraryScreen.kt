@@ -59,20 +59,25 @@ import ca.cgagnier.wlednativeandroid.ui.isle.StarButton
 import org.koin.androidx.compose.koinViewModel
 
 /** 搜索按钮与搜索框的玻璃底色。 */
-private val SEARCH_SURFACE_COLOR = Color(0x14FFFFFF)
+private const val SEARCH_SURFACE_ARGB: Long = 0x14FFFFFF
+private val SEARCH_SURFACE_COLOR = Color(SEARCH_SURFACE_ARGB)
 
 /** 灯效卡片宽高比。 */
 private const val LIBRARY_CARD_ASPECT_RATIO = 1.32f
 
 /** 灯效卡片底色：预览图加载前不闪灰。 */
-private val LIBRARY_CARD_BACKGROUND = Color(0xFF101218)
+private const val LIBRARY_CARD_BACKGROUND_ARGB: Long = 0xFF101218
+private val LIBRARY_CARD_BACKGROUND = Color(LIBRARY_CARD_BACKGROUND_ARGB)
 
 /** 卡片底部渐隐的中间与底端颜色，保证标题文字可读。 */
-private val LIBRARY_CARD_SCRIM_MID = Color(0x26000000)
-private val LIBRARY_CARD_SCRIM_BOTTOM = Color(0xE6040508)
+private const val LIBRARY_CARD_SCRIM_MID_ARGB: Long = 0x26000000
+private const val LIBRARY_CARD_SCRIM_BOTTOM_ARGB: Long = 0xE6040508
+private val LIBRARY_CARD_SCRIM_MID = Color(LIBRARY_CARD_SCRIM_MID_ARGB)
+private val LIBRARY_CARD_SCRIM_BOTTOM = Color(LIBRARY_CARD_SCRIM_BOTTOM_ARGB)
 
 /** 卡片副标题色。 */
-private val LIBRARY_CARD_SUBTITLE_COLOR = Color(0xFFB4BCC9)
+private const val LIBRARY_CARD_SUBTITLE_ARGB: Long = 0xFFB4BCC9
+private val LIBRARY_CARD_SUBTITLE_COLOR = Color(LIBRARY_CARD_SUBTITLE_ARGB)
 
 /**
  * 灯效库：一行筛选胶囊 + 搜索 + 星标收藏。

@@ -6,6 +6,11 @@ import androidx.room.PrimaryKey
 import ca.cgagnier.wlednativeandroid.model.wledapi.Segment
 import ca.cgagnier.wlednativeandroid.shared.currentTimeMillis
 
+/** `0xRRGGBB` 里红/绿通道的位移与单通道掩码，拆分 packed 颜色时用。 */
+private const val RED_CHANNEL_SHIFT = 16
+private const val GREEN_CHANNEL_SHIFT = 8
+private const val CHANNEL_MASK = 0xFF
+
 /**
  * A user-favorited effect recipe.
  *
@@ -57,7 +62,11 @@ data class FavoriteEffect(
 
     /** Colors expanded back into the three-component form `seg.col` expects. */
     val unpackedColors: List<List<Int>> get() = packedColors.map { rgb ->
-        listOf((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
+        listOf(
+            (rgb shr RED_CHANNEL_SHIFT) and CHANNEL_MASK,
+            (rgb shr GREEN_CHANNEL_SHIFT) and CHANNEL_MASK,
+            rgb and CHANNEL_MASK,
+        )
     }
 }
 

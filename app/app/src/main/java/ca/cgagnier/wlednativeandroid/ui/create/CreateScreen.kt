@@ -82,33 +82,48 @@ import kotlin.math.sin
 private const val WHEEL_RING_DP = 26
 
 /** 收藏按钮的半透明渐变与描边。 */
-private val SaveButtonGradientStart = Color(0x335FE3E4)
-private val SaveButtonGradientEnd = Color(0x338C7BFF)
-private val SaveButtonBorder = Color(0x595FE3E4)
+private const val SAVE_BUTTON_GRADIENT_START_ARGB = 0x335FE3E4
+private const val SAVE_BUTTON_GRADIENT_END_ARGB = 0x338C7BFF
+private const val SAVE_BUTTON_BORDER_ARGB = 0x595FE3E4
+private val SaveButtonGradientStart = Color(SAVE_BUTTON_GRADIENT_START_ARGB)
+private val SaveButtonGradientEnd = Color(SAVE_BUTTON_GRADIENT_END_ARGB)
+private val SaveButtonBorder = Color(SAVE_BUTTON_BORDER_ARGB)
 
 /** 主操作按钮的渐变与深色前景（文字/进度圈压在亮渐变上）。 */
-private val ActionGradientStart = Color(0xFF5FE3E4)
-private val ActionGradientEnd = Color(0xFF8C7BFF)
-private val ActionProgressColor = Color(0xFF0A0C12)
+private const val ACTION_GRADIENT_START_ARGB = 0xFF5FE3E4
+private const val ACTION_GRADIENT_END_ARGB = 0xFF8C7BFF
+private const val ACTION_PROGRESS_ARGB = 0xFF0A0C12
+private val ActionGradientStart = Color(ACTION_GRADIENT_START_ARGB)
+private val ActionGradientEnd = Color(ACTION_GRADIENT_END_ARGB)
+private val ActionProgressColor = Color(ACTION_PROGRESS_ARGB)
 
 /** 亮色选中态（主按钮文字、选中 chip）上的深色文字。 */
-private val OnAccentDark = Color(0xFF08090E)
+private const val ON_ACCENT_DARK_ARGB = 0xFF08090E
+private val OnAccentDark = Color(ON_ACCENT_DARK_ARGB)
 
 /** 玻璃卡片/芯片上的白色叠层，按强弱分档。 */
-private val WhiteOverlayFaint = Color(0x0FFFFFFF)
-private val WhiteOverlaySoft = Color(0x14FFFFFF)
-private val WhiteOverlayMedium = Color(0x33FFFFFF)
-private val WhiteOverlayStrong = Color(0x66FFFFFF)
+private const val WHITE_OVERLAY_FAINT_ARGB = 0x0FFFFFFF
+private const val WHITE_OVERLAY_SOFT_ARGB = 0x14FFFFFF
+private const val WHITE_OVERLAY_MEDIUM_ARGB = 0x33FFFFFF
+private const val WHITE_OVERLAY_STRONG_ARGB = 0x66FFFFFF
+private val WhiteOverlayFaint = Color(WHITE_OVERLAY_FAINT_ARGB)
+private val WhiteOverlaySoft = Color(WHITE_OVERLAY_SOFT_ARGB)
+private val WhiteOverlayMedium = Color(WHITE_OVERLAY_MEDIUM_ARGB)
+private val WhiteOverlayStrong = Color(WHITE_OVERLAY_STRONG_ARGB)
 
 /** 预览画布的深色底，色轮手柄外圈也用同一颜色与背景融合。 */
-private val PreviewCanvasBackground = Color(0xFF07080B)
+private const val PREVIEW_CANVAS_BACKGROUND_ARGB = 0xFF07080B
+private val PreviewCanvasBackground = Color(PREVIEW_CANVAS_BACKGROUND_ARGB)
 
 /** 预览网格里未点亮灯珠的暗格颜色。 */
-private val PixelCellEmpty = Color(0x16FFFFFF)
+private const val PIXEL_CELL_EMPTY_ARGB = 0x16FFFFFF
+private val PixelCellEmpty = Color(PIXEL_CELL_EMPTY_ARGB)
 
 /** 工具按钮选中态的底色与描边。 */
-private val ToolButtonSelectedBackground = Color(0x2E5FE3E4)
-private val ToolButtonSelectedBorder = Color(0x805FE3E4)
+private const val TOOL_BUTTON_SELECTED_BACKGROUND_ARGB = 0x2E5FE3E4
+private const val TOOL_BUTTON_SELECTED_BORDER_ARGB = 0x805FE3E4
+private val ToolButtonSelectedBackground = Color(TOOL_BUTTON_SELECTED_BACKGROUND_ARGB)
+private val ToolButtonSelectedBorder = Color(TOOL_BUTTON_SELECTED_BORDER_ARGB)
 
 /** 文字渐变开关刚打开时的默认渐变终点色。 */
 private const val DEFAULT_GRADIENT_END = 0x8C7BFF
