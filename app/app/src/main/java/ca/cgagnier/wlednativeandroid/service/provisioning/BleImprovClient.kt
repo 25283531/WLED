@@ -635,7 +635,9 @@ class BleImprovClient(context: Context) {
                             discoverServicesLocked(activeGatt)
                         }
 
-                        BluetoothDevice.BOND_BONDING -> Unit // 继续等广播
+                        BluetoothDevice.BOND_BONDING -> Unit
+
+                        // 继续等广播
 
                         else -> failSession("Bluetooth pairing with the lamp failed")
                     }
@@ -898,6 +900,7 @@ class BleImprovClient(context: Context) {
         )
 
         private const val SCAN_TIMEOUT_MS = 12_000L
+
         // 60 s：未 bond 时系统配对确认框等用户点按，15 s 会在
         // 用户确认前就把会话超时杀掉；ready 后即摘除，不影响
         // 已 bond 设备的正常连接速度。
