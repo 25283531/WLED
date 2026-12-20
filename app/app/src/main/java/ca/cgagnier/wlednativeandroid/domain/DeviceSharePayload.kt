@@ -30,6 +30,9 @@ object DeviceSharePayloadCodec {
     private const val MAC_HEX_LENGTH = 12
     private const val IPV4_PARTS = 4
     private const val IPV4_OCTET_MAX = 255
+    private const val IPV4_OCTET_MAX_LENGTH = 3
+    private const val MAX_HOSTNAME_LENGTH = 253
+    private const val MAX_HOSTNAME_LABEL_LENGTH = 63
     private const val PRIVATE_FIRST_OCTET_10 = 10
     private const val PRIVATE_FIRST_OCTET_172 = 172
     private const val PRIVATE_FIRST_OCTET_192 = 192
@@ -69,6 +72,8 @@ object DeviceSharePayloadCodec {
      * 不做猜测式修复——扫码入口面对的是不可信输入。
      */
     fun parse(raw: String): DeviceSharePayload? {
+        // 先查原始输入：控制字符不能靠 trim 洗白后继续解析
+        if (raw.any { it.isISOControl() }) return null
         val text = raw.trim()
         val wellFormed = text.length <= MAX_PAYLOAD_LENGTH &&
             !text.contains('#') &&
@@ -118,8 +123,9 @@ object DeviceSharePayloadCodec {
      */
     fun isShareableAddress(address: String): Boolean {
         val octets = address.split('.')
+        // 只认 ASCII 数字：Char.isDigit 还认其它文字的数字，下游解析器未必认
         val isIpv4Shape = octets.size == IPV4_PARTS &&
-            octets.all { part -> part.isNotEmpty() && part.all(Char::isDigit) }
+            octets.all { part -> part.isNotEmpty() && part.all { it in '0'..'9' } }
         return when {
             address.isEmpty() -> false
             isIpv4Shape -> isPrivateIpv4(octets)
@@ -128,8 +134,15 @@ object DeviceSharePayloadCodec {
     }
 
     private fun isPrivateIpv4(octets: List<String>): Boolean {
-        val values = octets.map { it.toIntOrNull() ?: -1 }
-        return values.none { it < 0 || it > IPV4_OCTET_MAX } && when (values[0]) {
+        // 规范十进制：除单独的 0 外不许前导零。0172 有的解析器按八进制
+        // 读成 122，校验层与下游对同一串地址理解不一致等于白名单可绕过。
+        val canonical = octets.all { part ->
+            part.length <= IPV4_OCTET_MAX_LENGTH && (part.length == 1 || part.first() != '0')
+        }
+        if (!canonical) return false
+        val values = octets.map { it.toInt() }
+        if (values.joinToString(".") != octets.joinToString(".")) return false
+        return values.none { it > IPV4_OCTET_MAX } && when (values[0]) {
             PRIVATE_FIRST_OCTET_10 -> true
             PRIVATE_FIRST_OCTET_172 -> values[1] in PRIVATE_172_SECOND_MIN..PRIVATE_172_SECOND_MAX
             PRIVATE_FIRST_OCTET_192 -> values[1] == PRIVATE_192_SECOND_OCTET
@@ -139,8 +152,14 @@ object DeviceSharePayloadCodec {
 
     private fun isLocalHostname(address: String): Boolean {
         val host = address.lowercase()
-        return host.endsWith(".local") && host.split('.').all { label ->
-            label.isNotEmpty() && label.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
+        if (host.length > MAX_HOSTNAME_LENGTH || !host.endsWith(".local")) return false
+        val labels = host.split('.')
+        // 至少一个主机名标签 + local；每标签 1-63、首尾不许连字符
+        return labels.size >= 2 && labels.all { label ->
+            label.length in 1..MAX_HOSTNAME_LABEL_LENGTH &&
+                !label.startsWith('-') &&
+                !label.endsWith('-') &&
+                label.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
         }
     }
 

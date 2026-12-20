@@ -26,10 +26,20 @@ class DeviceSharePayloadTest {
     @Test
     fun `encode rejects placeholder mac and public address`() {
         assertNull(
-            DeviceSharePayloadCodec.encode(name = "Lamp", address = "192.168.1.50", macAddress = "AP-MODE", product = null),
+            DeviceSharePayloadCodec.encode(
+                name = "Lamp",
+                address = "192.168.1.50",
+                macAddress = "AP-MODE",
+                product = null,
+            ),
         )
         assertNull(
-            DeviceSharePayloadCodec.encode(name = "Lamp", address = "8.8.8.8", macAddress = "AABBCCDDEEFF", product = null),
+            DeviceSharePayloadCodec.encode(
+                name = "Lamp",
+                address = "8.8.8.8",
+                macAddress = "AABBCCDDEEFF",
+                product = null,
+            ),
         )
     }
 
@@ -74,5 +84,32 @@ class DeviceSharePayloadTest {
         assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&name=%0A&ip=192.168.1.5&mac=AABBCCDDEEFF"))
         assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&ip=192.168.1.5&mac=XYZ"))
         assertNull(DeviceSharePayloadCodec.parse("https://example.com/?v=1&ip=192.168.1.5&mac=AABBCCDDEEFF"))
+    }
+
+    @Test
+    fun `parse rejects leading zero ipv4 octets`() {
+        // 0172 按八进制读是 122，校验与下游理解不一致必须拒绝
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&ip=0172.20.0.1&mac=AABBCCDDEEFF"))
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&ip=010.0.0.1&mac=AABBCCDDEEFF"))
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&ip=192.168.001.001&mac=AABBCCDDEEFF"))
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&ip=192.168.1.256&mac=AABBCCDDEEFF"))
+    }
+
+    @Test
+    fun `parse rejects malformed local hostnames`() {
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&ip=-lamp.local&mac=AABBCCDDEEFF"))
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&ip=lamp-.local&mac=AABBCCDDEEFF"))
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&ip=.local&mac=AABBCCDDEEFF"))
+        val longLabel = "a".repeat(64)
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&ip=$longLabel.local&mac=AABBCCDDEEFF"))
+    }
+
+    @Test
+    fun `parse rejects raw control characters and bad utf8 escapes`() {
+        assertNull(DeviceSharePayloadCodec.parse("\nlumii://add?v=1&ip=192.168.1.5&mac=AABBCCDDEEFF"))
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&name=%F0%28%8C%28&ip=192.168.1.5&mac=AABBCCDDEEFF"))
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&name=%C0%AF&ip=192.168.1.5&mac=AABBCCDDEEFF"))
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&name=%00&ip=192.168.1.5&mac=AABBCCDDEEFF"))
+        assertNull(DeviceSharePayloadCodec.parse("lumii://add?v=1&name=%7F&ip=192.168.1.5&mac=AABBCCDDEEFF"))
     }
 }

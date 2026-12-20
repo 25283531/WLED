@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
@@ -37,11 +38,36 @@ fun QrScanner(
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val delivered = remember { AtomicBoolean(false) }
+    val disposed = remember { AtomicBoolean(false) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val cameraProvider = remember { AtomicReference<ProcessCameraProvider?>(null) }
+    val boundPreview = remember { AtomicReference<Preview?>(null) }
+    val boundAnalysis = remember { AtomicReference<ImageAnalysis?>(null) }
+
+    // 幂等清理：先立 disposed 旗，再清 analyzer、只解绑本组件的
+    // use case（不用 unbindAll，免得误伤进程里其它 CameraX 使用方）。
+    val cleanup = remember {
+        {
+            disposed.set(true)
+            val analysis = boundAnalysis.getAndSet(null)
+            analysis?.clearAnalyzer()
+            val preview = boundPreview.getAndSet(null)
+            runCatching {
+                val provider = cameraProvider.get()
+                if (provider != null && preview != null && analysis != null) {
+                    provider.unbind(preview, analysis)
+                } else if (provider != null && preview != null) {
+                    provider.unbind(preview)
+                } else if (provider != null && analysis != null) {
+                    provider.unbind(analysis)
+                }
+            }
+            analysisExecutor.shutdown()
+        }
+    }
 
     DisposableEffect(Unit) {
-        onDispose { analysisExecutor.shutdown() }
+        onDispose { cleanup() }
     }
 
     AndroidView(
@@ -53,7 +79,10 @@ fun QrScanner(
             val providerFuture = ProcessCameraProvider.getInstance(viewContext)
             providerFuture.addListener(
                 {
+                    // 初始化是异步的：页面可能已退出，退出后绝不能再绑相机
+                    if (disposed.get()) return@addListener
                     val provider = runCatching { providerFuture.get() }.getOrNull() ?: return@addListener
+                    if (disposed.get()) return@addListener
                     cameraProvider.set(provider)
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = previewView.surfaceProvider
@@ -63,15 +92,21 @@ fun QrScanner(
                         .build()
                         .also { useCase ->
                             useCase.setAnalyzer(analysisExecutor) { imageProxy ->
-                                val text = decodeQr(imageProxy)
-                                imageProxy.close()
-                                if (text != null && delivered.compareAndSet(false, true)) {
+                                val text = try {
+                                    decodeQr(imageProxy)
+                                } finally {
+                                    imageProxy.close()
+                                }
+                                if (text != null && !disposed.get() &&
+                                    delivered.compareAndSet(false, true)
+                                ) {
                                     ContextCompat.getMainExecutor(viewContext).execute { onScanned(text) }
                                 }
                             }
                         }
+                    boundPreview.set(preview)
+                    boundAnalysis.set(analysis)
                     runCatching {
-                        provider.unbindAll()
                         provider.bindToLifecycle(
                             lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA,
@@ -79,15 +114,14 @@ fun QrScanner(
                             analysis,
                         )
                     }
+                    // 绑定期间若已退出，立即解绑自己刚绑的 use case
+                    if (disposed.get()) cleanup()
                 },
                 ContextCompat.getMainExecutor(viewContext),
             )
             previewView
         },
-        onRelease = {
-            // 只解绑已拿到的 provider，不在主线程阻塞等初始化
-            runCatching { cameraProvider.get()?.unbindAll() }
-        },
+        onRelease = { cleanup() },
     )
 }
 
@@ -118,7 +152,13 @@ private fun decodeQr(imageProxy: ImageProxy): String? {
     val source = PlanarYUVLuminanceSource(data, width, height, 0, 0, width, height, false)
     val bitmap = BinaryBitmap(HybridBinarizer(source))
     val reader = MultiFormatReader().apply {
-        setHints(mapOf(DecodeHintType.TRY_HARDER to true))
+        setHints(
+            mapOf(
+                DecodeHintType.TRY_HARDER to true,
+                // 分享码只有 QR 一种格式，限定后不误读条形码、也更快
+                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+            ),
+        )
     }
     return runCatching { reader.decodeWithState(bitmap).text }.getOrNull()
 }

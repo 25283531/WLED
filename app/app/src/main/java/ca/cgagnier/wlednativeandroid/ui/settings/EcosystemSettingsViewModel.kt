@@ -103,9 +103,20 @@ class EcosystemSettingsViewModel(
     fun load(address: String, force: Boolean = false) {
         if (!force && _uiState.value.address == address && !_uiState.value.loadFailed) return
         loadJob?.cancel()
-        _uiState.update { it.copy(address = address, loading = true, loadFailed = false) }
+        // 切设备先整表重置：上一台的开关/名称/保存结果不能串到下一台，
+        // 尤其 Alexa 为 true 时下一台没读回字段会误显开启。
+        val switchingDevice = _uiState.value.address != address
+        _uiState.update {
+            if (switchingDevice) {
+                UiState(address = address, loading = true)
+            } else {
+                it.copy(address = address, loading = true, loadFailed = false)
+            }
+        }
         loadJob = viewModelScope.launch {
             val config = runCatching { deviceApiFactory.create(address).getConfig().body }.getOrNull()
+            // 迟到的旧设备结果不许写进新设备的状态
+            if (_uiState.value.address != address) return@launch
             _uiState.update { current ->
                 current.copy(loading = false, loadFailed = config == null)
                     .withMqttHue(config)
@@ -133,13 +144,18 @@ class EcosystemSettingsViewModel(
         )
     }
 
-    /** 把读回的 Alexa / ESP-NOW / NTP 配置并入状态；读不到的字段保留界面现值。 */
+    /**
+     * 把读回的 Alexa / ESP-NOW / NTP 配置并入状态。
+     * Alexa 特殊：成功读回配置但缺 voiceAssistant 字段时按关闭处理
+     * （默认关的产品决定），不能沿用界面旧值；只有整份配置读失败
+     * （config 为 null）时才保留现值，避免网络抖动把开关打回。
+     */
     private fun UiState.withAlexaEspNowNtp(config: WledConfig?): UiState {
         val alexa = config?.interfaces?.voiceAssistant
         val ntp = config?.interfaces?.ntp
         return copy(
-            alexaEnabled = alexa?.enabled ?: alexaEnabled,
-            alexaName = config?.id?.alexaName ?: alexaName,
+            alexaEnabled = if (config == null) alexaEnabled else alexa?.enabled ?: false,
+            alexaName = if (config == null) alexaName else config.id?.alexaName ?: "",
             espNowEnabled = config?.nw?.espnow ?: espNowEnabled,
             ntpEnabled = ntp?.enabled ?: ntpEnabled,
             ntpHost = ntp?.host ?: ntpHost,

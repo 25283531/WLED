@@ -61,8 +61,6 @@ class DeviceAddViewModel(
     private var findDeviceJob: Job? = null
     private var scanUiJob: Job? = null
     private var activeLampAddress: String? = null
-    private var usingManualAddress = false
-    private var expectedMacAddress: String? = null
     private var provisionAfterReconnect = false
 
     init {
@@ -182,8 +180,6 @@ class DeviceAddViewModel(
     }
 
     fun showManualForm() {
-        usingManualAddress = true
-        expectedMacAddress = null
         bleClient.stopScan()
         bleClient.disconnect()
         state = state.copy(step = DeviceAddStep.ManualForm(), bleScanning = false, errorRes = null)
@@ -211,11 +207,11 @@ class DeviceAddViewModel(
             state = state.copy(errorRes = R.string.qr_invalid, qrScanAttempt = state.qrScanAttempt + 1)
             return
         }
-        usingManualAddress = true
-        expectedMacAddress = payload.macAddress
         state = state.copy(address = payload.address, errorRes = null)
+        // 期望 MAC 只随本次流程以参数传递，不存成员变量：
+        // 存成员会在取消/切流程时串到下一次手动或配网添加上。
         findDeviceJob = viewModelScope.launch(Dispatchers.IO) {
-            findDevice(payload.address)
+            findDevice(payload.address, expectedMacAddress = payload.macAddress, manualAddress = true)
         }
     }
 
@@ -224,8 +220,6 @@ class DeviceAddViewModel(
     }
 
     fun submitManualAddress() {
-        usingManualAddress = true
-        expectedMacAddress = null
         findDeviceJob = viewModelScope.launch(Dispatchers.IO) {
             when (val validationResult = addressValidator.validate(state.address)) {
                 is AddressValidationResult.Invalid -> {
@@ -236,7 +230,7 @@ class DeviceAddViewModel(
                     state = state.copy(step = DeviceAddStep.ManualForm(addressError = errorResId))
                 }
 
-                is AddressValidationResult.Valid -> findDevice(validationResult.sanitizedAddress)
+                is AddressValidationResult.Valid -> findDevice(validationResult.sanitizedAddress, manualAddress = true)
             }
         }
     }
@@ -279,11 +273,10 @@ class DeviceAddViewModel(
 
     override fun onLampAddress(ipAddress: String) {
         if (findDeviceJob?.isActive == true) return
-        usingManualAddress = false
         bleClient.disconnect()
         state = state.copy(step = DeviceAddStep.Provisioning(ProvisioningPhase.AddingDevice))
         findDeviceJob = viewModelScope.launch(Dispatchers.IO) {
-            findDevice(ipAddress)
+            findDevice(ipAddress, manualAddress = false)
         }
     }
 
@@ -316,7 +309,11 @@ class DeviceAddViewModel(
         )
     }
 
-    private suspend fun findDevice(sanitizedAddress: String) {
+    private suspend fun findDevice(
+        sanitizedAddress: String,
+        expectedMacAddress: String? = null,
+        manualAddress: Boolean,
+    ) {
         if (state.step !is DeviceAddStep.Success) {
             state = state.copy(
                 step = if (state.step is DeviceAddStep.ManualForm || state.step is DeviceAddStep.QrScan) {
@@ -326,14 +323,16 @@ class DeviceAddViewModel(
                 },
             )
         }
-        val maxAttempts = if (usingManualAddress) MANUAL_CONTACT_ATTEMPTS else PROVISIONING_CONTACT_ATTEMPTS
+        val maxAttempts = if (manualAddress) MANUAL_CONTACT_ATTEMPTS else PROVISIONING_CONTACT_ATTEMPTS
         var lastError: Exception? = null
         for (attempt in 1..maxAttempts) {
             state = state.copy(addAttempt = attempt, addMaxAttempts = maxAttempts)
             try {
-                val expectedMac = expectedMacAddress
-                val newDevice = if (expectedMac != null) {
-                    deviceFirstContactService.fetchAndUpsertDeviceExpectingMac(sanitizedAddress, expectedMac)
+                val newDevice = if (expectedMacAddress != null) {
+                    deviceFirstContactService.fetchAndUpsertDeviceExpectingMac(
+                        sanitizedAddress,
+                        expectedMacAddress,
+                    )
                 } else {
                     deviceFirstContactService.fetchAndUpsertDevice(sanitizedAddress)
                 }
@@ -356,7 +355,7 @@ class DeviceAddViewModel(
             if (!currentCoroutineContext().isActive) return
             val errorRes = addDeviceErrorRes(e)
             state = state.copy(
-                step = if (usingManualAddress) {
+                step = if (manualAddress) {
                     DeviceAddStep.ManualForm(addressError = errorRes)
                 } else {
                     DeviceAddStep.WifiSetup(state.step.lampNameOr("LumiIsle"))
@@ -371,7 +370,6 @@ class DeviceAddViewModel(
     /** Manual add must always have an exit: cancel the in-flight contact
      * attempts and return to the form instead of spinning indefinitely. */
     fun cancelAdding() {
-        expectedMacAddress = null
         findDeviceJob?.cancel()
         findDeviceJob = null
         state = state.copy(
@@ -411,8 +409,6 @@ class DeviceAddViewModel(
         bleClient.disconnect()
         bleClient.clearListener()
         activeLampAddress = null
-        usingManualAddress = false
-        expectedMacAddress = null
         provisionAfterReconnect = false
         state = DeviceAddState()
     }

@@ -168,10 +168,12 @@ fun DeviceAdd(
                     DeviceAddStep.BluetoothScan -> BluetoothScanStep(
                         state = state,
                         viewModel = viewModel,
-                        onRescan = requestBluetoothScan,
-                        onTurnOnBluetooth = requestEnableBluetooth,
-                        onScanQr = requestQrScan,
-                        onDismissRequest = dismissRequest,
+                        actions = BluetoothScanActions(
+                            onRescan = requestBluetoothScan,
+                            onTurnOnBluetooth = requestEnableBluetooth,
+                            onScanQr = requestQrScan,
+                            onDismissRequest = dismissRequest,
+                        ),
                     )
 
                     DeviceAddStep.QrScan -> QrScanStep(
@@ -231,14 +233,19 @@ fun DeviceAdd(
     }
 }
 
+// 回调打包成一个参数对象，避免 BluetoothScanStep 参数数触发 detekt 上限
+private data class BluetoothScanActions(
+    val onRescan: () -> Unit,
+    val onTurnOnBluetooth: () -> Unit,
+    val onScanQr: () -> Unit,
+    val onDismissRequest: () -> Unit,
+)
+
 @Composable
 private fun BluetoothScanStep(
     state: DeviceAddState,
     viewModel: DeviceAddViewModel,
-    onRescan: () -> Unit,
-    onTurnOnBluetooth: () -> Unit,
-    onScanQr: () -> Unit,
-    onDismissRequest: () -> Unit,
+    actions: BluetoothScanActions,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -259,14 +266,14 @@ private fun BluetoothScanStep(
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onRescan) {
+        TextButton(onClick = actions.onRescan) {
             Text(stringResource(R.string.ble_rescan))
         }
     }
 
     if (state.bluetoothOff) {
         Button(
-            onClick = onTurnOnBluetooth,
+            onClick = actions.onTurnOnBluetooth,
             modifier = Modifier.padding(top = 12.dp),
         ) {
             Text(stringResource(R.string.ble_turn_on_bluetooth))
@@ -287,7 +294,7 @@ private fun BluetoothScanStep(
     }
 
     Button(
-        onClick = onScanQr,
+        onClick = actions.onScanQr,
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 12.dp),
@@ -301,7 +308,7 @@ private fun BluetoothScanStep(
             .padding(top = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        TextButton(onClick = onDismissRequest) {
+        TextButton(onClick = actions.onDismissRequest) {
             Text(stringResource(R.string.cancel))
         }
         TextButton(onClick = viewModel::showManualForm) {
