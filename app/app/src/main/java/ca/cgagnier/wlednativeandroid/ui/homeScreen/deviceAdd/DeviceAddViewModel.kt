@@ -10,6 +10,7 @@ import ca.cgagnier.wlednativeandroid.R
 import ca.cgagnier.wlednativeandroid.domain.AddressValidationError
 import ca.cgagnier.wlednativeandroid.domain.AddressValidationResult
 import ca.cgagnier.wlednativeandroid.domain.AddressValidator
+import ca.cgagnier.wlednativeandroid.domain.DeviceSharePayloadCodec
 import ca.cgagnier.wlednativeandroid.service.DeviceFirstContactException
 import ca.cgagnier.wlednativeandroid.service.DeviceFirstContactService
 import ca.cgagnier.wlednativeandroid.service.provisioning.BleImprovClient
@@ -61,6 +62,7 @@ class DeviceAddViewModel(
     private var scanUiJob: Job? = null
     private var activeLampAddress: String? = null
     private var usingManualAddress = false
+    private var expectedMacAddress: String? = null
     private var provisionAfterReconnect = false
 
     init {
@@ -181,9 +183,40 @@ class DeviceAddViewModel(
 
     fun showManualForm() {
         usingManualAddress = true
+        expectedMacAddress = null
         bleClient.stopScan()
         bleClient.disconnect()
         state = state.copy(step = DeviceAddStep.ManualForm(), bleScanning = false, errorRes = null)
+    }
+
+    fun showQrScan() {
+        bleClient.stopScan()
+        bleClient.disconnect()
+        state = state.copy(step = DeviceAddStep.QrScan, bleScanning = false, errorRes = null)
+    }
+
+    fun onCameraPermissionDenied() {
+        state = state.copy(errorRes = R.string.qr_camera_permission_denied)
+    }
+
+    /**
+     * 扫码结果：先严格解析（格式/私网地址/MAC），再走与手动 IP 相同的
+     * 首次联系流程，但要求应答的灯 MAC 与码里一致——IP 可能已被 DHCP
+     * 分给另一台灯，宁可失败也不能加错。解析失败停留在扫码页可重扫。
+     */
+    fun onQrScanned(raw: String) {
+        if (state.step !is DeviceAddStep.QrScan) return
+        val payload = DeviceSharePayloadCodec.parse(raw)
+        if (payload == null) {
+            state = state.copy(errorRes = R.string.qr_invalid, qrScanAttempt = state.qrScanAttempt + 1)
+            return
+        }
+        usingManualAddress = true
+        expectedMacAddress = payload.macAddress
+        state = state.copy(address = payload.address, errorRes = null)
+        findDeviceJob = viewModelScope.launch(Dispatchers.IO) {
+            findDevice(payload.address)
+        }
     }
 
     fun setAddress(address: String) {
@@ -192,6 +225,7 @@ class DeviceAddViewModel(
 
     fun submitManualAddress() {
         usingManualAddress = true
+        expectedMacAddress = null
         findDeviceJob = viewModelScope.launch(Dispatchers.IO) {
             when (val validationResult = addressValidator.validate(state.address)) {
                 is AddressValidationResult.Invalid -> {
@@ -285,7 +319,7 @@ class DeviceAddViewModel(
     private suspend fun findDevice(sanitizedAddress: String) {
         if (state.step !is DeviceAddStep.Success) {
             state = state.copy(
-                step = if (state.step is DeviceAddStep.ManualForm) {
+                step = if (state.step is DeviceAddStep.ManualForm || state.step is DeviceAddStep.QrScan) {
                     DeviceAddStep.Adding
                 } else {
                     DeviceAddStep.Provisioning(ProvisioningPhase.AddingDevice)
@@ -297,7 +331,12 @@ class DeviceAddViewModel(
         for (attempt in 1..maxAttempts) {
             state = state.copy(addAttempt = attempt, addMaxAttempts = maxAttempts)
             try {
-                val newDevice = deviceFirstContactService.fetchAndUpsertDevice(sanitizedAddress)
+                val expectedMac = expectedMacAddress
+                val newDevice = if (expectedMac != null) {
+                    deviceFirstContactService.fetchAndUpsertDeviceExpectingMac(sanitizedAddress, expectedMac)
+                } else {
+                    deviceFirstContactService.fetchAndUpsertDevice(sanitizedAddress)
+                }
                 if (!currentCoroutineContext().isActive) return
                 state = state.copy(step = DeviceAddStep.Success(newDevice), errorRes = null)
                 return
@@ -306,6 +345,8 @@ class DeviceAddViewModel(
             } catch (e: Exception) {
                 lastError = e
                 Log.w(TAG, "First contact attempt $attempt/$maxAttempts failed", e)
+                // MAC 不符是确定性失败（IP 已分给别的灯），重试没有意义
+                if (e is DeviceFirstContactException.MacMismatch) break
                 if (attempt < maxAttempts) delay(CONTACT_RETRY_DELAY_MS)
             }
         }
@@ -330,6 +371,7 @@ class DeviceAddViewModel(
     /** Manual add must always have an exit: cancel the in-flight contact
      * attempts and return to the form instead of spinning indefinitely. */
     fun cancelAdding() {
+        expectedMacAddress = null
         findDeviceJob?.cancel()
         findDeviceJob = null
         state = state.copy(
@@ -344,6 +386,8 @@ class DeviceAddViewModel(
         is DeviceFirstContactException.HttpError -> R.string.add_device_error_http
 
         is DeviceFirstContactException.MissingMacAddress -> R.string.add_device_error_no_mac
+
+        is DeviceFirstContactException.MacMismatch -> R.string.qr_mac_mismatch
 
         is DeviceFirstContactException.RequestFailed -> {
             val msg = (e.cause?.message ?: e.message ?: "").lowercase()
@@ -368,6 +412,7 @@ class DeviceAddViewModel(
         bleClient.clearListener()
         activeLampAddress = null
         usingManualAddress = false
+        expectedMacAddress = null
         provisionAfterReconnect = false
         state = DeviceAddState()
     }

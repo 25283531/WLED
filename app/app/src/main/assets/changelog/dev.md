@@ -1,3 +1,8 @@
+### Share a lamp with family
+
+- Settings now shows the lamp IP address (tap to copy) and a share QR code; on a second phone, Add device can scan that code to add the same lamp. The code contains only the lamp name, IP, MAC and model — no passwords — and the scan checks the MAC so a reassigned IP cannot add the wrong lamp.
+- Alexa is now off by default on new lamps, and lamps that still had it on from the old default are switched off once when they update to firmware 0.1.137. Turning it back on in Settings sticks.
+
 - Provisioning light indicator (breathing blue, green success, red failure) and manual-IP first contact on a fresh connection. Firmware 0.1.112.
 - Twelve trending cylinder effects (111-122: firefly sync, petal snow, jellyfish, hoarfrost, opal sunbeam, champagne, paint pour, 360 tetris, storm lightning, dandelion, sound paint, wall wash) with previews and per-effect sliders. Firmware 0.1.110.
 - Multi-lamp audio source switching now writes the source to every online lamp (each with its own microphone type), so the other lamp no longer stays in microphone mode when switching to Bluetooth or passthrough; lamps that fail are named.

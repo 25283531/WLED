@@ -8,6 +8,9 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 扫码添加：只在用户点「扫码添加」时申请，取景帧只在本地解码不上传 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- 内录（AudioPlaybackCapture）仍要求 RECORD_AUDIO，与手机麦克风采集无关 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission

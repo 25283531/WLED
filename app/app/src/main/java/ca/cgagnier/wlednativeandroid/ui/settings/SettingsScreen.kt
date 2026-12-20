@@ -2,6 +2,8 @@ package ca.cgagnier.wlednativeandroid.ui.settings
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -70,6 +72,7 @@ import ca.cgagnier.wlednativeandroid.R
 import ca.cgagnier.wlednativeandroid.audio.AudioStreamService
 import ca.cgagnier.wlednativeandroid.audio.AudioTransportType
 import ca.cgagnier.wlednativeandroid.audio.BleAudioSyncSender
+import ca.cgagnier.wlednativeandroid.domain.DeviceSharePayloadCodec
 import ca.cgagnier.wlednativeandroid.model.wledapi.TimerEntry
 import ca.cgagnier.wlednativeandroid.ui.device.BootEffectEvent
 import ca.cgagnier.wlednativeandroid.ui.device.DeviceHomeViewModel
@@ -122,6 +125,7 @@ fun SettingsScreen(
     var showApSheet by remember { mutableStateOf(false) }
     var showTimeSheet by remember { mutableStateOf(false) }
     var showFactoryResetDialog by remember { mutableStateOf(false) }
+    var showShareQrDialog by remember { mutableStateOf(false) }
     // 设备改名走设备编辑页同一个 ViewModel，保证数据库与桌面小部件同步更新
     val deviceEditViewModel: DeviceEditViewModel = koinViewModel()
 
@@ -448,6 +452,35 @@ fun SettingsScreen(
         ).show()
     }
 
+    if (showShareQrDialog) {
+        val shareDevice = device
+        val payload = shareDevice?.let {
+            DeviceSharePayloadCodec.encode(
+                name = it.device.customName.takeIf { name -> name.isNotBlank() }
+                    ?: it.stateInfo?.info?.product?.takeIf { name -> name.isNotBlank() }
+                    ?: it.device.originalName,
+                address = it.device.address,
+                macAddress = it.device.macAddress,
+                product = it.stateInfo?.info?.product,
+            )
+        }
+        if (shareDevice != null && payload != null) {
+            DeviceShareQrDialog(
+                deviceName = shareDevice.device.customName.takeIf { it.isNotBlank() }
+                    ?: shareDevice.stateInfo?.info?.product?.takeIf { it.isNotBlank() }
+                    ?: shareDevice.device.originalName,
+                address = shareDevice.device.address,
+                payload = payload,
+                onDismissRequest = { showShareQrDialog = false },
+            )
+        } else {
+            LaunchedEffect(Unit) {
+                Toast.makeText(context, R.string.qr_share_unavailable, Toast.LENGTH_LONG).show()
+                showShareQrDialog = false
+            }
+        }
+    }
+
     // WiFi 已原生化：直接读设备的扫描结果与配置，不再跳系统浏览器
     val wifiTarget = device
     if (showWifiPage && wifiTarget != null) {
@@ -632,6 +665,27 @@ fun SettingsScreen(
                         ?: device?.device?.originalName?.takeIf { it.isNotBlank() }
                         ?: "—",
                     onClick = {},
+                )
+                SettingsRow(
+                    glyph = Glyph.Wifi,
+                    iconTint = IsleColors.Cyan,
+                    label = stringResource(R.string.isle_device_ip),
+                    value = device?.device?.address?.takeIf { it.isNotBlank() } ?: "—",
+                    onClick = {
+                        val address = device?.device?.address?.takeIf { it.isNotBlank() }
+                        if (address != null) {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("device-ip", address))
+                            Toast.makeText(context, R.string.isle_ip_copied, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+                SettingsRow(
+                    glyph = Glyph.Sparkle,
+                    iconTint = IsleColors.Violet,
+                    label = stringResource(R.string.isle_share_qr),
+                    value = stringResource(R.string.isle_share_qr_value),
+                    onClick = { showShareQrDialog = true },
                 )
                 SettingsRow(
                     glyph = Glyph.Power,

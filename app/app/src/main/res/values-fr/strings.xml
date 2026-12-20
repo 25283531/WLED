@@ -625,4 +625,15 @@
     <string name="isle_audio_device_running">en cours</string>
     <string name="isle_audio_device_not_running">arrêté</string>
     <string name="isle_custom_color">Couleur personnalisée (spectre complet)</string>
+    <string name="isle_device_ip">Adresse IP de l’appareil</string>
+    <string name="isle_ip_copied">Adresse IP copiée</string>
+    <string name="isle_share_qr">Partager en famille (QR code)</string>
+    <string name="isle_share_qr_value">Scanner pour ajouter</string>
+    <string name="isle_share_qr_hint">Sur l’autre téléphone, ouvrez « Ajouter un appareil » et scannez ce code. Il ne contient que le nom, l’IP et le modèle de la lampe — aucun mot de passe. Les deux téléphones doivent être sur le même Wi-Fi.</string>
+    <string name="qr_scan_add">Scanner un QR code</string>
+    <string name="qr_scan_hint">Pointez l’appareil photo vers le QR code affiché sur l’autre téléphone.</string>
+    <string name="qr_invalid">Ce n’est pas un code de partage de lampe. Scannez le code affiché dans les réglages de l’autre téléphone.</string>
+    <string name="qr_mac_mismatch">Cette IP appartient maintenant à une autre lampe. Demandez à l’autre téléphone d’afficher un nouveau QR code, puis rescannez.</string>
+    <string name="qr_camera_permission_denied">L’autorisation de l’appareil photo est requise pour scanner. Vous pouvez aussi saisir l’IP manuellement.</string>
+    <string name="qr_share_unavailable">Cette lampe ne peut pas encore être partagée par QR code. Vérifiez qu’elle est connectée au Wi-Fi de la maison.</string>
 </resources>

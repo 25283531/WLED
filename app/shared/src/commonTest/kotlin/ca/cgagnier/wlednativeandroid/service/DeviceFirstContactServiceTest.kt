@@ -225,6 +225,34 @@ class DeviceFirstContactServiceTest {
     }
 
     @Test
+    fun fetchAndUpsertDeviceExpectingMacThrowsMacMismatchAndSavesNothing() = runTest {
+        val engine = respondingWith(infoJson(name = "Other Lamp", mac = "aabbccddeeff"))
+        val service = makeService(engine)
+
+        val error = assertFailsWith<DeviceFirstContactException.MacMismatch> {
+            service.fetchAndUpsertDeviceExpectingMac("192.168.1.50", expectedMacAddress = "001122334455")
+        }
+
+        assertEquals("001122334455", error.expectedMacAddress)
+        assertEquals("aabbccddeeff", error.actualMacAddress)
+        assertNull(deviceRepository.findDeviceByMacAddress("aabbccddeeff"))
+        assertTrue(updatedCallbackDevices.isEmpty())
+    }
+
+    @Test
+    fun fetchAndUpsertDeviceExpectingMacAcceptsCaseAndSeparatorDifferences() = runTest {
+        val engine = respondingWith(infoJson(name = "Kitchen", mac = "aabbccddeeff"))
+        val service = makeService(engine)
+
+        val created = service.fetchAndUpsertDeviceExpectingMac(
+            "192.168.1.50",
+            expectedMacAddress = "AA:BB:CC:DD:EE:FF",
+        )
+
+        assertEquals("aabbccddeeff", created.macAddress)
+    }
+
+    @Test
     fun fetchAndUpsertDeviceThrowsHttpErrorOnNonSuccessStatus() = runTest {
         val engine = respondingWith("Server error", status = HttpStatusCode.InternalServerError)
         val service = makeService(engine)

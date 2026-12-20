@@ -32,6 +32,13 @@ sealed class DeviceFirstContactException(message: String, cause: Throwable? = nu
 
     class RequestFailed(val address: String, cause: Throwable) :
         DeviceFirstContactException("Request to device at $address failed: ${cause.message}", cause)
+
+    /** The address answered, but it is a different lamp than the one the
+     * QR code described (its IP was reassigned). Nothing was saved. */
+    class MacMismatch(val address: String, val expectedMacAddress: String, val actualMacAddress: String) :
+        DeviceFirstContactException(
+            "Device at $address has MAC $actualMacAddress, expected $expectedMacAddress",
+        )
 }
 
 /**
@@ -60,7 +67,28 @@ class DeviceFirstContactService(
      * @throws DeviceFirstContactException if device info cannot be fetched or lacks a MAC address.
      */
     @Throws(DeviceFirstContactException::class, CancellationException::class)
-    suspend fun fetchAndUpsertDevice(rawAddress: String, timeoutSeconds: Long = FIRST_CONTACT_TIMEOUT_SECONDS): Device {
+    suspend fun fetchAndUpsertDevice(rawAddress: String, timeoutSeconds: Long = FIRST_CONTACT_TIMEOUT_SECONDS): Device =
+        fetchAndUpsertDevice(rawAddress, timeoutSeconds, expectedMacAddress = null)
+
+    /**
+     * QR-code add path: like [fetchAndUpsertDevice], but the lamp that
+     * answers must be the one the code described. A QR code carries the
+     * IP at share time; DHCP may have given that IP to another lamp
+     * since, and silently adding the wrong lamp would be worse than
+     * failing. The check runs before any database write.
+     */
+    @Throws(DeviceFirstContactException::class, CancellationException::class)
+    suspend fun fetchAndUpsertDeviceExpectingMac(
+        rawAddress: String,
+        expectedMacAddress: String,
+        timeoutSeconds: Long = FIRST_CONTACT_TIMEOUT_SECONDS,
+    ): Device = fetchAndUpsertDevice(rawAddress, timeoutSeconds, expectedMacAddress)
+
+    private suspend fun fetchAndUpsertDevice(
+        rawAddress: String,
+        timeoutSeconds: Long,
+        expectedMacAddress: String?,
+    ): Device {
         val cleanAddress = rawAddress.sanitizeAddress()
         logger.d { "Trying to contact device at: $cleanAddress" }
         val info = fetchDeviceInfo(cleanAddress, timeoutSeconds)
@@ -69,6 +97,10 @@ class DeviceFirstContactService(
         if (macAddress.isNullOrEmpty()) {
             logger.e { "Could not retrieve MAC address for device at $cleanAddress. Response: $info" }
             throw DeviceFirstContactException.MissingMacAddress(cleanAddress)
+        }
+        if (expectedMacAddress != null && !macAddressesEqual(macAddress, expectedMacAddress)) {
+            logger.e { "MAC mismatch at $cleanAddress: expected $expectedMacAddress, got $macAddress" }
+            throw DeviceFirstContactException.MacMismatch(cleanAddress, expectedMacAddress, macAddress)
         }
 
         val existingDevice = repository.findDeviceByMacAddress(macAddress)
@@ -226,4 +258,10 @@ class DeviceFirstContactService(
         }
         return info
     }
+
+    private fun macAddressesEqual(first: String, second: String): Boolean =
+        normalizeMacAddress(first) == normalizeMacAddress(second)
+
+    private fun normalizeMacAddress(macAddress: String): String =
+        macAddress.filter { it.isLetterOrDigit() }.uppercase()
 }

@@ -623,4 +623,15 @@
     <string name="isle_audio_device_running">运行中</string>
     <string name="isle_audio_device_not_running">未运行</string>
     <string name="isle_custom_color">自定义颜色（全色域）</string>
+    <string name="isle_device_ip">设备 IP 地址</string>
+    <string name="isle_ip_copied">IP 地址已复制</string>
+    <string name="isle_share_qr">分享给家人（二维码）</string>
+    <string name="isle_share_qr_value">扫码添加</string>
+    <string name="isle_share_qr_hint">在另一台手机上打开「添加设备」扫这个码即可。码里只有灯具名称、IP 和型号，不含任何密码。两台手机需连同一个 Wi-Fi。</string>
+    <string name="qr_scan_add">扫码添加</string>
+    <string name="qr_scan_hint">把相机对准另一台手机上显示的分享二维码。</string>
+    <string name="qr_invalid">这不是灯具分享码。请扫描另一台手机在设置里显示的二维码。</string>
+    <string name="qr_mac_mismatch">这个 IP 现在属于另一台灯。请让另一台手机重新显示二维码后再扫。</string>
+    <string name="qr_camera_permission_denied">扫码需要相机权限。也可以手动输入 IP 添加。</string>
+    <string name="qr_share_unavailable">这台灯暂时无法用二维码分享。请确认它已连上家里 Wi-Fi 后再试。</string>
 </resources>
