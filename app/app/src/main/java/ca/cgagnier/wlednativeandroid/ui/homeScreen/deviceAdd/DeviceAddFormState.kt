@@ -18,8 +18,6 @@ data class DeviceAddState(
     @param:StringRes val errorRes: Int? = null,
     val addAttempt: Int = 0,
     val addMaxAttempts: Int = 0,
-    /** 扫码失败次数：变化时重建取景组件，允许对着正确的码重扫。 */
-    val qrScanAttempt: Int = 0,
 )
 
 sealed class DeviceAddStep {
@@ -27,7 +25,6 @@ sealed class DeviceAddStep {
     data class WifiSetup(val lampName: String) : DeviceAddStep()
     data class Provisioning(val phase: ProvisioningPhase) : DeviceAddStep()
     data class ManualForm(@param:StringRes val addressError: Int? = null) : DeviceAddStep()
-    data object QrScan : DeviceAddStep()
     data object Adding : DeviceAddStep()
     data class Success(val device: Device) : DeviceAddStep()
 }

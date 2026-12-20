@@ -627,13 +627,4 @@
     <string name="isle_custom_color">Custom color (full spectrum)</string>
     <string name="isle_device_ip">Device IP address</string>
     <string name="isle_ip_copied">IP address copied</string>
-    <string name="isle_share_qr">Share with family (QR code)</string>
-    <string name="isle_share_qr_value">Scan to add</string>
-    <string name="isle_share_qr_hint">On the other phone, open Add device and scan this code. The code only contains the lamp name, IP and model — no passwords. Both phones must be on the same Wi-Fi.</string>
-    <string name="qr_scan_add">Scan QR code to add</string>
-    <string name="qr_scan_hint">Point the camera at the share QR code shown on the other phone.</string>
-    <string name="qr_invalid">That is not a lamp share code. Scan the code from Settings on the other phone.</string>
-    <string name="qr_mac_mismatch">That IP now belongs to a different lamp. Ask the other phone to show a fresh QR code and scan again.</string>
-    <string name="qr_camera_permission_denied">Camera permission is required to scan a QR code. You can still enter the IP manually.</string>
-    <string name="qr_share_unavailable">This lamp cannot be shared by QR code yet. Make sure it is connected to your home Wi-Fi, then try again.</string>
 </resources>

@@ -41,8 +41,6 @@ spotless = "8.10.4"
 mockk = "1.14.11"
 skie = "0.10.16"
 screenshot = "0.0.1-alpha17"
-cameraX = "1.4.1"
-zxingCore = "3.5.3"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
@@ -117,11 +115,6 @@ androidx-glance-material3 = { group = "androidx.glance", name = "glance-material
 androidx-glance-preview = { group = "androidx.glance", name = "glance-preview", version.ref = "glance" }
 
 material = { module = "com.google.android.material:material", version.ref = "material" }
-# 二维码分享：ZXing core 生成+解码（纯 Java，无 Play 服务依赖）；CameraX 取景扫码
-zxing-core = { module = "com.google.zxing:core", version.ref = "zxingCore" }
-androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "cameraX" }
-androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "cameraX" }
-androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "cameraX" }
 
 # TODO: Manually import the icons instead of importing this.
 compose-material-icons = { group = "androidx.compose.material", name = "material-icons-core" }

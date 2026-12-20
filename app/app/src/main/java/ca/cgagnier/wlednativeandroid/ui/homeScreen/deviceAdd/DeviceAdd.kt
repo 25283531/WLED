@@ -1,9 +1,7 @@
 package ca.cgagnier.wlednativeandroid.ui.homeScreen.deviceAdd
 
-import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
-import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -31,7 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -44,7 +41,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.core.content.ContextCompat
 import ca.cgagnier.wlednativeandroid.R
 import ca.cgagnier.wlednativeandroid.service.provisioning.BleImprovClient
 import ca.cgagnier.wlednativeandroid.service.provisioning.BleProvisioningDevice
@@ -95,22 +91,6 @@ fun DeviceAdd(
             !BleImprovClient.isEnabled(context) -> viewModel.onBluetoothOff()
 
             else -> viewModel.startBluetoothScan()
-        }
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) viewModel.showQrScan() else viewModel.onCameraPermissionDenied()
-    }
-
-    val requestQrScan = {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            viewModel.showQrScan()
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -168,18 +148,8 @@ fun DeviceAdd(
                     DeviceAddStep.BluetoothScan -> BluetoothScanStep(
                         state = state,
                         viewModel = viewModel,
-                        actions = BluetoothScanActions(
-                            onRescan = requestBluetoothScan,
-                            onTurnOnBluetooth = requestEnableBluetooth,
-                            onScanQr = requestQrScan,
-                            onDismissRequest = dismissRequest,
-                        ),
-                    )
-
-                    DeviceAddStep.QrScan -> QrScanStep(
-                        state = state,
-                        viewModel = viewModel,
-                        onBackToBluetoothScan = requestBluetoothScan,
+                        onRescan = requestBluetoothScan,
+                        onTurnOnBluetooth = requestEnableBluetooth,
                         onDismissRequest = dismissRequest,
                     )
 
@@ -233,19 +203,13 @@ fun DeviceAdd(
     }
 }
 
-// 回调打包成一个参数对象，避免 BluetoothScanStep 参数数触发 detekt 上限
-private data class BluetoothScanActions(
-    val onRescan: () -> Unit,
-    val onTurnOnBluetooth: () -> Unit,
-    val onScanQr: () -> Unit,
-    val onDismissRequest: () -> Unit,
-)
-
 @Composable
 private fun BluetoothScanStep(
     state: DeviceAddState,
     viewModel: DeviceAddViewModel,
-    actions: BluetoothScanActions,
+    onRescan: () -> Unit,
+    onTurnOnBluetooth: () -> Unit,
+    onDismissRequest: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -266,14 +230,14 @@ private fun BluetoothScanStep(
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = actions.onRescan) {
+        TextButton(onClick = onRescan) {
             Text(stringResource(R.string.ble_rescan))
         }
     }
 
     if (state.bluetoothOff) {
         Button(
-            onClick = actions.onTurnOnBluetooth,
+            onClick = onTurnOnBluetooth,
             modifier = Modifier.padding(top = 12.dp),
         ) {
             Text(stringResource(R.string.ble_turn_on_bluetooth))
@@ -293,56 +257,14 @@ private fun BluetoothScanStep(
         }
     }
 
-    Button(
-        onClick = actions.onScanQr,
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 12.dp),
-    ) {
-        Text(stringResource(R.string.qr_scan_add))
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        TextButton(onClick = actions.onDismissRequest) {
-            Text(stringResource(R.string.cancel))
-        }
-        TextButton(onClick = viewModel::showManualForm) {
-            Text(stringResource(R.string.ble_enter_ip))
-        }
-    }
-}
-
-@Composable
-private fun QrScanStep(
-    state: DeviceAddState,
-    viewModel: DeviceAddViewModel,
-    onBackToBluetoothScan: () -> Unit,
-    onDismissRequest: () -> Unit,
-) {
-    Text(
-        text = stringResource(R.string.qr_scan_hint),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(bottom = 12.dp),
-    )
-    // 扫到无效码后 attempt 变化，重建取景以便重扫
-    key(state.qrScanAttempt) {
-        QrScanner(onScanned = viewModel::onQrScanned)
-    }
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
     ) {
         TextButton(onClick = onDismissRequest) {
             Text(stringResource(R.string.cancel))
-        }
-        TextButton(onClick = onBackToBluetoothScan) {
-            Text(stringResource(R.string.ble_bluetooth))
         }
         TextButton(onClick = viewModel::showManualForm) {
             Text(stringResource(R.string.ble_enter_ip))

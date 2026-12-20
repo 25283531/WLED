@@ -1,6 +1,6 @@
-### Share a lamp with family
+### Lamp IP address and Alexa default
 
-- Settings now shows the lamp IP address (tap to copy) and a share QR code; on a second phone, Add device can scan that code to add the same lamp. The code contains only the lamp name, IP, MAC and model — no passwords — and the scan checks the MAC so a reassigned IP cannot add the wrong lamp.
+- Settings now shows the lamp IP address (tap to copy). To add the same lamp on a second phone, enter that IP address in Add device on the other phone; both phones must be on the same Wi-Fi.
 - Alexa is now off by default on new lamps, and lamps that still had it on from the old default are switched off once when they update to firmware 0.1.137. Turning it back on in Settings sticks.
 
 - Provisioning light indicator (breathing blue, green success, red failure) and manual-IP first contact on a fresh connection. Firmware 0.1.112.

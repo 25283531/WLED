@@ -627,13 +627,4 @@
     <string name="isle_custom_color">Eigene Farbe (Vollspektrum)</string>
     <string name="isle_device_ip">IP-Adresse des Geräts</string>
     <string name="isle_ip_copied">IP-Adresse kopiert</string>
-    <string name="isle_share_qr">Mit Familie teilen (QR-Code)</string>
-    <string name="isle_share_qr_value">Scannen zum Hinzufügen</string>
-    <string name="isle_share_qr_hint">Öffne auf dem anderen Handy „Gerät hinzufügen“ und scanne diesen Code. Er enthält nur Name, IP und Modell der Lampe — keine Passwörter. Beide Handys müssen im selben WLAN sein.</string>
-    <string name="qr_scan_add">QR-Code scannen</string>
-    <string name="qr_scan_hint">Richte die Kamera auf den QR-Code auf dem anderen Handy.</string>
-    <string name="qr_invalid">Das ist kein Lampen-Freigabecode. Scanne den Code aus den Einstellungen des anderen Handys.</string>
-    <string name="qr_mac_mismatch">Diese IP gehört jetzt zu einer anderen Lampe. Lass das andere Handy einen neuen QR-Code zeigen und scanne erneut.</string>
-    <string name="qr_camera_permission_denied">Zum Scannen ist die Kameraberechtigung nötig. Du kannst die IP auch manuell eingeben.</string>
-    <string name="qr_share_unavailable">Diese Lampe kann noch nicht per QR-Code geteilt werden. Stelle sicher, dass sie mit dem Heim-WLAN verbunden ist.</string>
 </resources>
