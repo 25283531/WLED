@@ -306,9 +306,9 @@ static String dmxProcessor(const String& var)
 static String msgProcessor(const String& var)
 {
   if (var == "MSG") {
-    String messageBody = messageHead;
+    String messageBody = htmlEscape(messageHead);
     messageBody += F("</h2>");
-    messageBody += messageSub;
+    messageBody += htmlEscape(messageSub);
     uint32_t optt = optionType;
 
     if (optt < 60) //redirect to settings after optionType seconds
@@ -469,7 +469,9 @@ static void createEditHandler() {
         }
         if (!first) response->write(',');
         first = false;
-        response->printf_P(PSTR("{\"name\":\"%s\",\"type\":\"file\",\"size\":%u}"), name.c_str(), rootfile.size());
+        response->print(F("{\"name\":\""));
+        printEscapedString(*response, name.c_str());
+        response->printf_P(PSTR("\",\"type\":\"file\",\"size\":%u}"), rootfile.size());
         rootfile = rootdir.openNextFile();
       }
       rootfile.close();

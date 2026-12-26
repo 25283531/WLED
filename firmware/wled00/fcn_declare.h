@@ -453,6 +453,8 @@ bool updateVal(const char* req, const char* key, byte &val, byte minv=0, byte ma
 size_t printSetFormCheckbox(Print& settingsScript, const char* key, int val);
 size_t printSetFormValue(Print& settingsScript, const char* key, int val);
 size_t printSetFormValue(Print& settingsScript, const char* key, const char* val);
+size_t printEscapedString(Print& out, const char* str); // contents of a double-quoted JS/JSON string literal
+String htmlEscape(const String& input); // returns an escaped HTML String
 size_t printSetFormIndex(Print& settingsScript, const char* key, int index);
 size_t printSetClassElementHTML(Print& settingsScript, const char* key, const int index, const char* val);
 void getWLEDhostname(char* hostname, size_t maxLen, bool preferMDNS=false); // maxLen = hostname buffer size including \0; if preferMDNSname=true, use mdns name (sanitized)
