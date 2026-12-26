@@ -338,6 +338,10 @@ static String msgProcessor(const String& var)
 
 
 static void handleUpload(AsyncWebServerRequest *request, const String& filename, size_t index, uint8_t *data, size_t len, bool isFinal) {
+  if (filename.indexOf(FPSTR(s_wsec)) >= 0) { // never overwrite secrets (passwords, OTA lock), regardless of PIN or source
+    if (isFinal) request->send(403, FPSTR(CONTENT_TYPE_PLAIN), FPSTR(s_accessdenied));
+    return;
+  }
   if (!isTrustedSource(request)) {
     if (isFinal) request->send(403, FPSTR(CONTENT_TYPE_PLAIN), FPSTR(s_csrf_blocked));
     return;
