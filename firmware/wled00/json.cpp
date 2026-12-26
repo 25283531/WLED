@@ -352,6 +352,7 @@ static bool deserializeSegment(JsonObject elem, byte it, byte presetId = 0)
         }
 
         if (iSet < 2 || iStop <= iStart) iStop = iStart + 1;
+        iStop = min(iStop, (unsigned)seg.length()); // indices come from the request: never loop past the segment
         uint32_t c = RGBW32(rgbw[0], rgbw[1], rgbw[2], rgbw[3]);
         while (iStart < iStop) seg.setRawPixelColor(iStart++, c); // sets pixel color without 1D->2D expansion, grouping or spacing
         iSet = 0;
@@ -1407,7 +1408,7 @@ void serveJson(AsyncWebServerRequest* request)
     case json_target::nodes:
       serializeNodes(lDoc); break;
     case json_target::palettes:
-      serializePalettes(lDoc, request->hasParam(F("page")) ? request->getParam(F("page"))->value().toInt() : 0); break;
+      serializePalettes(lDoc, request->hasParam(F("page")) ? max(0L, request->getParam(F("page"))->value().toInt()) : 0); break; // page parameter must not be negative
     case json_target::effects:
       serializeModeNames(lDoc); break;
     case json_target::networks:
